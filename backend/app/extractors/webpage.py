@@ -232,12 +232,15 @@ def _decoder(response: httpx.Response) -> _Inflater | None:
 
 class _Inflater:
     """zlib's decompressobj, but a "deflate" body may be raw deflate rather
-    than zlib-wrapped (as httpx's own decoder allows); the first chunk says."""
+    than zlib-wrapped (as httpx's own decoder allows). zlib's 2-byte header
+    says which, however the body is split into chunks: until it has been read
+    (or output came out), the bytes fed so far are kept to start over raw."""
 
     def __init__(self, wbits: int, *, raw_fallback: bool = False) -> None:
         self._wbits = wbits
         self._raw_fallback = raw_fallback
         self._started = False
+        self._head = b""
         self._d = zlib.decompressobj(wbits)
 
     @property
@@ -252,10 +255,15 @@ class _Inflater:
                 raise httpx.DecodingError(str(exc)) from exc
             self._d = zlib.decompressobj(-zlib.MAX_WBITS)
             try:
-                out = self._d.decompress(data, max_length)
+                out = self._d.decompress(self._head + data, max_length)
             except zlib.error as again:
                 raise httpx.DecodingError(str(again)) from again
-        self._started = True
+            self._started = True
+            return out
+        if not self._started:
+            # No output means the whole of `data` was read into the header.
+            self._head += data
+            self._started = bool(out) or len(self._head) >= 2
         return out
 
     def flush(self) -> bytes:

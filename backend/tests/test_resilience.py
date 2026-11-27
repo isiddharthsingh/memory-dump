@@ -309,15 +309,24 @@ async def test_a_content_encoding_that_compresses_nothing_is_ignored(coding: str
         assert (await client.get("https://example.com/")).text == "plain page"
 
 
+@pytest.mark.parametrize("first", [None, 1])
 @pytest.mark.parametrize("wbits", [zlib.MAX_WBITS, -zlib.MAX_WBITS])
-async def test_deflate_bodies_read_wrapped_or_raw(wbits: int) -> None:
+async def test_deflate_bodies_read_wrapped_or_raw(wbits: int, first: int | None) -> None:
+    # `first`: the network hands over that many bytes on their own first, so
+    # zlib's header can't tell wrapped from raw until the second chunk.
     packer = zlib.compressobj(wbits=wbits)
     body = packer.compress(b"hello " * 100) + packer.flush()
 
+    class Split(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            if first is None:
+                yield body
+            else:
+                yield body[:first]
+                yield body[first:]
+
     def handler(request: httpx.Request) -> httpx.Response:
-        return httpx.Response(
-            200, stream=httpx.ByteStream(body), headers={"Content-Encoding": "deflate"}
-        )
+        return httpx.Response(200, stream=Split(), headers={"Content-Encoding": "deflate"})
 
     async with _CappedClient(transport=httpx.MockTransport(handler), max_bytes=1000) as client:
         assert (await client.get("https://example.com/")).text == "hello " * 100
