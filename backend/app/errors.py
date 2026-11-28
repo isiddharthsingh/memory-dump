@@ -70,10 +70,9 @@ class ConsentRequired(AccountRefusal):
 
     def __init__(self) -> None:
         super().__init__(
-            # Not "in Settings": while it's off the app shows only the screen
-            # that asks for it, and Settings can only withdraw it.
+            # Settings › Privacy › AI processing allows it (and withdraws it).
             "AI processing is off, so Memory Dump can't read this or answer. "
-            "Allow AI processing in Memory Dump, then try again."
+            "Allow AI processing in Settings, then try again."
         )
 
 

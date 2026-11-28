@@ -28,6 +28,7 @@ from app.auth.rate_limit import rate_limit
 from app.db.models import TOMBSTONE_DAYS, Item, ItemChunk, ItemTombstone, TopicPage, User
 from app.db.session import get_session
 from app.deps import get_current_user
+from app.errors import ConsentRequired
 from app.queue import enqueue, enqueue_ingest, forget_job_id
 from app.storage import get_storage
 
@@ -242,6 +243,10 @@ async def patch_item(
     # nothing to re-run (`ingest_item` would fetch the `file://` placeholder),
     # and the note is kept without being embedded.
     rerun = not (item.url.startswith("file://") and item.upload_key is None)
+    # Without consent to the AI services the re-run would fail and take a
+    # ready item down with it: 403 before anything changes.
+    if rerun and current_user.ai_consent_at is None:
+        raise ConsentRequired()
     if rerun:
         # "pending" until a worker claims it; the reconciler fails items left
         # "processing", and this one may wait in the queue a while.

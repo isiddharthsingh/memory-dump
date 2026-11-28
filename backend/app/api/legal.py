@@ -294,8 +294,8 @@ link to a private network, a page over 5 MB, or a file over 5 MB can't be
 saved.</p>
 
 <h2>Stop sending my content to AI services</h2>
-<p>Settings › AI processing › Withdraw. Memory Dump can't save or answer
-anything new until you allow it again.</p>
+<p>Settings › Privacy › AI processing, then Withdraw. Memory Dump can't save
+or answer anything new until you allow it again there.</p>
 
 <h2>Get a copy of my data</h2>
 <p>Settings › Export for Obsidian downloads your saves and wiki pages.</p>

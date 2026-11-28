@@ -14,7 +14,7 @@ from sqlalchemy import create_engine, insert, select
 
 from app.ai import routing
 from app.config import get_settings
-from app.db.models import Item
+from app.db.models import Item, TopicPage
 from app.errors import ConsentRequired, user_message
 from app.main import app
 from app.workers import ingest
@@ -90,6 +90,46 @@ def test_without_consent_ask_and_retry_refuse_before_anything_starts(
     # drops a share on any 4xx. It fails with the reason, and nothing more.
     saved = client.post("/v1/ingest", json={"url": "https://example.com/b"}, headers=headers)
     assert saved.status_code == 202, saved.text
+
+
+def test_without_consent_a_note_edit_or_correction_changes_nothing(
+    client: TestClient, db: Any, newcomer: tuple[dict[str, str], uuid.UUID], jobs: Any
+) -> None:
+    # Both would queue AI work that fails without consent: a note edit would
+    # take a ready item down with it, a correction would never be applied.
+    headers, user_id = newcomer
+    item_id = uuid.uuid4()
+    with db.begin() as conn:
+        conn.execute(
+            insert(Item.__table__).values(
+                id=item_id,
+                user_id=user_id,
+                url="https://example.com/a",
+                source="webpage",
+                status="ready",
+                share_text="before",
+            )
+        )
+        conn.execute(
+            insert(TopicPage.__table__).values(
+                user_id=user_id, slug="ramen", title="Ramen", body_md="Ichiran is open."
+            )
+        )
+    for resp in (
+        client.patch(f"/v1/items/{item_id}", json={"share_text": "after"}, headers=headers),
+        client.post("/v1/wiki/ramen/corrections", json={"text": "It closed."}, headers=headers),
+    ):
+        assert resp.status_code == 403, resp.text
+        assert resp.json()["detail"] == str(ConsentRequired())
+    assert jobs == []
+    with db.connect() as conn:
+        status, note = conn.execute(
+            select(Item.status, Item.share_text).where(Item.id == item_id)
+        ).one()
+        corrections = conn.execute(
+            select(TopicPage.corrections).where(TopicPage.user_id == user_id)
+        ).scalar_one()
+    assert (status, note, corrections) == ("ready", "before", None)
 
 
 def test_without_consent_a_save_fails_before_its_link_is_fetched(
