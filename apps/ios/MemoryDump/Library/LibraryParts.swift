@@ -131,6 +131,7 @@ struct SearchResultsView: View {
 /// Manual capture for links that did not come through the share sheet.
 struct SaveLinkSheet: View {
   let onSaved: () async -> Void
+  @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
   @State private var saving = false
@@ -171,6 +172,12 @@ struct SaveLinkSheet: View {
 
   private func save() async {
     guard let url = Self.normalize(text), !saving else { return }
+    // The server would take it and fail it at once: say why here instead.
+    guard app.session?.user.aiConsentAt != nil else {
+      Haptics.error()
+      error = "AI processing is off. Allow it in Settings › Privacy, then save this link."
+      return
+    }
     saving = true
     defer { saving = false }
     do {
@@ -260,10 +267,12 @@ struct NoteEditor: View {
 }
 
 /// Shares the server hasn't taken yet, at the top of the Library. They go out
-/// on their own when it answers; Retry tries at once.
+/// on their own when it answers; Retry tries at once. While the account hasn't
+/// agreed to AI processing they wait for that instead, and the button asks.
 struct QueuedShares: View {
   let shares: [QueuedShare]
   let sending: Bool
+  var needsConsent = false
   let retry: () -> Void
 
   var body: some View {
@@ -273,14 +282,14 @@ struct QueuedShares: View {
           .font(.callout.weight(.semibold))
           .foregroundStyle(Palette.accent)
         // The same words while it retries, so a server that's down doesn't look stuck.
-        Text("\(Format.plural(shares.count, "share")) waiting to send")
+        Text("\(Format.plural(shares.count, "share")) waiting \(needsConsent ? "for AI processing" : "to send")")
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(Palette.ink)
         Spacer(minLength: 0)
         if sending {
           ProgressView().controlSize(.small)
         } else {
-          Button("Retry", action: retry)
+          Button(needsConsent ? "Allow" : "Retry", action: retry)
             .font(.subheadline.weight(.semibold))
             .tint(Palette.accent)
         }

@@ -22,6 +22,12 @@ final class AppModel {
   /// Shares the server hasn't taken yet, oldest first.
   private(set) var queued: [QueuedShare] = []
   private(set) var isSendingQueue = false
+  /// Shows ConsentView over the tabs. The app stays usable without consent to
+  /// AI processing (the library, export, account deletion); only saving and
+  /// asking wait for it. Asked at sign-in, once a launch when the server says
+  /// the account hasn't agreed, and from the queued shares and Settings.
+  var asksForConsent = false
+  private var askedForConsent = false
 
   private let store = SessionStore.shared
   /// Counts the profile saves the server took, so `refreshProfile` can tell
@@ -101,6 +107,7 @@ final class AppModel {
     // Not over a save made meanwhile: its answer is the newer one.
     guard let user = try? await APIClient.shared.profile(), saves == profileSaves else { return }
     await keep(user)
+    askForConsentIfNeeded()
   }
 
   /// Nil leaves the name or the phone as it is; an empty phone removes it.
@@ -110,20 +117,32 @@ final class AppModel {
     await keep(user)
   }
 
-  /// Agrees to AI processing, or withdraws it. Without it RootView shows
-  /// ConsentView instead of the app, and the server does no AI work.
+  /// Agrees to AI processing, or withdraws it. Without it the server does no
+  /// AI work: saves and Ask wait for it, and the rest of the app works.
   func setAIConsent(_ consent: Bool) async throws {
     let user = try await APIClient.shared.setAIConsent(consent)
     profileSaves += 1
+    // Just withdrawn: don't ask again this launch.
+    if !consent { askedForConsent = true }
     await keep(user)
   }
 
   private func keep(_ user: User) async {
     let waited = session?.user.aiConsentAt == nil
     if let updated = await store.setUser(user) { session = updated }
-    // The queue waits for consent (sendQueue); send it once consent arrives,
-    // given here or on another device.
-    if waited, session?.user.aiConsentAt != nil { sendQueue() }
+    // The queue and push wait for consent; start them once it arrives, given
+    // here or on another device.
+    if waited, session?.user.aiConsentAt != nil {
+      sendQueue()
+      Task { await registerForPush() }
+    }
+  }
+
+  /// Asks once a launch (sign-in starts over) while the account hasn't agreed.
+  private func askForConsentIfNeeded() {
+    guard session != nil, session?.user.aiConsentAt == nil, !askedForConsent else { return }
+    askedForConsent = true
+    asksForConsent = true
   }
 
   private func finishSignIn(_ session: Session) {
@@ -133,7 +152,12 @@ final class AppModel {
     // Shares another account queued before its session ended aren't this one's.
     ShareQueue.keepOnly(session.user.id)
     sendQueue()
-    Task { await registerForPush() }
+    askedForConsent = false
+    asksForConsent = false
+    // Push is asked for once the account agrees (`keep`), so its alert never
+    // covers the consent screen.
+    if session.user.aiConsentAt != nil { Task { await registerForPush() } }
+    askForConsentIfNeeded()
     Task { await OfflineSync.run() }
   }
 

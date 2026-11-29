@@ -1,14 +1,15 @@
 import SwiftUI
 
 /// Asks the account to agree to its content going to the AI services before
-/// the app shows anything else (App Review guideline 5.1.2(i)). RootView shows
-/// it while the session's user has no `aiConsentAt`; agreeing keeps the user
-/// the server answers with, which lets the app through. Settings › Privacy
-/// withdraws it, which brings this back.
+/// anything of it is sent to one (App Review guideline 5.1.2(i)). A sheet over
+/// the tabs (`AppModel.asksForConsent`, or from Settings › Privacy) while the
+/// session's user has no `aiConsentAt`; agreeing keeps the user the server
+/// answers with and closes it. Not Now leaves the app usable without AI:
+/// saving and asking wait until the account agrees.
 struct ConsentView: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.dismiss) private var dismiss
   @State private var agreeing = false
-  @State private var signingOut = false
   @State private var error: String?
 
   private struct Receiver: Hashable {
@@ -95,19 +96,17 @@ struct ConsentView: View {
       }
       .buttonStyle(.borderedProminent)
       .tint(Palette.ink)
-      .disabled(agreeing || signingOut)
+      .disabled(agreeing)
 
       Button {
-        Task { await signOut() }
+        dismiss()
       } label: {
-        Group {
-          if signingOut { ProgressView() } else { Text("Sign Out") }
-        }
-        .font(.subheadline.weight(.semibold))
-        .foregroundStyle(Palette.ink2)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        Text("Not Now")
+          .font(.subheadline.weight(.semibold))
+          .foregroundStyle(Palette.ink2)
+          .frame(maxWidth: .infinity, minHeight: 44)
       }
-      .disabled(agreeing || signingOut)
+      .disabled(agreeing)
     }
     .padding(.horizontal, 24)
     .padding(.top, 12)
@@ -141,20 +140,15 @@ struct ConsentView: View {
     error = nil
     defer { agreeing = false }
     do {
-      // The server's answer carries the consent; keeping it opens the app.
+      // The server's answer carries the consent; keeping it sends the queue.
       try await app.setAIConsent(true)
       Haptics.success()
+      dismiss()
     } catch is URLError {
       error = "Can’t connect to Memory Dump. Check your connection and try again."
     } catch {
       self.error = error.localizedDescription
     }
     if error != nil { Haptics.error() }
-  }
-
-  private func signOut() async {
-    signingOut = true
-    await app.signOut()
-    signingOut = false
   }
 }

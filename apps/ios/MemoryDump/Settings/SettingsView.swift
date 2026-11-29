@@ -18,6 +18,7 @@ struct SettingsView: View {
   @State private var exported: ExportedFile?
   @State private var exportError: String?
   @State private var confirmWithdraw = false
+  @State private var askingConsent = false
   @State private var withdrawing = false
   @State private var withdrawError: String?
   /// Whose models are in use and the month's spend; nil until it's known.
@@ -112,13 +113,14 @@ struct SettingsView: View {
         Section {
           let consented = app.session?.user.aiConsentAt != nil
           Button {
-            confirmWithdraw = true
+            // On: withdraw it. Off: ask for it, as the sheet at sign-in does.
+            if consented { confirmWithdraw = true } else { askingConsent = true }
           } label: {
             LabeledContent("AI processing", value: consented ? "On" : "Off")
           }
           .tint(Palette.ink)
-          .disabled(!consented || withdrawing)
-          .accessibilityHint(consented ? "Withdraw your consent to AI processing" : "")
+          .disabled(withdrawing)
+          .accessibilityHint(consented ? "Withdraw your consent to AI processing" : "Allow AI processing")
           Link("Privacy Policy", destination: PublicPage.privacy)
           Link("Terms of Use", destination: PublicPage.terms)
           Link("Help & Support", destination: PublicPage.support)
@@ -194,6 +196,7 @@ struct SettingsView: View {
       .sheet(item: $exported) { file in
         ShareSheet(file: file.url).presentationDetents([.medium, .large])
       }
+      .sheet(isPresented: $askingConsent) { ConsentView() }
     }
     #if DEBUG
       .task { await check() }
@@ -221,8 +224,8 @@ struct SettingsView: View {
     }
   #endif
 
-  /// Takes the consent back. The account the server answers with has none,
-  /// so RootView puts ConsentView in place of the app, and this sheet with it.
+  /// Takes the consent back. The account the server answers with has none:
+  /// the row reads Off, and saving and asking wait until it's allowed again.
   private func withdraw() async {
     withdrawing = true
     defer { withdrawing = false }

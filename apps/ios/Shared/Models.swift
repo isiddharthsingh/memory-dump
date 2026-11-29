@@ -425,7 +425,7 @@ struct User: Codable, Hashable {
   let createdAt: Date
   /// When the account agreed to its content going to the AI services; nil
   /// until it does, after it withdraws, and in a session saved before the
-  /// server sent it. RootView shows ConsentView instead of the app while nil.
+  /// server sent it. Saving and Ask wait for it, and ConsentView asks for it.
   var aiConsentAt: Date? = nil
 }
 
