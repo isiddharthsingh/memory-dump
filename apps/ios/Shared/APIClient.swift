@@ -118,7 +118,7 @@ final class APIClient {
   /// A share waits in the queue when the server doesn't answer, so it gives up
   /// as soon as a read does rather than after the default minute. For an
   /// upload this is the longest pause between bytes, not the whole upload.
-  private static let shareTimeout: TimeInterval = 10
+  static let shareTimeout: TimeInterval = 10
 
   func ingest(_ url: URL, note: String?) async throws -> ItemSummary {
     let r: IngestResponse = try await send(
@@ -324,8 +324,9 @@ final class APIClient {
 
   /// The account as the server has it now. Kept off the disk: the session
   /// holds the copy the app shows.
-  func profile() async throws -> User {
-    try await send("/auth/me", saves: false)
+  /// `timeout` for the share extension, which can't wait the default minute.
+  func profile(timeout: TimeInterval? = nil) async throws -> User {
+    try await send("/auth/me", saves: false, timeout: timeout)
   }
 
   /// Changes the name, the phone number or both. A nil one stays as it is (a

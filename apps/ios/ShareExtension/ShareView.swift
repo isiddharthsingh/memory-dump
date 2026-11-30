@@ -48,13 +48,19 @@ final class ShareModel {
       }
       // An account that hasn't agreed to AI processing would have it fail on
       // the server (a file deleted there). It waits for the app, which sends
-      // the queue once the account agrees.
-      if let user = SessionStore.shared.current()?.user, user.aiConsentAt == nil {
-        phase = .queued("Open Memory Dump to finish setting up, and it sends.")
-        await finish(after: .seconds(1.8))
-        return
-      }
+      // the queue once the account agrees. The stored account can be behind
+      // (consent given on another device, or a session saved before the app
+      // knew of consent), so ask the server before holding the share back.
       phase = .sending
+      if let user = SessionStore.shared.current()?.user, user.aiConsentAt == nil {
+        let fresh = try? await APIClient.shared.profile(timeout: APIClient.shareTimeout)
+        if let fresh { _ = await SessionStore.shared.setUser(fresh) }
+        if fresh?.aiConsentAt == nil {
+          phase = .queued("Open Memory Dump and allow AI processing, and it sends.")
+          await finish(after: .seconds(1.8))
+          return
+        }
+      }
       switch await ShareQueue.send(entry) {
       case .sent:
         phase = .saved

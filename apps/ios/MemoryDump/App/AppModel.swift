@@ -170,7 +170,8 @@ final class AppModel {
     ImageCache.clear()
     APIClient.forgetExports()
     PlaceLocator.forget()
-    ShareQueue.clearInbox()
+    // A session that ended on its own may end while the extension is copying.
+    ShareQueue.clearInbox(keepingRecent: !queue)
     if queue { ShareQueue.clear() }
   }
 

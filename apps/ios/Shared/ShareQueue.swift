@@ -102,10 +102,18 @@ enum ShareQueue {
   static var inbox: URL { AppGroup.directory("Inbox") }
 
   /// Removes what an extension that stopped mid-share left in the inbox.
-  static func clearInbox() {
+  /// With `keepingRecent`, only folders over ten minutes old: a younger one
+  /// may be a share the extension is copying right now, which it then moves
+  /// into the queue. Without it (the person signing out in the app, so no
+  /// share is under way), everything.
+  static func clearInbox(keepingRecent: Bool) {
     let folders =
-      (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: nil)) ?? []
-    for folder in folders { try? FileManager.default.removeItem(at: folder) }
+      (try? FileManager.default.contentsOfDirectory(at: inbox, includingPropertiesForKeys: [.creationDateKey])) ?? []
+    let cutoff = keepingRecent ? Date.now.addingTimeInterval(-10 * 60) : .distantFuture
+    for folder in folders {
+      let created = (try? folder.resourceValues(forKeys: [.creationDateKey]))?.creationDate ?? .distantPast
+      if created < cutoff { try? FileManager.default.removeItem(at: folder) }
+    }
   }
 
   /// Sends one entry, and takes it off the queue unless it has to wait. One
