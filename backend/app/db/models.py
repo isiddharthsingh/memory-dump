@@ -61,6 +61,9 @@ class User(Base):
     # Review 5.1.2(i)); null until they do, and again once they withdraw it.
     # No model or Voyage call is made for them while it's null (routing.py).
     ai_consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # How many items the user has, kept by the `items_count` trigger
+    # (0015_item_count), so the Library's count is read with the user, not counted.
+    item_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
 
 
 class ProviderKey(Base):

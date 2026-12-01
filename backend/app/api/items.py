@@ -58,6 +58,7 @@ async def _get_owned_item(session: AsyncSession, item_id: uuid.UUID, user: User)
 
 @router.get("", response_model=list[ItemSummary])
 async def list_items(
+    response: Response,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     limit: int = Query(50, ge=1, le=200),
@@ -97,6 +98,11 @@ async def list_items(
         stmt = stmt.offset(offset)
     stmt = stmt.order_by(Item.created_at.desc(), Item.id.desc()).limit(limit)
     result = await session.execute(stmt)
+    # The whole Library's first page says how many items there are, for its
+    # subtitle: kept on the user's row by a trigger, so it costs no query.
+    unfiltered = not (status_filter or tag or source or kind) and done is None
+    if before is None and not offset and unfiltered:
+        response.headers["X-Item-Count"] = str(current_user.item_count)
     return list(result.scalars().all())
 
 

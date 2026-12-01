@@ -149,6 +149,34 @@ def test_pages_by_cursor_hold_when_the_cursor_item_is_deleted(
     assert unknown.json()["detail"] == "Unknown cursor"
 
 
+def test_the_first_page_says_how_many_items_there_are(
+    client: TestClient, auth: dict[str, str], jobs: Jobs
+) -> None:
+    def count() -> str:
+        return client.get("/v1/items", params={"limit": 2}, headers=auth).headers["x-item-count"]
+
+    assert count() == "0"
+    saved = [_save(client, auth) for _ in range(4)]
+    assert count() == "4"
+    # A new link counts once; sharing it again returns the saved item.
+    first = client.post("/v1/ingest", json={"url": "https://example.com/x"}, headers=auth)
+    again = client.post("/v1/ingest", json={"url": "https://example.com/x"}, headers=auth)
+    assert first.status_code == again.status_code == 202
+    assert again.json()["item"]["id"] == first.json()["item"]["id"]
+    assert count() == "5"
+    assert client.delete(f"/v1/items/{saved[0]}", headers=auth).status_code == 204
+    assert count() == "4"
+    # Only the whole Library's first page carries it.
+    for params in (
+        {"limit": 2, "before": saved[3]},
+        {"limit": 2, "status": "pending"},
+        {"limit": 2, "source": "webpage"},
+    ):
+        assert "x-item-count" not in client.get("/v1/items", params=params, headers=auth).headers
+    # The cascade deletes the items through the trigger too.
+    assert client.delete("/auth/me", headers=auth).status_code == 204
+
+
 def test_changes_lists_what_changed_and_what_was_deleted(
     client: TestClient, auth: dict[str, str], jobs: Jobs
 ) -> None:
