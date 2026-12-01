@@ -28,7 +28,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
     Theme.styleNavigationBars()
-    if app.session != nil { Task { await app.registerForPush() } }
+    // Not before the account agrees to AI processing (AppModel.keep asks then).
+    if app.session?.user.aiConsentAt != nil { Task { await app.registerForPush() } }
     return true
   }
 
@@ -55,7 +56,13 @@ struct RootView: View {
       if app.session == nil {
         SignInView()
       } else {
+        // Nothing of the account's goes to the AI services before it agrees,
+        // but the library, export and account deletion don't need that, so
+        // consent is asked over the tabs rather than in their place.
         MainTabs()
+          .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {
+            ConsentView()
+          }
       }
     }
     .overlay(alignment: .bottom) {

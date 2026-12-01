@@ -80,7 +80,10 @@ struct LibraryView: View {
           Text(subtitle).font(.footnote).foregroundStyle(Palette.ink2)
         }
         if !app.queued.isEmpty {
-          QueuedShares(shares: app.queued, sending: app.isSendingQueue) { app.sendQueue() }
+          let needsConsent = app.session?.user.aiConsentAt == nil
+          QueuedShares(shares: app.queued, sending: app.isSendingQueue, needsConsent: needsConsent) {
+            if needsConsent { app.asksForConsent = true } else { app.sendQueue() }
+          }
         }
         if !model.loaded {
           ProgressView().frame(maxWidth: .infinity).padding(.top, 120)

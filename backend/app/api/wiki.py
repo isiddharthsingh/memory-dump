@@ -13,6 +13,7 @@ from app.auth.rate_limit import rate_limit
 from app.db.models import TopicPage, User
 from app.db.session import get_session
 from app.deps import get_current_user
+from app.errors import ConsentRequired
 from app.queue import correct_job_id, enqueue
 
 log = logging.getLogger(__name__)
@@ -81,6 +82,10 @@ async def add_correction(
     """Keeps what the user says the page gets wrong and queues its rewrite
     (`correct_page`). The page keeps the correction, so whatever is saved
     later is worked into it without undoing it."""
+    # The rewrite would give up without consent to the AI services, and
+    # nothing queues it again once the account agrees: 403 before keeping it.
+    if current_user.ai_consent_at is None:
+        raise ConsentRequired()
     # The row lock keeps two corrections sent at once from losing one.
     page = await _owned_page(session, slug, current_user, for_update=True)
     kept = list(page.corrections or [])

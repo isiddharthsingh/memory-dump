@@ -118,7 +118,7 @@ final class APIClient {
   /// A share waits in the queue when the server doesn't answer, so it gives up
   /// as soon as a read does rather than after the default minute. For an
   /// upload this is the longest pause between bytes, not the whole upload.
-  private static let shareTimeout: TimeInterval = 10
+  static let shareTimeout: TimeInterval = 10
 
   func ingest(_ url: URL, note: String?) async throws -> ItemSummary {
     let r: IngestResponse = try await send(
@@ -324,14 +324,21 @@ final class APIClient {
 
   /// The account as the server has it now. Kept off the disk: the session
   /// holds the copy the app shows.
-  func profile() async throws -> User {
-    try await send("/auth/me", saves: false)
+  /// `timeout` for the share extension, which can't wait the default minute.
+  func profile(timeout: TimeInterval? = nil) async throws -> User {
+    try await send("/auth/me", saves: false, timeout: timeout)
   }
 
   /// Changes the name, the phone number or both. A nil one stays as it is (a
-  /// dictionary's nil goes out as null).
+  /// dictionary's nil goes out as null); an empty phone removes the number.
   func updateProfile(name: String?, phone: String?) async throws -> User {
     try await send("/auth/me", method: "PATCH", body: ["name": name, "phone": phone])
+  }
+
+  /// Agrees to the account's content going to the AI services, or withdraws
+  /// that. The answer is the account, with `ai_consent_at` set or null.
+  func setAIConsent(_ consent: Bool) async throws -> User {
+    try await send("/auth/me/ai-consent", method: consent ? "PUT" : "DELETE")
   }
 
   // MARK: Devices and health
@@ -340,6 +347,13 @@ final class APIClient {
     let _: DeviceResponse = try await send(
       "/devices/register", method: "POST",
       body: ["push_token": token, "apns_env": apnsEnv, "platform": "ios"])
+  }
+
+  /// Takes this phone's push token off the signed-in account, so its pushes
+  /// stop coming here. A 204 whether or not the server had it. Short, since
+  /// signing out waits on it.
+  func unregisterDevice(token: String) async throws {
+    _ = try await data("/devices/\(token)", method: "DELETE", timeout: 10)
   }
 
   /// `/healthz` is unauthenticated and outside /v1.
