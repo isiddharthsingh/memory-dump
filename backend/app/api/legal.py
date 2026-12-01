@@ -21,7 +21,7 @@ from app.config import get_settings
 
 router = APIRouter(include_in_schema=False)
 
-UPDATED = "November 27, 2026"
+UPDATED = "December 1, 2026"
 
 _STYLE = """
 :root { color-scheme: light dark; --ink: #1c1b19; --muted: #5f5b53; --page: #fbfaf7;
@@ -98,7 +98,9 @@ it.</p>
 only as a one-way Argon2id hash), your name, and your phone number if you choose
 to add one.</li>
 <li><strong>What you save:</strong> links and the text of the pages they point
-to, notes, photos and PDFs you share (kept with a small preview image), and
+to (with a copy of a link's preview image when its own link stops working
+after a few days, as Instagram's and Facebook's do), notes, photos and PDFs you
+share (kept with a small preview image), and
 what we make from them: titles, summaries, tags, places, your wiki pages, and
 search indexes (embeddings).</li>
 <li><strong>What you ask:</strong> your searches, your questions in Ask and the
@@ -144,7 +146,8 @@ blocks our direct request, to read the page.</li>
 <li><strong>The websites your links point to:</strong> our server fetches each
 page (the site sees our server, not you). To show a link's preview image, the
 app loads it straight from the site that hosts it, which sees your IP address
-as with any web request.</li>
+as with any web request; one whose link stops working after a few days, as
+Instagram's and Facebook's do, comes from the copy our server keeps.</li>
 <li><strong>Apple</strong> delivers push notifications, which can include the
 title of something you saved.</li>
 {sentry}
