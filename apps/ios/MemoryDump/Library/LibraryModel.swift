@@ -17,6 +17,8 @@ final class LibraryModel {
   }
 
   static let pageSize = 25
+  /// The most rows `GET /items` sends at once.
+  private static let maxPage = 200
   private static let poolSize = 200
   private static let sourceOrder = ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"]
 
@@ -111,9 +113,10 @@ final class LibraryModel {
     await reload()
   }
 
-  /// Reloads from the top, keeping as many rows as are loaded now.
+  /// Reloads from the top, keeping as many rows as are loaded now. The server
+  /// sends at most 200 a page, so rows loaded past that stay as they were.
   func reload() async {
-    let count = max(Self.pageSize, items.count)
+    let count = min(max(Self.pageSize, items.count), Self.maxPage)
     let requested = filter
     // First load of this filter: last time's copy while the server is asked.
     if !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter {
@@ -125,8 +128,14 @@ final class LibraryModel {
     do {
       let page = try await firstPage(limit: count)
       guard requested == filter else { return }
-      items = Self.dedupe(page.items)
-      hasMore = page.items.count == count
+      var tail: [ItemSummary] = []
+      if items.count > count, let last = page.items.last,
+        let i = items.firstIndex(where: { $0.id == last.id })
+      {
+        tail = Array(items[(i + 1)...])
+      }
+      items = Self.dedupe(page.items + tail)
+      hasMore = tail.isEmpty ? page.items.count == count : hasMore
       if requested == .all { total = page.count }
       error = nil
     } catch {
