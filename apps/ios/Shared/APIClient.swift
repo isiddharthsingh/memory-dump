@@ -59,6 +59,28 @@ final class APIClient {
     return try await send("/items", query: query, saves: saves)
   }
 
+  /// The Library's first page with no filter, and how many items there are
+  /// (X-Item-Count). Saved as `listItems(limit:)`; a saved copy keeps no
+  /// headers, so the count the last answer carried is kept beside it.
+  func libraryPage(limit: Int) async throws -> (items: [ItemSummary], count: Int?) {
+    let user = store.current()?.user.id
+    let (data, response) = try await data("/items", query: ["limit": String(limit)])
+    let items = try decoder.decode([ItemSummary].self, from: data)
+    guard let user else { return (items, nil) }
+    guard let response else {
+      let saved = saves.read(Self.itemCountKey, user: user)
+      return (items, saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
+    }
+    let count = response.value(forHTTPHeaderField: "X-Item-Count").flatMap { Int($0) }
+    // Not if the account signed out while this was on its way.
+    if let count, store.current()?.user.id == user {
+      saves.write(Data(String(count).utf8), Self.itemCountKey, user: user)
+    }
+    return (items, count)
+  }
+
+  private static let itemCountKey = "item-count"
+
   /// Every place the saved items name, newest item first, for the map.
   func places() async throws -> [SavedPlace] {
     try await send("/items/places")
@@ -384,17 +406,18 @@ final class APIClient {
     body: (any Encodable)? = nil, saveAs: String? = nil, saves: Bool = true,
     timeout: TimeInterval? = nil
   ) async throws -> T {
-    let data = try await data(
+    let (data, _) = try await data(
       path, method: method, query: query, body: body, saveAs: saveAs, saves: saves,
       timeout: timeout)
     return try decoder.decode(T.self, from: data)
   }
 
+  /// The body, and the server's response when it answered (nil for a saved copy).
   private func data(
     _ path: String, method: String = "GET", query: [String: String?] = [:],
     body: (any Encodable)? = nil, saveAs: String? = nil, saves keep: Bool = true,
     timeout: TimeInterval? = nil
-  ) async throws -> Data {
+  ) async throws -> (Data, HTTPURLResponse?) {
     let isRead = method == "GET"
     let key = keep ? (isRead ? Self.savedKey(path, query) : saveAs) : nil
     let user = store.current()?.user.id
@@ -402,7 +425,7 @@ final class APIClient {
       guard isRead, let key, let user, let saved = saves.read(key, user: user) else {
         throw APIError.notSaved
       }
-      return saved
+      return (saved, nil)
     }
     // The copy a 304 stands for, and its ETag.
     var cached: (data: Data, etag: String)?
@@ -423,17 +446,17 @@ final class APIClient {
       // Set only on a change: every set re-renders the views that show it.
       if isOffline { isOffline = false }
       // Unchanged since the saved copy; the server did answer, so not offline.
-      if resp.statusCode == 304, let cached { return cached.data }
+      if resp.statusCode == 304, let cached { return (cached.data, resp) }
       // Not if the account signed out while this was on its way.
       if let key, let user, store.current()?.user.id == user {
         saves.write(data, key, user: user, etag: resp.value(forHTTPHeaderField: "ETag"))
       }
-      return data
+      return (data, resp)
     } catch let error where error.isUnreachable {
       // Reads are what show saved copies; a write that fails changes none.
       if isRead, !isOffline { isOffline = true }
       // A read falls back to the saved copy; a write has to fail.
-      if isRead, let key, let user, let saved = saves.read(key, user: user) { return saved }
+      if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
       throw error
     }
   }

@@ -103,6 +103,15 @@ enum Format {
     "\(n) \(n == 1 ? singular : pluralForm ?? singular + "s")"
   }
 
+  /// "At least n" in round steps: 25+, 50+, then every 50 (100+, 150+, …).
+  static func atLeast(_ n: Int) -> String {
+    switch n {
+    case ..<25: "\(n)+"
+    case ..<50: "25+"
+    default: "\(n / 50 * 50)+"
+    }
+  }
+
   /// US dollars: "$0.42", "$12.50", "$0.00" for nothing, and "<$0.01" for an
   /// amount that would round to nothing. `short` drops the cents of a whole
   /// amount: "$3".

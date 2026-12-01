@@ -86,6 +86,28 @@ import Testing
 }
 
 @Suite struct FormatTests {
+  @Test func countsInRoundSteps() {
+    #expect(Format.atLeast(25) == "25+")
+    #expect(Format.atLeast(49) == "25+")
+    #expect(Format.atLeast(50) == "50+")
+    #expect(Format.atLeast(99) == "50+")
+    #expect(Format.atLeast(100) == "100+")
+    #expect(Format.atLeast(173) == "150+")
+    #expect(Format.atLeast(1000) == "1000+")
+    #expect(Format.atLeast(12) == "12+")
+  }
+
+  @Test func libraryCountUsesTheServersCount() {
+    #expect(LibraryModel.savedCount(loaded: 12, hasMore: false, total: nil) == "12")
+    // Before the server has said: a step of the rows loaded.
+    #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: nil) == "25+")
+    // A page that was exactly full.
+    #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: 25) == "25")
+    #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: 201) == "200+")
+    // A count from before more rows were loaded never shows fewer.
+    #expect(LibraryModel.savedCount(loaded: 75, hasMore: true, total: 60) == "50+")
+  }
+
   @Test func domainAndPath() {
     #expect(Format.domain("https://www.karpathy.github.io/2019/04/25/recipe/") == "karpathy.github.io")
     #expect(Format.domain("file://3f2a9c1e-0000-4000-8000-000000000000/report.pdf") == "report.pdf")

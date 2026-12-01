@@ -22,6 +22,9 @@ final class LibraryModel {
 
   private(set) var items: [ItemSummary] = []
   private(set) var hasMore = false
+  /// How many items the whole Library holds, as the server last said, for
+  /// the subtitle once there's more than a page.
+  private(set) var total: Int?
   private(set) var loaded = false
   private(set) var isLoadingMore = false
   private(set) var error: Error?
@@ -63,9 +66,17 @@ final class LibraryModel {
     if APIClient.shared.isOffline { return Format.offline }
     guard filter == .all, !items.isEmpty else { return nil }
     let failed = items.filter(\.isFailed).count
-    var s = hasMore ? "\(items.count)+ saved" : "\(items.count) saved"
+    var s = "\(Self.savedCount(loaded: items.count, hasMore: hasMore, total: total)) saved"
     if failed > 0 { s += " · \(failed) need\(failed == 1 ? "s" : "") attention" }
     return s
+  }
+
+  /// The rows loaded when that's all of them, or the server's count says so
+  /// (a page that was exactly full); otherwise a round step of that count, or
+  /// of the rows loaded before the server has said.
+  static func savedCount(loaded: Int, hasMore: Bool, total: Int?) -> String {
+    if !hasMore || total == loaded { return "\(loaded)" }
+    return Format.atLeast(max(total ?? 0, loaded))
   }
 
   // MARK: Loading
@@ -105,16 +116,18 @@ final class LibraryModel {
     let count = max(Self.pageSize, items.count)
     let requested = filter
     // First load of this filter: last time's copy while the server is asked.
-    if !loaded, let page = try? await fetch(limit: count, from: .saved), requested == filter {
-      items = Self.dedupe(page)
-      hasMore = page.count == count
+    if !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter {
+      items = Self.dedupe(page.items)
+      hasMore = page.items.count == count
+      if requested == .all, let n = page.count { total = n }
       loaded = true
     }
     do {
-      let page = try await fetch(limit: count)
+      let page = try await firstPage(limit: count)
       guard requested == filter else { return }
-      items = Self.dedupe(page)
-      hasMore = page.count == count
+      items = Self.dedupe(page.items)
+      hasMore = page.items.count == count
+      if requested == .all { total = page.count }
       error = nil
     } catch {
       if items.isEmpty { self.error = error }
@@ -145,6 +158,15 @@ final class LibraryModel {
       try? await Task.sleep(for: .seconds(3))
       if items.contains(where: \.isBusy) { await reload() }
     }
+  }
+
+  /// The first page, and for the whole Library how many items there are
+  /// (see `APIClient.libraryPage`; nil for a filtered list).
+  private func firstPage(limit: Int, from api: APIClient = .shared) async throws
+    -> (items: [ItemSummary], count: Int?)
+  {
+    if filter == .all { return try await api.libraryPage(limit: limit) }
+    return (try await fetch(limit: limit, from: api), nil)
   }
 
   private func fetch(limit: Int, before: UUID? = nil, from api: APIClient = .shared) async throws
