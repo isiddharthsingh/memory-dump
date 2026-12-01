@@ -325,7 +325,8 @@ async def item_thumbnail(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Response:
-    """An uploaded image's or PDF's thumbnail, the item's `thumbnail_url`.
+    """An uploaded image's or PDF's thumbnail, or the copy of a saved link's
+    picture whose link expires (Instagram's): the item's `thumbnail_url`.
     It never changes, so clients may keep it as long as they like."""
     item = await _get_owned_item(session, item_id, current_user)
     missing = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No thumbnail")

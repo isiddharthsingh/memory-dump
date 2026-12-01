@@ -1,4 +1,5 @@
-"""Thumbnails of uploaded images and PDFs, for the app's cards and reader.
+"""Thumbnails of uploaded images and PDFs, and of saved links' pictures whose
+link expires (`expires`), for the app's cards and reader.
 
 A JPEG at most MAX_PX on its long side: the image scaled down, or the top of
 a PDF's first page, where its title is (the app fills and crops thumbnails to
@@ -25,6 +26,7 @@ import logging
 import sys
 import uuid
 from typing import Any
+from urllib.parse import urlsplit
 
 import pypdfium2 as pdfium  # type: ignore[import-untyped]
 from PIL import Image, ImageOps
@@ -43,6 +45,15 @@ TIMEOUT_S = 30
 MEMORY_CAP = 1 << 30
 # All the child's environment: enough for Python to find this module.
 _CHILD_ENV = ("PATH", "PYTHONPATH", "LANG", "LC_ALL")
+# Instagram's and Facebook's CDNs sign each picture link to stop working days
+# after the page hands it out, so a save keeps a copy of such a picture.
+EXPIRING_HOSTS = ("cdninstagram.com", "fbcdn.net")
+
+
+def expires(url: str) -> bool:
+    """Whether a picture's link stops working days after it was handed out."""
+    host = urlsplit(url).hostname or ""
+    return any(host == h or host.endswith("." + h) for h in EXPIRING_HOSTS)
 
 
 def key(item_id: uuid.UUID) -> str:

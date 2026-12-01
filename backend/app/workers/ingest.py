@@ -11,6 +11,7 @@ runs of one job never interleave their chunks.
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable
@@ -30,6 +31,7 @@ from app.config import get_settings
 from app.db.models import Item, ItemChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient, user_message
+from app.extractors import webpage
 from app.extractors.base import flatten, get_extractor
 from app.notifications import send_to_user
 from app.queue import enqueue, synthesize_job_id
@@ -151,6 +153,13 @@ async def _save(
         item.title = title
         item.summary = analysis.summary
         item.raw_text = raw_text
+        # A kept copy of the picture outlives a later read that found none, or
+        # only a link that expires (Instagram refused it, say).
+        stored = thumbnails.path(item.id)
+        if item.thumbnail_url == stored and (
+            thumbnail_url is None or thumbnails.expires(thumbnail_url)
+        ):
+            thumbnail_url = stored
         item.thumbnail_url = thumbnail_url
         item.tags = analysis.tags or None
         item.people = analysis.people or None
@@ -278,7 +287,12 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
         thumbnail_url = content.thumbnail_url
         if content.pdf is not None:
-            thumbnail_url = await _save_thumbnail(claim, content.pdf, "application/pdf")
+            thumbnail_url = await save_thumbnail(claim.item_id, content.pdf, "application/pdf")
+        elif thumbnail_url and thumbnails.expires(thumbnail_url):
+            # Its link stops working within days: keep a copy, from the bytes
+            # the extractor read when it has them.
+            data = _decoded(content.extra.get("image_b64"))
+            thumbnail_url = await keep_picture(claim.item_id, thumbnail_url, data) or thumbnail_url
     except Exception as exc:
         return await _failed(ctx, claim, exc)
 
@@ -343,7 +357,7 @@ async def ingest_file(
         title = analysis.title or original_name
         chunks = chunk_text(_text_for_embed(analysis, raw_text))
         embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
-        thumbnail_url = await _save_thumbnail(claim, data, mime)
+        thumbnail_url = await save_thumbnail(claim.item_id, data, mime)
     except Exception as exc:
         outcome = await _failed(ctx, claim, exc)
         # A superseded job leaves the file to the newer one.
@@ -371,7 +385,7 @@ async def ingest_file(
     return "ready"
 
 
-async def _save_thumbnail(claim: _Claim, data: bytes, mime: str) -> str | None:
+async def save_thumbnail(item_id: uuid.UUID, data: bytes, mime: str) -> str | None:
     """Stores the file's thumbnail and returns its URL, or None when the
     file can't be drawn."""
     jpeg = await thumbnails.draw(data, mime)
@@ -381,8 +395,39 @@ async def _save_thumbnail(claim: _Claim, data: bytes, mime: str) -> str | None:
     async def one() -> AsyncIterator[bytes]:
         yield jpeg
 
-    await storage.get_storage().save(thumbnails.key(claim.item_id), one())
-    return thumbnails.path(claim.item_id)
+    await storage.get_storage().save(thumbnails.key(item_id), one())
+    return thumbnails.path(item_id)
+
+
+def _decoded(picture: str | None) -> bytes | None:
+    """An extractor's base64 picture, or None (then the link is fetched)."""
+    try:
+        return base64.b64decode(picture) if picture else None
+    except ValueError:
+        return None
+
+
+async def keep_picture(item_id: uuid.UUID, url: str, data: bytes | None = None) -> str | None:
+    """Stores a copy of a picture whose link expires (`thumbnails.expires`) as
+    the item's thumbnail and returns its URL: `data`, or what `url` answers.
+    None when it can't be fetched, drawn or stored; a picture isn't worth
+    failing a save over, and its link still works for a few days."""
+    try:
+        if data is None:
+            async with webpage.public_client(
+                headers={"User-Agent": webpage.USER_AGENT},
+                timeout=webpage.TIMEOUT,
+                follow_redirects=True,
+            ) as client:
+                resp = await client.get(url)
+            if resp.status_code != 200:
+                log.info("no copy of item %s's picture: it answered %d", item_id, resp.status_code)
+                return None
+            data = resp.content
+        return await save_thumbnail(item_id, data, "image/jpeg")
+    except Exception:
+        log.warning("couldn't keep a copy of item %s's picture", item_id, exc_info=True)
+        return None
 
 
 async def _discard_upload(claim: _Claim, file_path: str | None) -> None:
