@@ -21,7 +21,7 @@ from app.config import get_settings
 
 router = APIRouter(include_in_schema=False)
 
-UPDATED = "December 1, 2026"
+UPDATED = "December 2, 2026"
 
 _STYLE = """
 :root { color-scheme: light dark; --ink: #1c1b19; --muted: #5f5b53; --page: #fbfaf7;
@@ -101,8 +101,11 @@ to add one.</li>
 to (with a copy of a link's preview image when its own link stops working
 after a few days, as Instagram's and Facebook's do), notes, photos and PDFs you
 share (kept with a small preview image), and
-what we make from them: titles, summaries, tags, places, your wiki pages, and
-search indexes (embeddings).</li>
+what we make from them: titles, summaries, tags, places, your wiki pages, your
+weekly This Week page, and search indexes (embeddings). A reminder you set on a
+save is kept with the save on our server, so your other devices have it; your
+iPhone shows the reminder itself. Lists you make in the Library are kept the
+same way.</li>
 <li><strong>What you ask:</strong> your searches, your questions in Ask and the
 answers, and the conversation history the app keeps for you. Voice questions
 are turned into text on your iPhone, or by Apple when on-device recognition
@@ -115,6 +118,10 @@ of how much AI processing your account used each day, and server logs (which
 can include the addresses of links you save). Logs are kept for a limited time
 for security and fixing problems, then deleted.</li>
 </ul>
+<p>Nearby uses your iPhone's location on your iPhone, to show the saved
+places near you and tell you when you're close to one. Memory Dump never sends
+it to our server or to anyone else. The map itself is Apple's (MapKit), which
+shows your location as Apple Maps does, under Apple's privacy policy.</p>
 <p>We don't use advertising or analytics SDKs, don't track you across other
 apps or websites, and don't sell your data.</p>
 
@@ -130,7 +137,8 @@ or to advertise to you.</p>
 content goes to these services so they can process it for you:</p>
 <ul>
 <li><strong>Anthropic</strong> (Claude): reads what you save, writes your wiki,
-and answers your questions.</li>
+writes your weekly This Week page from that week's saves, and answers your
+questions.</li>
 <li><strong>Voyage AI</strong>: turns your saves and searches into search
 indexes and ranks results.</li>
 <li><strong>The provider of any API key you add</strong> (OpenAI, Google,
@@ -180,8 +188,8 @@ Memory Dump can't save or answer anything new until you allow it again.</li>
 downloads all your saves and wiki pages.</li>
 <li><strong>Correct it:</strong> edit your name and phone number in Settings,
 and correct any wiki page from the page itself.</li>
-<li><strong>Notifications and microphone</strong> are optional and can be
-turned off in iOS Settings.</li>
+<li><strong>Notifications, microphone and location</strong> are optional and
+can be turned off in iOS Settings.</li>
 </ul>
 <p>Depending on where you live (for example under the GDPR in the EU and UK, or
 California's CCPA), you may have further rights, such as to object to or
