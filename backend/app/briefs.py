@@ -2,6 +2,7 @@
 `GET /briefs/latest` serves: {"themes": [{"name", "count", "text", "items"}],
 "repeats": [item id], "try": [item id]}, ids as strings, theme text citing
 items as `[item:<id>]`. Here: which items a body names, and taking items out
+of it, which deleting an item does (`forget_item`) so no brief keeps a trace
 of it."""
 
 from __future__ import annotations
@@ -9,6 +10,11 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Any
+
+from sqlalchemy import Text, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import Brief
 
 # An `[item:…]` marker and the space before it, which goes with it.
 ITEM_MARKER_RE = re.compile(r"(\s*)\[item:([^\]]*)\]")
@@ -74,3 +80,19 @@ def without(body: dict[str, Any], gone: set[str]) -> dict[str, Any]:
         "repeats": keep(body.get("repeats") or []),
         "try": keep(body.get("try") or []),
     }
+
+
+async def forget_in_briefs(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
+    """Takes a deleted item out of every brief of its owner's that names it,
+    in the caller's transaction."""
+    ref = str(item_id)
+    briefs = (
+        await session.execute(
+            select(Brief)
+            .where(Brief.user_id == user_id)
+            .where(Brief.body.cast(Text).contains(ref, autoescape=True))
+            .with_for_update()
+        )
+    ).scalars()
+    for brief in briefs:
+        brief.body = without(brief.body, {ref})

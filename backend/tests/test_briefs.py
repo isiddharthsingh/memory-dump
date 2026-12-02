@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, insert, select
+from sqlalchemy import Text, create_engine, func, insert, select
 
 from app.briefs import without
 from app.config import get_settings
@@ -19,6 +19,7 @@ from app.main import app
 from app.workers import brief as brief_worker
 from app.workers.brief import brief_user
 from app.workers.digest import weekly_digest
+from app.workers.synthesize import forget_item
 from tests.conftest import Jobs, signup
 
 
@@ -272,6 +273,68 @@ def test_a_brief_isnt_written_for_a_quiet_week_or_without_consent(
     finally:
         client.delete("/v1/auth/me", headers=unconsented)
     assert _briefs(db, user_id) == []
+
+
+def test_deleting_an_item_takes_it_out_of_every_brief(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any, jobs: Jobs
+) -> None:
+    auth, user_id = account
+    x = _item(db, user_id, "X", 1)
+    y = _item(db, user_id, "Y", 2)
+    now = datetime.now(UTC)
+    body = {
+        "themes": [
+            {"name": "Only x", "count": 1, "text": f"Just x [item:{x}].", "items": [str(x)]},
+            {
+                "name": "Both",
+                "count": 3,
+                "text": (
+                    f"X said hooks run tests [item:{x}] and y agreed [item:{y}]. "
+                    f"Y showed caching [item:{y}]. X again. [item:{x}] Y once more!"
+                ),
+                "items": [str(x), str(y)],
+            },
+        ],
+        "repeats": [str(x), str(y)],
+        "try": [str(x)],
+    }
+    with db.begin() as conn:
+        conn.execute(
+            insert(Brief.__table__).values(
+                id=uuid.uuid4(),
+                user_id=user_id,
+                starts_at=now - timedelta(days=7),
+                ends_at=now,
+                saves=2,
+                body=body,
+            )
+        )
+
+    assert client.delete(f"/v1/items/{x}", headers=auth).status_code == 204
+    client.portal.call(forget_item, {}, str(user_id), str(x))  # type: ignore[union-attr]
+
+    [row] = _briefs(db, user_id)
+    assert row.body == {
+        "themes": [
+            {
+                "name": "Both",
+                "count": 2,
+                # Every sentence citing x goes, what it said with it; a
+                # marker after a sentence's end mark cites that sentence.
+                "text": f"Y showed caching [item:{y}]. Y once more!",
+                "items": [str(y)],
+            }
+        ],
+        "repeats": [str(y)],
+        "try": [],
+    }
+    with db.connect() as conn:
+        text = conn.execute(
+            select(func.count()).where(Brief.body.cast(Text).contains(str(x)))
+        ).scalar_one()
+    assert text == 0
+    brief = client.get("/v1/briefs/latest", headers=auth).json()
+    assert [i["id"] for i in brief["items"]] == [str(y)]
 
 
 def test_a_cited_sentence_goes_whole_and_one_citing_nothing_isnt_written() -> None:

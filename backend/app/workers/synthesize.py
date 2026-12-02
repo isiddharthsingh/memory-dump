@@ -22,6 +22,7 @@ from app.ai.synthesize import (
     propose_slugs,
     remove_from_page,
 )
+from app.briefs import forget_in_briefs
 from app.db.models import Chat, Item, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient
@@ -439,9 +440,10 @@ async def _set_wiki_status(item_id: uuid.UUID, status: str) -> None:
 
 @job
 async def forget_item(ctx: dict[str, Any], user_id: str, item_id: str) -> str:
-    """Removes a deleted item from its owner's wiki and Ask history.
+    """Removes a deleted item from its owner's wiki, Ask history and briefs.
 
-    Pages only it supported go at once, with the source cards that cite them.
+    Pages only it supported go at once, with the source cards that cite them,
+    and the item leaves every This Week brief that names it.
     Then Claude rewrites each page that cites it or links to a page that's
     gone, drafting from a copy outside any transaction and writing under the
     wiki lock if the page hasn't changed since, and stub pages nothing links
@@ -469,6 +471,7 @@ async def _forget(user_id: uuid.UUID, item_id: uuid.UUID) -> str:
         await lock_wiki(session, user_id)
         removed = await _drop_pages_of(session, user_id, item_id)
         await _scrub_chats(session, user_id, items={str(item_id)}, slugs=set(removed))
+        await forget_in_briefs(session, user_id, item_id)
         rows = (
             await session.execute(
                 select(TopicPage.id, TopicPage.slug, TopicPage.body_md).where(
