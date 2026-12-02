@@ -110,6 +110,9 @@ class PlaceOut(BaseModel):
     name: str
     address: str
     done: bool
+    # When the item was saved, and from where (its source).
+    saved: datetime
+    source: str
 
 
 def _one_of(allowed: tuple[str, ...]) -> AfterValidator:

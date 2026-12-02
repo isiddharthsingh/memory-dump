@@ -138,15 +138,26 @@ def test_the_map_gets_every_place_of_the_users_items_only(
             kind="place",
             details={"places": [{"name": "X", "address": ""}]},
         )
-        assert client.get("/v1/items/places", headers=auth).json() == [
+        places = client.get("/v1/items/places", headers=auth).json()
+        # When and where from it was saved, for "from a reel you saved Oct 30".
+        assert {(p["source"], bool(p.pop("saved"))) for p in places} == {("web", True)}
+        assert places == [
             {
                 "item": crawl,
                 "title": "Ramen crawl",
                 "name": "Ichiran",
                 "address": "Tokyo",
                 "done": False,
+                "source": "web",
             },
-            {"item": crawl, "title": "Ramen crawl", "name": "Afuri", "address": "", "done": False},
+            {
+                "item": crawl,
+                "title": "Ramen crawl",
+                "name": "Afuri",
+                "address": "",
+                "done": False,
+                "source": "web",
+            },
         ]
         # Someone else's item can't be marked, or seen.
         assert (

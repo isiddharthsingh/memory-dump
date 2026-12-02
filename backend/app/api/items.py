@@ -181,7 +181,7 @@ async def list_places(
     """Every place the caller's saved items name, newest item first, for the
     map. The app finds each one's coordinates from its name and address."""
     rows = await session.execute(
-        select(Item.id, Item.title, Item.details, Item.done_at)
+        select(Item.id, Item.title, Item.details, Item.done_at, Item.created_at, Item.source)
         .where(Item.user_id == current_user.id, Item.status == "ready", Item.kind == "place")
         .order_by(Item.created_at.desc(), Item.id.desc())
         .limit(PLACES_ITEMS)
@@ -193,6 +193,8 @@ async def list_places(
             name=place["name"],
             address=place.get("address") or "",
             done=row.done_at is not None,
+            saved=row.created_at,
+            source=row.source,
         )
         for row in rows
         for place in (row.details or {}).get("places") or []
