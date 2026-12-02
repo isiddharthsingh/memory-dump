@@ -14,7 +14,20 @@ from voyageai import error as voyage_error
 
 from app import kv, logging_setup  # noqa: F401  — configures stdlib + structlog
 from app.ai.wire import ProviderError
-from app.api import ai, ask, auth, chats, devices, export, ingest, items, legal, search, wiki
+from app.api import (
+    ai,
+    ask,
+    auth,
+    chats,
+    devices,
+    export,
+    ingest,
+    items,
+    legal,
+    lists,
+    search,
+    wiki,
+)
 from app.auth.rate_limit import AuthRateLimit
 from app.auth.supertokens import init_supertokens
 from app.config import get_settings
@@ -161,6 +174,7 @@ for router in (
     devices.router,
     export.router,
     ai.router,
+    lists.router,
 ):
     app.include_router(router, prefix="/v1")
     # The same routes unversioned, for app builds from before /v1.

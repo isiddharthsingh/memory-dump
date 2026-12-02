@@ -15,6 +15,7 @@ from app import kv, thumbnails
 from app.ai import routing
 from app.ai.analyze import KINDS
 from app.api.cached import cached_json
+from app.api.lists import list_matching, owned_list
 from app.api.schemas import (
     ItemChanges,
     ItemDetail,
@@ -85,8 +86,13 @@ async def list_items(
     reminder: bool | None = Query(
         None, description="Only items with a reminder set, or only those without"
     ),
+    list_id: Annotated[
+        uuid.UUID | None, Query(alias="list", description="Only items matching this smart list")
+    ] = None,
 ) -> list[Item]:
     stmt = select(Item).where(Item.user_id == current_user.id)
+    if list_id is not None:
+        stmt = stmt.where(list_matching(await owned_list(session, list_id, current_user)))
     if status_filter:
         stmt = stmt.where(Item.status == status_filter)
     if source:
@@ -108,7 +114,9 @@ async def list_items(
     result = await session.execute(stmt)
     # The whole Library's first page says how many items there are, for its
     # subtitle: kept on the user's row by a trigger, so it costs no query.
-    unfiltered = not (status_filter or tag or source or kind) and done is None and reminder is None
+    unfiltered = not (status_filter or tag or source or kind or list_id) and (
+        done is None and reminder is None
+    )
     if before is None and not offset and unfiltered:
         response.headers["X-Item-Count"] = str(current_user.item_count)
     return list(result.scalars().all())

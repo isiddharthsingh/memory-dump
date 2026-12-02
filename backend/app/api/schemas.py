@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AfterValidator,
     AwareDatetime,
     BaseModel,
     ConfigDict,
@@ -14,6 +15,9 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+from app.ai.analyze import KINDS
+from app.ai.retrieval import SOURCES
 
 
 class IngestRequest(BaseModel):
@@ -106,6 +110,68 @@ class PlaceOut(BaseModel):
     name: str
     address: str
     done: bool
+
+
+def _one_of(allowed: tuple[str, ...]) -> AfterValidator:
+    def check(value: str) -> str:
+        if value not in allowed:
+            raise ValueError(f"must be one of {', '.join(allowed)}")
+        return value
+
+    return AfterValidator(check)
+
+
+def _unique[T](values: list[T]) -> list[T]:
+    return list(dict.fromkeys(values))
+
+
+ListWord = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+
+
+class ListFilter(BaseModel):
+    """What a smart list holds: ready items matching any of `words` (in their
+    text or tags), from one of `sources`, of one of `kinds`, done or not.
+    Empty means any. Keys are single words because the app sends request
+    bodies without snake_case conversion; a filter left out is empty, `done`
+    null, as the app's encoder drops nils."""
+
+    words: Annotated[list[ListWord], Field(max_length=10), AfterValidator(_unique)] = Field(
+        default_factory=list
+    )
+    sources: Annotated[
+        list[Annotated[str, _one_of(SOURCES)]], Field(max_length=8), AfterValidator(_unique)
+    ] = Field(default_factory=list)
+    kinds: Annotated[
+        list[Annotated[str, _one_of(KINDS)]], Field(max_length=6), AfterValidator(_unique)
+    ] = Field(default_factory=list)
+    # Null: done or not. False: not done yet. True: done only.
+    done: bool | None = None
+
+
+class SmartListIn(ListFilter):
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+class SmartListOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    name: str
+    words: list[str]
+    sources: list[str]
+    kinds: list[str]
+    done: bool | None
+    # How many items match it now.
+    count: int
+    created_at: datetime
+    updated_at: datetime
+
+
+class ListPreview(BaseModel):
+    """How many items a filter matches, and the newest three."""
+
+    count: int
+    items: list[ItemSummary]
 
 
 class IngestResponse(BaseModel):
