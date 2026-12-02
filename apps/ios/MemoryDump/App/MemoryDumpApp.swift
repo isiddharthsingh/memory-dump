@@ -34,6 +34,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     return true
   }
 
+  // A tap on one of the phone's own notifications, or one of its buttons.
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+  ) async {
+    let request = response.notification.request
+    let identifier = request.identifier
+    let item = (request.content.userInfo[LocalAlerts.itemKey] as? String).flatMap(UUID.init)
+    let at = (request.content.userInfo[Reminders.atKey] as? Double).map(Date.init(timeIntervalSince1970:))
+    let action = response.actionIdentifier
+    await app.handleNotification(identifier: identifier, item: item, at: at, action: action)
+  }
+
   func application(
     _ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
   ) {

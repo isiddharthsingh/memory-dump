@@ -256,6 +256,40 @@ final class AppModel {
     }
   }
 
+  // MARK: The phone's notifications
+
+  /// A tap on one of the phone's own notifications, or one of its buttons.
+  func handleNotification(identifier: String, item: UUID?, at: Date?, action: String) async {
+    guard session != nil, let kind = LocalAlerts.kind(of: identifier) else { return }
+    // A reminder's buttons act only while it is still the save's reminder: one
+    // that rang Monday doesn't clear or move the Friday one set since.
+    var current = false
+    if kind == .reminder, let item {
+      await Reminders.shared.sync()
+      current = Reminders.isCurrent(at, Reminders.shared.time(of: item))
+    }
+    let tapped = action == UNNotificationDefaultActionIdentifier
+    switch (kind, LocalAlerts.Action(rawValue: action)) {
+    case (_, _) where tapped:
+      guard let item else { return }
+      router.show(.item(item))
+      // Opened from its reminder: it has done its job.
+      if current { _ = try? await Reminders.shared.set(item, at: nil) }
+    case (.reminder, .remindTomorrow?):
+      guard current, let item,
+        let tomorrow = ReminderChoice.presets().first(where: { $0.label == "Tomorrow morning" })
+      else { return }
+      _ = try? await Reminders.shared.set(item, at: tomorrow.date)
+    case (_, .done?):
+      guard let item else { return }
+      _ = try? await APIClient.shared.setDone(item, true)
+      if current { _ = try? await Reminders.shared.set(item, at: nil) }
+      libraryVersion += 1
+    default:
+      break
+    }
+  }
+
   func wentToBackground() {
     isActive = false
     // A send under way finishes, and the loop stops after it: cutting it off

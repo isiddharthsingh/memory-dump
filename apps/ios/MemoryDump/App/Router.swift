@@ -33,6 +33,13 @@ final class Router {
     }
   }
 
+  /// Opens a screen from outside the tabs (a notification): the Library, with
+  /// only that screen on its stack.
+  func show(_ route: Route) {
+    tab = .library
+    libraryPath = [route]
+  }
+
   func ask(_ question: String, scope: AskScope? = nil) {
     askScope = scope
     askDraft = question
