@@ -2,8 +2,8 @@ import MapKit
 import SwiftUI
 
 /// Finds where a saved place is from its name and address, on the phone, and
-/// remembers the answer: a place's coordinates don't change, and MapKit
-/// limits how many searches an app may make.
+/// remembers the answer for 30 days: MapKit limits how many searches an app
+/// may make, and Apple's terms allow keeping its answers only for a while.
 enum PlaceLocator {
   enum Answer {
     case found(CLLocationCoordinate2D)
@@ -13,14 +13,26 @@ enum PlaceLocator {
     case later
   }
 
-  private static let file = URL.cachesDirectory.appending(path: "place-coordinates.json")
-  /// Each query's latitude and longitude; empty for a place MapKit doesn't know.
+  /// In Application Support, not Caches: Nearby watches places from it, and
+  /// a purged cache would quietly stop the alerts. Builds before kept it in
+  /// Caches, which is read once when this file isn't there yet.
+  private static let file = URL.applicationSupportDirectory.appending(path: "place-coordinates.json")
+  private static let oldFile = URL.cachesDirectory.appending(path: "place-coordinates.json")
+  /// Each query's latitude, longitude and when it was found (seconds since
+  /// 1970); only the time for a place MapKit doesn't know. Older builds kept
+  /// no time, which reads as expired.
   private static var known: [String: [Double]] =
-    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
+    ((try? Data(contentsOf: file)) ?? (try? Data(contentsOf: oldFile)))
+    .flatMap { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
 
-  static func remembered(_ query: String) -> Answer? {
-    guard let spot = known[query] else { return nil }
-    return spot.count == 2 ? .found(.init(latitude: spot[0], longitude: spot[1])) : .unknown
+  /// How long an answer is kept before MapKit is asked again.
+  static let keep: TimeInterval = 30 * 24 * 3600
+
+  static func remembered(_ query: String, now: Date = .now) -> Answer? {
+    guard let spot = known[query], let at = spot.last, spot.count == 1 || spot.count == 3,
+      now.timeIntervalSince1970 - at < keep
+    else { return nil }
+    return spot.count == 3 ? .found(.init(latitude: spot[0], longitude: spot[1])) : .unknown
   }
 
   /// Bumped by `forget`, so a search that was under way then isn't remembered.
@@ -49,11 +61,16 @@ enum PlaceLocator {
     generation += 1
     known = [:]
     try? FileManager.default.removeItem(at: file)
+    try? FileManager.default.removeItem(at: oldFile)
   }
 
   private static func remember(_ query: String, _ spot: [Double], asked: Int) {
     guard asked == generation else { return }
-    known[query] = spot
+    let now = Date.now.timeIntervalSince1970
+    known[query] = spot + [now]
+    // Answers past their 30 days go from the file too.
+    known = known.filter { now - ($0.value.last ?? 0) < keep && ($0.value.count == 1 || $0.value.count == 3) }
+    try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
     try? JSONEncoder().encode(known).write(to: file, options: .atomic)
   }
 }
@@ -136,6 +153,9 @@ struct PlacesMapView: View {
   @State private var model = PlacesModel()
   @State private var selected: String?
   @State private var position: MapCameraPosition = .automatic
+  @State private var nearby = NearbyAlerts.shared
+  @State private var turningOn = false
+  @State private var alertsRefused = false
 
   var body: some View {
     NavigationStack {
@@ -166,6 +186,101 @@ struct PlacesMapView: View {
       }
     }
     .task { await model.load() }
+    .task {
+      nearby.askWhileUsing()
+      await nearby.follow()
+    }
+    // The places just located may be nearer than the ones watched.
+    .onChange(of: model.locating) { _, locating in
+      if !locating { Task { await nearby.refresh() } }
+    }
+    .alert("Nearby alerts need two permissions", isPresented: $alertsRefused) {
+      Button("Open Settings") {
+        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+      }
+      Button("Not now", role: .cancel) {}
+    } message: {
+      Text("Allow Memory Dump to use your location Always and to send notifications, in Settings.")
+    }
+  }
+
+  /// The undone places nearest the phone, while its location is known.
+  private var nearest: [(pin: PlacesModel.Pin, meters: CLLocationDistance)] {
+    guard let here = nearby.here else { return [] }
+    return model.pins.filter { !$0.place.done }
+      .map { ($0, CLLocation(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude).distance(from: here)) }
+      .sorted { $0.1 < $1.1 }
+      .prefix(3)
+      .map { (pin: $0.0, meters: $0.1) }
+  }
+
+  /// "Near you" and the switch for the alerts, under the map.
+  private var nearYou: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if !nearest.isEmpty {
+        HStack(alignment: .firstTextBaseline) {
+          Text("Near you").font(.display(20, .heavy, relativeTo: .title3)).foregroundStyle(Palette.ink)
+          Spacer()
+          Text("places you haven’t been").font(.footnote).foregroundStyle(Palette.ink3)
+        }
+        VStack(spacing: 0) {
+          ForEach(nearest, id: \.pin.id) { near in
+            Button {
+              withAnimation { selected = near.pin.id }
+            } label: {
+              HStack(spacing: 12) {
+                Image(systemName: "mappin.and.ellipse")
+                  .font(.subheadline.weight(.bold)).foregroundStyle(Swatch.salmon.ink)
+                  .frame(width: 34, height: 34)
+                  .background(Swatch.salmon.fill, in: .circle)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(near.pin.place.name).font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+                  Text(distanceLine(near.pin.place, near.meters)).font(.subheadline).foregroundStyle(Palette.ink2)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right").font(.footnote.weight(.bold)).foregroundStyle(Palette.ink3)
+              }
+              .padding(.horizontal, 14)
+              .padding(.vertical, 10)
+              .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            if near.pin.id != nearest.last?.pin.id { Divider().overlay(Palette.hairline) }
+          }
+        }
+        .background(Palette.card, in: .rect(cornerRadius: 20))
+      }
+      Toggle(isOn: Binding(get: { nearby.enabled }, set: { on in Task { await setAlerts(on) } })) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Tell me when I’m close").font(.body.weight(.semibold)).foregroundStyle(Palette.ink)
+          Text("At most two a day, once per place. Memory Dump never sends your location anywhere.")
+            .font(.footnote).foregroundStyle(Palette.ink3)
+        }
+      }
+      .tint(Palette.ready)
+      .disabled(turningOn)
+      .padding(14)
+      .background(Palette.card, in: .rect(cornerRadius: 20))
+    }
+    .padding(12)
+    .background(Palette.ground.opacity(0.96), in: .rect(cornerRadius: 26))
+    .padding(.horizontal, 8)
+    .padding(.bottom, 8)
+  }
+
+  private func distanceLine(_ place: SavedPlace, _ meters: CLLocationDistance) -> String {
+    let saved = place.saved.map { ", \($0.formatted(.dateTime.month(.abbreviated).day()))" } ?? ""
+    return "\(NearbyPlanner.distance(meters)) · from \(NearbyPlanner.what(place.source)) you saved\(saved)"
+  }
+
+  private func setAlerts(_ on: Bool) async {
+    turningOn = true
+    defer { turningOn = false }
+    if on {
+      if !(await nearby.enable()) { alertsRefused = true }
+    } else {
+      await nearby.disable()
+    }
   }
 
   /// Shows every pin there is so far, with room around the outermost ones;
@@ -189,14 +304,16 @@ struct PlacesMapView: View {
 
   private var map: some View {
     Map(position: $position, selection: $selected) {
+      UserAnnotation()
       ForEach(model.pins) { pin in
         Marker(pin.place.name, systemImage: pin.place.done ? "checkmark" : "mappin", coordinate: pin.coordinate)
           .tint(pin.place.done ? Palette.ready : Palette.accent)
           .tag(pin.id)
       }
     }
+    .mapControls { MapUserLocationButton() }
     .safeAreaInset(edge: .bottom) {
-      if let pin = model.pins.first(where: { $0.id == selected }) { card(pin.place) }
+      if let pin = model.pins.first(where: { $0.id == selected }) { card(pin.place) } else { nearYou }
     }
     // On the map, under the bar: a bar's subtitle is lost against the map.
     .overlay(alignment: .top) {

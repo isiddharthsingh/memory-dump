@@ -24,6 +24,7 @@ struct SettingsView: View {
   /// Whose models are in use and the month's spend; nil until it's known.
   @State private var ai: AISettings?
   @State private var tryOne = TryOne.shared
+  @State private var nearby = NearbyAlerts.shared
   @State private var nudgesRefused = false
 
   var body: some View {
@@ -112,10 +113,11 @@ struct SettingsView: View {
                 set: { tryOne.time = $0; Task { await tryOne.schedule() } }),
               displayedComponents: .hourAndMinute)
           }
+          Toggle("Places nearby", isOn: Binding(get: { nearby.enabled }, set: { on in Task { await setNearby(on) } }))
         } header: {
           Text("Nudges")
         } footer: {
-          Text("Your iPhone sends these itself. The daily how-to picks one you haven’t tried.")
+          Text("Your iPhone sends these itself. The daily how-to picks one you haven’t tried; places nearby uses your location on your iPhone and never sends it anywhere.")
         }
         .listRowBackground(Palette.card)
         .tint(Palette.ready)
@@ -125,7 +127,7 @@ struct SettingsView: View {
           }
           Button("Not now", role: .cancel) {}
         } message: {
-          Text("Memory Dump needs permission to send notifications.")
+          Text("Memory Dump needs permission to send notifications (and, for places nearby, to use your location Always).")
         }
 
         Section {
@@ -312,6 +314,14 @@ struct SettingsView: View {
     }
     tryOne.enabled = on
     await tryOne.schedule()
+  }
+
+  private func setNearby(_ on: Bool) async {
+    if on {
+      if !(await nearby.enable()) { nudgesRefused = true }
+    } else {
+      await nearby.disable()
+    }
   }
 
   /// Downloads the export, then offers it to Files and other apps.

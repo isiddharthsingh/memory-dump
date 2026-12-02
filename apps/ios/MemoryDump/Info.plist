@@ -31,6 +31,10 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Memory Dump uses your local network only to reach a development server on your Wi-Fi.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>To tell you when you’re near a place you saved, Memory Dump checks your location in the background, on your iPhone. It never sends your location to its server.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Memory Dump shows where you are on the map of your saved places. It never sends your location to its server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow Memory Dump to use the microphone so you can ask questions by voice.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

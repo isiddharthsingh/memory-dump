@@ -31,6 +31,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     Theme.styleNavigationBars()
     // Not before the account agrees to AI processing (AppModel.keep asks then).
     if app.session?.user.aiConsentAt != nil { Task { await app.registerForPush() } }
+    // iOS starts the app in the background when a watched place is reached;
+    // the watch has to be listening again for the event to arrive.
+    if app.session != nil { Task { await NearbyAlerts.shared.resume() } }
     return true
   }
 

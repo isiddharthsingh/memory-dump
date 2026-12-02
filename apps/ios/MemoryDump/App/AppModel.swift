@@ -212,11 +212,12 @@ final class AppModel {
     await OfflineSync.run()
   }
 
-  /// Schedules the phone's own notifications again: reminders and the daily
-  /// how-to.
+  /// Schedules the phone's own notifications again: reminders, the daily
+  /// how-to and the places watched nearby.
   func scheduleAlerts() async {
     await Reminders.shared.sync()
     await TryOne.shared.schedule()
+    await NearbyAlerts.shared.refresh()
   }
 
   /// Has the Library load again: something it shows changed elsewhere (a

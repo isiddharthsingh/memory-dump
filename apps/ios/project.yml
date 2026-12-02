@@ -76,6 +76,8 @@ targets:
         NSMicrophoneUsageDescription: Allow Memory Dump to use the microphone so you can ask questions by voice.
         NSSpeechRecognitionUsageDescription: Memory Dump turns what you say into a question. Your audio is processed on your iPhone, or by Apple when on-device recognition isn't available.
         NSLocalNetworkUsageDescription: Memory Dump uses your local network only to reach a development server on your Wi-Fi.
+        NSLocationWhenInUseUsageDescription: Memory Dump shows where you are on the map of your saved places. It never sends your location to its server.
+        NSLocationAlwaysAndWhenInUseUsageDescription: To tell you when you’re near a place you saved, Memory Dump checks your location in the background, on your iPhone. It never sends your location to its server.
         # Plain http:// to *.local and unqualified hosts, for a server on your Wi-Fi.
         # Same exception the Expo app had.
         NSAppTransportSecurity:

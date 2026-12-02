@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Testing
 
@@ -110,6 +111,35 @@ import Testing
   @Test func nothingToPickPlansNothing() {
     #expect(TryOne.plan([], from: now, minutes: 600, skipped: [], pinned: [:], kept: [:]).isEmpty)
     #expect(TryOne.plan(["a"], from: now, minutes: 600, skipped: ["a"], pinned: [:], kept: [:]).isEmpty)
+  }
+}
+
+/// Nearby: which places are watched, and when one may alert.
+@Suite struct NearbyPlannerTests {
+  private func spot(_ id: String, _ lat: Double, done: Bool = false, address: Bool = true) -> NearbyPlanner.Spot {
+    NearbyPlanner.Spot(id: id, latitude: lat, longitude: 0, done: done, hasAddress: address)
+  }
+
+  @Test func watchesTheNearestUndonePlacesWithAnAddress() {
+    let here = CLLocation(latitude: 0, longitude: 0)
+    let spots = [spot("far", 0.5), spot("done", 0.001, done: true), spot("noaddress", 0.001, address: false), spot("near", 0.002)]
+    #expect(NearbyPlanner.nearest(spots, to: here).map(\.id) == ["near", "far"])
+    #expect(NearbyPlanner.nearest(spots, to: here, limit: 1).map(\.id) == ["near"])
+  }
+
+  @Test func namesConditionsWithLettersAndDigitsOnly() {
+    let id = NearbyAlerts.conditionID("6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f|Joe's Pizza|7 Carmine St, New York")
+    #expect(id.wholeMatch(of: /p[0-9a-f]{24}/) != nil)
+    #expect(id == NearbyAlerts.conditionID("6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f|Joe's Pizza|7 Carmine St, New York"))
+    #expect(id != NearbyAlerts.conditionID("other"))
+  }
+
+  @Test func alertsOncePerPlaceAndTwiceADay() {
+    let now = Date.now
+    #expect(NearbyPlanner.mayAlert("a", now: now, history: [:]))
+    #expect(!NearbyPlanner.mayAlert("a", now: now, history: ["a": now.addingTimeInterval(-86_400 * 30)]))
+    #expect(!NearbyPlanner.mayAlert("c", now: now, history: ["a": now, "b": now]))
+    #expect(NearbyPlanner.mayAlert("c", now: now, history: ["a": now.addingTimeInterval(-86_400 * 2)]))
   }
 }
 
