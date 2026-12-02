@@ -50,13 +50,62 @@ final class APIClient {
   /// `saves: false` it is the server's answer or an error, never a saved copy.
   func listItems(
     limit: Int? = nil, before: UUID? = nil, status: String? = nil, tag: String? = nil,
-    source: String? = nil, kind: String? = nil, saves: Bool = true
+    source: String? = nil, kind: String? = nil, done: Bool? = nil, reminder: Bool? = nil,
+    list: UUID? = nil, saves: Bool = true
   ) async throws -> [ItemSummary] {
     let query: [String: String?] = [
       "limit": limit.map(String.init), "before": before?.lower, "status": status,
-      "tag": tag, "source": source, "kind": kind,
+      "tag": tag, "source": source, "kind": kind, "done": done.map { $0 ? "true" : "false" },
+      "reminder": reminder.map { $0 ? "true" : "false" }, "list": list?.lower,
     ]
     return try await send("/items", query: query, saves: saves)
+  }
+
+  /// When to be reminded of the item; nil clears the reminder.
+  func setReminder(_ id: UUID, at: Date?) async throws -> ItemDetail {
+    try await send(
+      "/items/\(id.lower)/reminder", method: "PUT", body: ReminderBody(at: at?.ISO8601Format()),
+      saveAs: "/items/\(id.lower)")
+  }
+
+  /// How many ready saves of a kind there are and how many are done.
+  func progress(kind: String) async throws -> KindProgress {
+    try await send("/items/progress", query: ["kind": kind])
+  }
+
+  // MARK: Lists
+
+  func lists() async throws -> [SmartList] {
+    try await send("/lists")
+  }
+
+  func createList(name: String, rules: ListRules) async throws -> SmartList {
+    try await send("/lists", method: "POST", body: ListBody(name: name, rules: rules))
+  }
+
+  func updateList(_ id: UUID, name: String, rules: ListRules) async throws -> SmartList {
+    try await send("/lists/\(id.lower)", method: "PUT", body: ListBody(name: name, rules: rules))
+  }
+
+  func deleteList(_ id: UUID) async throws {
+    _ = try await data("/lists/\(id.lower)", method: "DELETE")
+  }
+
+  /// How many saves these rules would hold, and the newest few. Not saved.
+  func previewList(_ rules: ListRules) async throws -> ListPreview {
+    try await send("/lists/preview", method: "POST", body: rules)
+  }
+
+  // MARK: The week
+
+  /// Drops the saved copy of the week's page, which names a save just deleted.
+  func forgetLatestBrief() {
+    forget("/briefs/latest")
+  }
+
+  /// The newest Sunday page; APIError 404 when none has been written yet.
+  func latestBrief() async throws -> Brief {
+    try await send("/briefs/latest")
   }
 
   /// The Library's first page with no filter, and how many items there are
@@ -396,6 +445,31 @@ final class APIClient {
   private struct ChatBody: Encodable {
     let turns: [ChatTurn]
     let version: Int
+  }
+
+  /// `at` goes as null to clear the reminder, never left out.
+  private struct ReminderBody: Encodable {
+    let at: String?
+
+    func encode(to encoder: Encoder) throws {
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(at, forKey: .at)
+    }
+
+    enum CodingKeys: String, CodingKey { case at }
+  }
+
+  private struct ListBody: Encodable {
+    let name: String
+    let rules: ListRules
+
+    func encode(to encoder: Encoder) throws {
+      try rules.encode(to: encoder)
+      var c = encoder.container(keyedBy: CodingKeys.self)
+      try c.encode(name, forKey: .name)
+    }
+
+    enum CodingKeys: String, CodingKey { case name }
   }
 
   /// `saveAs` saves a write's answer as the copy of the GET at that path, for

@@ -21,6 +21,8 @@ struct ItemSummary: Codable, Identifiable, Hashable {
   var kind: String? = nil
   /// When it was marked done; nil while it isn't.
   var doneAt: Date? = nil
+  /// When the person asked to be reminded of it; nil when they didn't.
+  var remindAt: Date? = nil
 
   /// The statuses of a save the server hasn't finished with: waiting, then running.
   static let busyStatuses = ["pending", "processing"]
@@ -50,6 +52,7 @@ struct ItemDetail: Codable, Identifiable, Hashable {
   var kind: String? = nil
   var doneAt: Date? = nil
   var details: ItemDetails? = nil
+  var remindAt: Date? = nil
 
   var isBusy: Bool { ItemSummary.busyStatuses.contains(status) }
   var isDone: Bool { doneAt != nil }
@@ -79,9 +82,94 @@ struct SavedPlace: Codable, Hashable, Identifiable {
   let name: String
   let address: String
   let done: Bool
+  /// When the save that names it was made, and where it came from. Nil from
+  /// servers older than Nearby.
+  var saved: Date? = nil
+  var source: String? = nil
 
   var id: String { "\(item.lower)|\(name)|\(address)" }
   var query: String { ItemDetails.Place(name: name, address: address).query }
+}
+
+/// A saved, named filter shown in the Library (`/lists`). The server matches
+/// items against it on every read, so it fills itself as the person saves.
+struct SmartList: Codable, Identifiable, Hashable {
+  let id: UUID
+  let name: String
+  let words: [String]
+  let sources: [String]
+  let kinds: [String]
+  /// Nil for every save, false for those not done yet, true for done ones.
+  let done: Bool?
+  /// How many saves match it now.
+  let count: Int
+  let createdAt: Date
+  let updatedAt: Date
+
+  var rules: ListRules { ListRules(words: words, sources: sources, kinds: kinds, done: done) }
+}
+
+/// What a list is made of, as the editor sends it. Single-word keys, and
+/// `done` is sent as null rather than left out.
+struct ListRules: Codable, Hashable {
+  var words: [String] = []
+  var sources: [String] = []
+  var kinds: [String] = []
+  var done: Bool? = nil
+
+  var isEmpty: Bool { words.isEmpty && sources.isEmpty && kinds.isEmpty && done == nil }
+
+  enum CodingKeys: String, CodingKey { case words, sources, kinds, done }
+
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encode(words, forKey: .words)
+    try c.encode(sources, forKey: .sources)
+    try c.encode(kinds, forKey: .kinds)
+    try c.encode(done, forKey: .done)
+  }
+}
+
+/// How many saves a list's rules would hold, and the newest few.
+struct ListPreview: Codable, Hashable {
+  let count: Int
+  let items: [ItemSummary]
+}
+
+/// How many ready saves of a kind there are, and how many are done.
+struct KindProgress: Codable, Hashable {
+  let total: Int
+  let done: Int
+}
+
+/// The Sunday page (`/briefs/latest`): the week's saves in a few themes, the
+/// ones that repeated something saved before, and a few worth trying.
+struct Brief: Codable, Identifiable, Hashable {
+  struct Theme: Codable, Hashable {
+    let name: String
+    let count: Int
+    /// A sentence or two citing saves as `[item:<id>]`.
+    let text: String
+    let items: [UUID]
+  }
+
+  let id: UUID
+  let startsAt: Date
+  let endsAt: Date
+  let saves: Int
+  let themes: [Theme]
+  let repeats: [UUID]
+  let tryItems: [UUID]
+  /// Every save the page names that still exists.
+  let items: [ItemSummary]
+  let createdAt: Date
+
+  enum CodingKeys: String, CodingKey {
+    case id, startsAt, endsAt, saves, themes, repeats, items, createdAt
+    case tryItems = "try"
+  }
+
+  func item(_ id: UUID) -> ItemSummary? { items.first { $0.id == id } }
 }
 
 struct TopicPageSummary: Codable, Identifiable, Hashable {
