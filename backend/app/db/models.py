@@ -146,6 +146,9 @@ class Item(Base):
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     # When the user marked it done (been there, cooked it, bought it).
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the user asked to be reminded of it; the phone schedules the
+    # notification itself.
+    remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -252,6 +255,58 @@ class Chat(Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class SmartList(Base):
+    """A filter the user saved and named, shown in the Library. It holds no
+    items: the ones that match are found each time (app/api/lists.py)."""
+
+    __tablename__ = "smart_lists"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    # An item matches when any word does (empty: every item), its source is
+    # one of `sources` and its kind one of `kinds` (empty: any).
+    words: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    sources: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    kinds: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
+    # Null for done or not, else only items done (true) or not yet (false).
+    done: Mapped[bool | None] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
+class Brief(Base):
+    """The weekly page about what the user saved between `starts_at` and
+    `ends_at` (app/workers/brief.py). `body` is {"themes": [{"name", "count",
+    "text", "items"}], "repeats": [item id], "try": [item id]}; theme text
+    cites items as `[item:<id>]`."""
+
+    __tablename__ = "briefs"
+    __table_args__ = (UniqueConstraint("user_id", "starts_at", name="uq_briefs_user_starts"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    # How many saves the week had, all of them, not only those the body names.
+    saves: Mapped[int] = mapped_column(Integer, nullable=False)
+    body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
