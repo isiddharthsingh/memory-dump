@@ -90,6 +90,14 @@ class ItemReminder(BaseModel):
         return value
 
 
+class ItemProgress(BaseModel):
+    """How many of the user's ready items of a kind there are, and how many
+    are done."""
+
+    total: int
+    done: int
+
+
 class PlaceOut(BaseModel):
     """One place a saved item names, for the map."""
 

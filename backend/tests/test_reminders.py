@@ -1,4 +1,5 @@
-"""Reminders on saves."""
+"""Reminders on saves, the how-to progress count, and what the map's places say
+about where they came from."""
 
 import uuid
 from collections.abc import Iterator
@@ -131,3 +132,33 @@ def test_someone_elses_item_gets_no_reminder(
         assert client.get(f"/v1/items/{theirs}", headers=stranger).json()["remind_at"] is None
     finally:
         client.delete("/v1/auth/me", headers=stranger)
+
+
+def test_progress_counts_the_ready_items_of_a_kind_and_how_many_are_done(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    auth, user_id = account
+    _item(db, user_id, "Sourdough", kind="howto", done_at=datetime.now(UTC))
+    _item(db, user_id, "Knife skills", kind="howto")
+    _item(db, user_id, "Fix a zip", kind="howto")
+    _item(db, user_id, "Still saving", kind="howto", status="pending")
+    _item(db, user_id, "Ramen", kind="recipe", done_at=datetime.now(UTC))
+    stranger = signup(client)
+    try:
+        stranger_id = uuid.UUID(client.get("/v1/auth/me", headers=stranger).json()["id"])
+        _item(db, stranger_id, "Theirs", kind="howto", done_at=datetime.now(UTC))
+
+        resp = client.get("/v1/items/progress", params={"kind": "howto"}, headers=auth)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"total": 3, "done": 1}
+        assert client.get("/v1/items/progress", params={"kind": "media"}, headers=auth).json() == {
+            "total": 0,
+            "done": 0,
+        }
+    finally:
+        client.delete("/v1/auth/me", headers=stranger)
+    assert (
+        client.get("/v1/items/progress", params={"kind": "idea"}, headers=auth).status_code == 422
+    )
+    assert client.get("/v1/items/progress", headers=auth).status_code == 422
+    assert client.get("/v1/items/progress", params={"kind": "howto"}).status_code == 401

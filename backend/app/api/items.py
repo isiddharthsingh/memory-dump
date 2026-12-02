@@ -13,12 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import kv, thumbnails
 from app.ai import routing
+from app.ai.analyze import KINDS
 from app.api.cached import cached_json
 from app.api.schemas import (
     ItemChanges,
     ItemDetail,
     ItemDone,
     ItemPatch,
+    ItemProgress,
     ItemReminder,
     ItemSummary,
     PlaceOut,
@@ -187,6 +189,24 @@ async def list_places(
         for row in rows
         for place in (row.details or {}).get("places") or []
     ]
+
+
+@router.get("/progress", response_model=ItemProgress)
+async def kind_progress(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    kind: str = Query(pattern=f"^({'|'.join(KINDS)})$", description="One of the kinds"),
+) -> ItemProgress:
+    """How many of the caller's ready items of a kind there are, and how many
+    of them are done ("3 of 62 how-tos tried")."""
+    row = (
+        await session.execute(
+            select(func.count(), func.count(Item.done_at)).where(
+                Item.user_id == current_user.id, Item.status == "ready", Item.kind == kind
+            )
+        )
+    ).one()
+    return ItemProgress(total=row[0], done=row[1])
 
 
 @router.get("/changes", response_model=ItemChanges)
