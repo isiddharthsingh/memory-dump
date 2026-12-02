@@ -133,13 +133,15 @@ versioned.
 | DELETE | `/v1/auth/me`         | delete the account and everything in it |
 | POST   | `/v1/ingest`          | submit a URL                            |
 | POST   | `/v1/ingest/file`     | upload a PDF or image, up to 5 MB (`Idempotency-Key`) |
-| GET    | `/v1/items`           | list (filter by `status`, `tag`, `source`, `kind`, `done`; page with `before=<id>`) |
-| GET    | `/v1/items/places`    | every place the saved items name, for the map |
+| GET    | `/v1/items`           | list (filter by `status`, `tag`, `source`, `kind`, `done`, `reminder`, `list=<id>`; page with `before=<id>`) |
+| GET    | `/v1/items/places`    | every place the saved items name, with when and from where each was saved, for the map |
+| GET    | `/v1/items/progress`  | how many ready items of a `kind` there are, and how many are done |
 | GET    | `/v1/items/changes`   | ids changed and deleted since `since`   |
 | GET    | `/v1/items/tags`      | tag counts for the chip filter         |
 | GET    | `/v1/items/{id}`      | item detail (ETag)                      |
 | PATCH  | `/v1/items/{id}`      | edit the note, re-run the pipeline      |
 | PUT    | `/v1/items/{id}/done` | mark done or not done (`{"done": true}`) |
+| PUT    | `/v1/items/{id}/reminder` | set or clear when to be reminded (`{"at": "2026-12-25T09:00:00+05:30"}`, or `null`) |
 | POST   | `/v1/items/{id}/retry` | re-queue a failed item                 |
 | GET    | `/v1/items/{id}/thumbnail` | an upload's thumbnail (JPEG)       |
 | DELETE | `/v1/items/{id}`      | delete                                  |
@@ -154,6 +156,12 @@ versioned.
 | GET    | `/v1/wiki/{slug}`     | topic page markdown and its corrections (ETag) |
 | POST   | `/v1/wiki/{slug}/corrections` | say what the page gets wrong; it is rewritten to agree |
 | DELETE | `/v1/wiki/{slug}/corrections/{id}` | stop holding the page to a correction |
+| GET    | `/v1/lists`           | smart lists, oldest first, each with how many items match it now |
+| POST   | `/v1/lists`           | save a smart list (`name`, `words`, `sources`, `kinds`, `done`) |
+| POST   | `/v1/lists/preview`   | how many items a list's filter matches, and the newest three |
+| PUT    | `/v1/lists/{id}`      | change a smart list                     |
+| DELETE | `/v1/lists/{id}`      | delete a smart list                     |
+| GET    | `/v1/briefs/latest`   | the newest This Week page: themes, repeats, what to try, and the items it names (ETag) |
 | GET    | `/v1/export/obsidian` | the library as a zip of Markdown notes for an Obsidian vault |
 | GET    | `/v1/ai`              | whose models the account uses, its saved keys (last 4 characters only) and the month's spend |
 | PUT    | `/v1/ai/keys/{provider}` | save your own key for `anthropic`, `openai`, `gemini`, `openrouter` or `bedrock` (checked with the provider, stored encrypted) and use it |
