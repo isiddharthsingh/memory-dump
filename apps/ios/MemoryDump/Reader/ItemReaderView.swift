@@ -175,7 +175,13 @@ struct ItemReaderView: View {
         if it.status == "ready" {
           KindCard(item: it) { done in Task { await model.setDone(done) } }
         }
-        if it.status == "ready", hasArticle { article }
+        // A reel's text is in parts (on screen, said, caption) to copy from,
+        // rather than one article.
+        if it.status == "ready", it.source == "instagram", !ReelTextCard.parts(model.reader).isEmpty {
+          ReelTextCard(content: model.reader)
+        } else if it.status == "ready", hasArticle {
+          article
+        }
         connections
         details(it)
       }

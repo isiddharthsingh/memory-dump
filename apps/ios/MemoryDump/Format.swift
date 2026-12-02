@@ -48,6 +48,14 @@ enum Format {
   /// "Been there" for a place, "Done" for a save with no kind of its own.
   static func doneLabel(_ kind: String?) -> String { Self.kind(kind)?.done ?? "Done" }
 
+  /// Whether the text's first letter is in a script written right to left
+  /// (Urdu, Arabic, Hebrew), so a line of it aligns to the right.
+  static func isRightToLeft(_ text: String) -> Bool {
+    guard let first = text.unicodeScalars.first(where: { $0.properties.isAlphabetic }) else { return false }
+    return (0x0590...0x08FF).contains(first.value) || (0xFB1D...0xFDFF).contains(first.value)
+      || (0xFE70...0xFEFF).contains(first.value)
+  }
+
   /// Apple Maps, searching for a place by its name and address.
   static func mapsURL(_ query: String) -> URL? {
     var parts = URLComponents(string: "https://maps.apple.com/")
@@ -281,6 +289,11 @@ struct ReaderContent: Equatable {
   /// The video's channel or the post's author.
   let author: String?
   let isStub: Bool
+  /// A reel's text read from its frames, what was said in it, and the
+  /// post's caption: what "From the reel" shows, ready to copy.
+  var onScreen: String? = nil
+  var transcript: String? = nil
+  var caption: String? = nil
 
   private static let bodyPriority = ["Body", "Transcript", "Tweet", "Description", "Summary"]
 
@@ -302,6 +315,10 @@ struct ReaderContent: Equatable {
     self.init(
       body: body, bodySection: section, post: sections["Tweet"], note: sections["User note"],
       author: sections["Author"] ?? sections["Channel"], isStub: (body?.count ?? 0) < 40)
+    let present = { (key: String) in sections[key].flatMap { $0.isEmpty ? nil : $0 } }
+    onScreen = present("On screen")
+    transcript = present("Transcript")
+    caption = present("Description")
   }
 
   private init(
