@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     UNUserNotificationCenter.current().delegate = self
+    LocalAlerts.registerCategories()
     Theme.styleNavigationBars()
     // Not before the account agrees to AI processing (AppModel.keep asks then).
     if app.session?.user.aiConsentAt != nil { Task { await app.registerForPush() } }
