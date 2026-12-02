@@ -69,6 +69,50 @@ import Testing
   }
 }
 
+/// Try One: which how-to each day brings.
+@Suite struct TryOnePlanTests {
+  private static var calendar: Calendar = {
+    var c = Calendar(identifier: .gregorian)
+    c.timeZone = TimeZone(identifier: "UTC")!
+    return c
+  }()
+  private let now = Date(timeIntervalSinceReferenceDate: 820_000_000)  // a day at 00:00 + offset
+
+  @Test func eachDayBringsADifferentSave() {
+    let plan = TryOne.plan(
+      ["a", "b", "c", "d", "e", "f", "g", "h"], from: now, minutes: 19 * 60, skipped: [], pinned: [:], kept: [:],
+      calendar: Self.calendar)
+    #expect(plan.count == 7)
+    #expect(Set(plan.map(\.item)).count == 7)
+    #expect(plan.allSatisfy { Self.calendar.component(.hour, from: $0.fire) == 19 })
+  }
+
+  @Test func skippedSavesAreNeverPicked() {
+    let plan = TryOne.plan(
+      ["a", "b", "c"], from: now, minutes: 600, skipped: ["b"], pinned: [:], kept: [:], calendar: Self.calendar)
+    #expect(!plan.map(\.item).contains("b"))
+  }
+
+  @Test func aDayKeepsItsPickAndAPinnedSaveWaitsForItsDay() {
+    let today = TryOne.dayKey(now, calendar: Self.calendar)
+    let tomorrow = TryOne.dayKey(now.addingTimeInterval(86_400), calendar: Self.calendar)
+    let kept = TryOne.plan(
+      ["a", "b", "c"], from: now, minutes: 600, skipped: [], pinned: [:], kept: [today: "c"], calendar: Self.calendar)
+    #expect(kept.first?.item == "c")
+    // "Tomorrow" on today's pick: not today, but tomorrow.
+    let snoozed = TryOne.plan(
+      ["a", "b", "c"], from: now, minutes: 600, skipped: [], pinned: [tomorrow: "c"], kept: [today: "c"],
+      calendar: Self.calendar)
+    #expect(snoozed[0].item != "c")
+    #expect(snoozed[1].item == "c")
+  }
+
+  @Test func nothingToPickPlansNothing() {
+    #expect(TryOne.plan([], from: now, minutes: 600, skipped: [], pinned: [:], kept: [:]).isEmpty)
+    #expect(TryOne.plan(["a"], from: now, minutes: 600, skipped: ["a"], pinned: [:], kept: [:]).isEmpty)
+  }
+}
+
 /// Smart Lists: what the editor sends and how a list reads.
 @Suite struct SmartListTests {
   @Test func decodesAList() throws {

@@ -178,6 +178,9 @@ struct ItemReaderView: View {
             .padding(.top, 10)
             .accessibilityLabel("Reminder \(ReminderChoice.describe(at)). Change it.")
         }
+        if TryOne.shared.isTodaysPick(it.id), !it.isDone {
+          TodaysTryBanner(item: it)
+        }
         tags(it.tags ?? []).padding(.top, isPost ? 18 : 14)
         status(it).padding(.horizontal, 16).padding(.top, 20)
         if let note { noteCard(note) }

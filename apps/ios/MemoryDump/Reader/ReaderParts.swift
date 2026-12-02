@@ -301,8 +301,8 @@ struct KindCard: View {
         if let ingredients = details.ingredients {
           listed("Ingredients", ingredients.map { ("•", $0) })
         }
-        if let steps = details.steps {
-          listed("Steps", steps.enumerated().map { ("\($0.offset + 1).", $0.element) })
+        if let steps = details.steps, !steps.isEmpty {
+          StepsChecklist(item: item, steps: steps, setDone: setDone)
         }
         Button {
           setDone(!item.isDone)

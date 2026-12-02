@@ -212,9 +212,11 @@ final class AppModel {
     await OfflineSync.run()
   }
 
-  /// Schedules the phone's own notifications again: reminders.
+  /// Schedules the phone's own notifications again: reminders and the daily
+  /// how-to.
   func scheduleAlerts() async {
     await Reminders.shared.sync()
+    await TryOne.shared.schedule()
   }
 
   /// Has the Library load again: something it shows changed elsewhere (a
@@ -290,7 +292,13 @@ final class AppModel {
       guard let item else { return }
       _ = try? await APIClient.shared.setDone(item, true)
       if current { _ = try? await Reminders.shared.set(item, at: nil) }
+      // The coming days' nudges may name it again; plan them without it.
+      if kind == .tryOne { await TryOne.shared.schedule() }
       libraryVersion += 1
+    case (.tryOne, .snooze?):
+      if let item { await TryOne.shared.snooze(item) }
+    case (.tryOne, .skip?):
+      if let item { await TryOne.shared.skip(item) }
     default:
       break
     }

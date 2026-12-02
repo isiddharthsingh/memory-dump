@@ -23,6 +23,8 @@ struct SettingsView: View {
   @State private var withdrawError: String?
   /// Whose models are in use and the month's spend; nil until it's known.
   @State private var ai: AISettings?
+  @State private var tryOne = TryOne.shared
+  @State private var nudgesRefused = false
 
   var body: some View {
     NavigationStack {
@@ -99,6 +101,32 @@ struct SettingsView: View {
           Text("Shares wait in the offline queue until they can be sent. Memory Dump then analyzes each one.")
         }
         .listRowBackground(Palette.card)
+
+        Section {
+          Toggle("Daily how-to", isOn: Binding(get: { tryOne.enabled }, set: { on in Task { await setTryOne(on) } }))
+          if tryOne.enabled {
+            DatePicker(
+              "Every day at",
+              selection: Binding(
+                get: { tryOne.time },
+                set: { tryOne.time = $0; Task { await tryOne.schedule() } }),
+              displayedComponents: .hourAndMinute)
+          }
+        } header: {
+          Text("Nudges")
+        } footer: {
+          Text("Your iPhone sends these itself. The daily how-to picks one you haven’t tried.")
+        }
+        .listRowBackground(Palette.card)
+        .tint(Palette.ready)
+        .alert("Turn on notifications", isPresented: $nudgesRefused) {
+          Button("Open Settings") {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+          }
+          Button("Not now", role: .cancel) {}
+        } message: {
+          Text("Memory Dump needs permission to send notifications.")
+        }
 
         Section {
           Button(exporting ? "Preparing your export…" : "Export for Obsidian") { Task { await export() } }
@@ -275,6 +303,15 @@ struct SettingsView: View {
       count += try await APIClient.shared.listItems(limit: 200, status: status, saves: false).count
     }
     return count
+  }
+
+  private func setTryOne(_ on: Bool) async {
+    if on, !(await LocalAlerts.authorize()) {
+      nudgesRefused = true
+      return
+    }
+    tryOne.enabled = on
+    await tryOne.schedule()
   }
 
   /// Downloads the export, then offers it to Files and other apps.
