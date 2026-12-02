@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import (
+    AwareDatetime,
     BaseModel,
     ConfigDict,
     Field,
     HttpUrl,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -37,6 +39,8 @@ class ItemSummary(BaseModel):
     kind: str | None = None
     # When the user marked it done; null while it isn't.
     done_at: datetime | None = None
+    # When the user asked to be reminded of it; null when they didn't.
+    remind_at: datetime | None = None
 
 
 class ItemDetail(ItemSummary):
@@ -57,6 +61,33 @@ class ItemPatch(BaseModel):
 
 class ItemDone(BaseModel):
     done: bool
+
+
+# A reminder is at most this far ahead: five years, leap days included.
+MAX_REMINDER_AHEAD = timedelta(days=1827)
+
+
+class ItemReminder(BaseModel):
+    """When to remind the user of the item: ISO 8601 with an offset. Null, or
+    left out (the app's encoder drops a nil), clears it."""
+
+    at: AwareDatetime | None = None
+
+    @field_validator("at", mode="before")
+    @classmethod
+    def _text(cls, value: Any) -> Any:
+        # A JSONEncoder writes a Date as a number of seconds since 2001 by
+        # default, which would be read as seconds since 1970: refuse it.
+        if isinstance(value, int | float):
+            raise ValueError("a time is an ISO 8601 string with an offset")
+        return value
+
+    @field_validator("at")
+    @classmethod
+    def _soon_enough(cls, value: datetime | None) -> datetime | None:
+        if value is not None and value > datetime.now(UTC) + MAX_REMINDER_AHEAD:
+            raise ValueError("a reminder can be at most 5 years ahead")
+        return value
 
 
 class PlaceOut(BaseModel):

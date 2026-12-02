@@ -1,0 +1,133 @@
+"""Reminders on saves."""
+
+import uuid
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, insert, select, update
+
+from app.config import get_settings
+from app.db.models import Item
+from app.main import app
+from tests.conftest import signup
+
+
+@pytest.fixture
+def client() -> Iterator[TestClient]:
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
+    headers = signup(client)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
+
+
+@pytest.fixture
+def db() -> Iterator[Any]:
+    engine = create_engine(get_settings().sync_database_url)
+    yield engine
+    engine.dispose()
+
+
+def _item(db: Any, user_id: uuid.UUID, title: str, **values: Any) -> str:
+    item_id = uuid.uuid4()
+    with db.begin() as conn:
+        conn.execute(
+            insert(Item.__table__).values(
+                id=item_id,
+                user_id=user_id,
+                url=f"https://example.com/{item_id}",
+                title=title,
+                **{"source": "web", "status": "ready", **values},
+            )
+        )
+    return str(item_id)
+
+
+def _updated_at(db: Any, item_id: str) -> datetime:
+    with db.connect() as conn:
+        return conn.execute(
+            select(Item.updated_at).where(Item.id == uuid.UUID(item_id))
+        ).scalar_one()
+
+
+def test_a_reminder_is_set_and_cleared_without_running_anything_again(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    auth, user_id = account
+    held = _item(db, user_id, "Try this pasta")
+    other = _item(db, user_id, "Not held")
+    # As if saved long ago, so the change shows in updated_at.
+    with db.begin() as conn:
+        conn.execute(
+            update(Item.__table__)
+            .where(Item.user_id == user_id)
+            .values(updated_at=datetime(2026, 1, 1, tzinfo=UTC))
+        )
+    before = _updated_at(db, held)
+
+    at = "2026-12-25T09:00:00+05:30"
+    resp = client.put(f"/v1/items/{held}/reminder", json={"at": at}, headers=auth)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert datetime.fromisoformat(body["remind_at"]) == datetime.fromisoformat(at)
+    # Nothing is analysed again: still ready, and the details are the item's.
+    assert body["status"] == "ready" and body["title"] == "Try this pasta"
+    # updated_at moves, so /items/changes carries it to the other devices.
+    assert _updated_at(db, held) > before
+    changes = client.get(
+        "/v1/items/changes",
+        params={"since": (datetime.now(UTC) - timedelta(minutes=5)).isoformat()},
+        headers=auth,
+    ).json()
+    assert held in changes["changed"] and other not in changes["changed"]
+    assert client.get(f"/v1/items/{held}", headers=auth).json()["remind_at"] == body["remind_at"]
+
+    def listed(**params: Any) -> list[str]:
+        resp = client.get("/v1/items", params=params, headers=auth)
+        assert resp.status_code == 200, resp.text
+        # Filtered, so not the Library's count.
+        assert "X-Item-Count" not in resp.headers
+        return [i["id"] for i in resp.json()]
+
+    assert listed(reminder="true") == [held]
+    assert listed(reminder="false") == [other]
+    assert next(i for i in client.get("/v1/items", headers=auth).json() if i["id"] == held)[
+        "remind_at"
+    ]
+
+    # Null clears it, and so does leaving `at` out (the app's encoder drops a nil).
+    assert (
+        client.put(f"/v1/items/{held}/reminder", json={"at": None}, headers=auth).json()[
+            "remind_at"
+        ]
+        is None
+    )
+    client.put(f"/v1/items/{held}/reminder", json={"at": at}, headers=auth)
+    assert (
+        client.put(f"/v1/items/{held}/reminder", json={}, headers=auth).json()["remind_at"] is None
+    )
+    assert listed(reminder="true") == []
+
+
+def test_someone_elses_item_gets_no_reminder(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    auth, _ = account
+    stranger = signup(client)
+    try:
+        stranger_id = uuid.UUID(client.get("/v1/auth/me", headers=stranger).json()["id"])
+        theirs = _item(db, stranger_id, "Theirs")
+        resp = client.put(
+            f"/v1/items/{theirs}/reminder", json={"at": "2026-12-25T09:00:00Z"}, headers=auth
+        )
+        assert resp.status_code == 404
+        assert client.get(f"/v1/items/{theirs}", headers=stranger).json()["remind_at"] is None
+    finally:
+        client.delete("/v1/auth/me", headers=stranger)

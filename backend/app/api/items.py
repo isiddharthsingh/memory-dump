@@ -19,6 +19,7 @@ from app.api.schemas import (
     ItemDetail,
     ItemDone,
     ItemPatch,
+    ItemReminder,
     ItemSummary,
     PlaceOut,
     RelatedResponse,
@@ -79,6 +80,9 @@ async def list_items(
         None, description="Filter by kind: place, recipe, product, media, howto, other"
     ),
     done: bool | None = Query(None, description="Only items marked done, or only those not"),
+    reminder: bool | None = Query(
+        None, description="Only items with a reminder set, or only those without"
+    ),
 ) -> list[Item]:
     stmt = select(Item).where(Item.user_id == current_user.id)
     if status_filter:
@@ -89,6 +93,8 @@ async def list_items(
         stmt = stmt.where(Item.kind == kind)
     if done is not None:
         stmt = stmt.where(Item.done_at.is_not(None) if done else Item.done_at.is_(None))
+    if reminder is not None:
+        stmt = stmt.where(Item.remind_at.is_not(None) if reminder else Item.remind_at.is_(None))
     if tag:
         stmt = stmt.where(Item.tags.any(tag))  # type: ignore[arg-type]
     if before is not None:
@@ -100,7 +106,7 @@ async def list_items(
     result = await session.execute(stmt)
     # The whole Library's first page says how many items there are, for its
     # subtitle: kept on the user's row by a trigger, so it costs no query.
-    unfiltered = not (status_filter or tag or source or kind) and done is None
+    unfiltered = not (status_filter or tag or source or kind) and done is None and reminder is None
     if before is None and not offset and unfiltered:
         response.headers["X-Item-Count"] = str(current_user.item_count)
     return list(result.scalars().all())
@@ -279,6 +285,25 @@ async def set_done(
     item = await _get_owned_item(session, item_id, current_user)
     if body.done != (item.done_at is not None):
         item.done_at = datetime.now(UTC) if body.done else None
+        await session.commit()
+        await session.refresh(item)
+    return item
+
+
+@router.put("/{item_id}/reminder", response_model=ItemDetail)
+async def set_reminder(
+    item_id: uuid.UUID,
+    body: ItemReminder,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> Item:
+    """Sets when to remind the user of the item, or clears it. The phone
+    schedules the notification; the server only keeps the time, so it
+    reaches the user's other devices (updated_at moves, as for done).
+    Nothing is analysed again."""
+    item = await _get_owned_item(session, item_id, current_user)
+    if body.at != item.remind_at:
+        item.remind_at = body.at
         await session.commit()
         await session.refresh(item)
     return item
