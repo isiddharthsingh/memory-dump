@@ -11,6 +11,8 @@ enum Route: Hashable {
   case wiki(String)
   /// A smart list's saves.
   case list(UUID)
+  /// The Sunday page.
+  case week
 }
 
 /// Tab selection, one navigation path per tab, and the app's own link scheme.

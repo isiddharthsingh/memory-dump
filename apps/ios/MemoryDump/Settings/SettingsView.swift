@@ -25,6 +25,7 @@ struct SettingsView: View {
   @State private var ai: AISettings?
   @State private var tryOne = TryOne.shared
   @State private var nearby = NearbyAlerts.shared
+  @State private var weekAlert = WeekAlert.enabled
   @State private var nudgesRefused = false
 
   var body: some View {
@@ -113,6 +114,7 @@ struct SettingsView: View {
                 set: { tryOne.time = $0; Task { await tryOne.schedule() } }),
               displayedComponents: .hourAndMinute)
           }
+          Toggle("Your week, on Sundays", isOn: Binding(get: { weekAlert }, set: { on in Task { await setWeek(on) } }))
           Toggle("Places nearby", isOn: Binding(get: { nearby.enabled }, set: { on in Task { await setNearby(on) } }))
         } header: {
           Text("Nudges")
@@ -314,6 +316,16 @@ struct SettingsView: View {
     }
     tryOne.enabled = on
     await tryOne.schedule()
+  }
+
+  private func setWeek(_ on: Bool) async {
+    if on, !(await LocalAlerts.authorize()) {
+      nudgesRefused = true
+      return
+    }
+    weekAlert = on
+    WeekAlert.enabled = on
+    await WeekAlert.schedule()
   }
 
   private func setNearby(_ on: Bool) async {

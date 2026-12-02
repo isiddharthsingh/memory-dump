@@ -49,6 +49,8 @@ final class LibraryModel {
   var filter: Filter = .all
   /// The person's smart lists, for the row above the chips.
   private(set) var lists: [SmartList] = []
+  /// The newest Sunday page, while it's from the last week.
+  private(set) var week: Brief?
 
   private let api = APIClient.shared
   private var loadedExtras = false
@@ -100,10 +102,11 @@ final class LibraryModel {
       tags = (try? await APIClient.saved.tags()) ?? []
       pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: "ready")) ?? []
       lists = (try? await APIClient.saved.lists()) ?? []
+      week = Self.recent(try? await APIClient.saved.latestBrief())
       await refreshAll()
     } else {
       async let r: Void = reload()
-      async let l: Void = loadLists()
+      async let l: Void = loadListsAndWeek()
       _ = await (r, l)
     }
   }
@@ -112,19 +115,31 @@ final class LibraryModel {
     async let t: Void = loadTags()
     async let p: Void = loadPool()
     async let r: Void = reload()
-    async let l: Void = loadLists()
+    async let l: Void = loadListsAndWeek()
     _ = await (t, p, r, l)
   }
 
-  /// The lists, on the Library's own screen only.
-  private func loadLists() async {
+  /// The lists and the Sunday page, on the Library's own screen only.
+  private func loadListsAndWeek() async {
     guard isChip else { return }
     if let l = try? await api.lists() { lists = l }
+    do {
+      week = Self.recent(try await api.latestBrief())
+    } catch APIError.http(404, _, _) {
+      week = nil
+    } catch {
+    }
   }
 
   private var isChip: Bool {
     if case .list = filter { return false }
     return true
+  }
+
+  /// The page while it covers the last week; an older one isn't news.
+  static func recent(_ brief: Brief?, now: Date = .now) -> Brief? {
+    guard let brief, now.timeIntervalSince(brief.endsAt) < 7 * 24 * 3600 else { return nil }
+    return brief
   }
 
   func setFilter(_ f: Filter) async {

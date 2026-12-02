@@ -143,6 +143,50 @@ import Testing
   }
 }
 
+/// This Week: when the weekly alert comes, and the page's shape.
+@Suite struct WeekTests {
+  @Test func theAlertComesAfterThePageIsWrittenAtAWakingHour() {
+    // Saturday, November 28, 2026 at noon UTC: the coming Sunday is the 29th.
+    func fire(_ zone: String, now: Date = Date(timeIntervalSince1970: 1_795_867_200)) -> DateComponents {
+      WeekAlert.fireTime(timeZone: TimeZone(identifier: zone)!, now: now)
+    }
+    // Written Sunday 17:00 UTC.
+    #expect(fire("Europe/London").weekday == 1 && fire("Europe/London").hour == 17)
+    #expect(fire("America/New_York").weekday == 1 && fire("America/New_York").hour == 12)
+    #expect(fire("America/Los_Angeles").weekday == 1 && fire("America/Los_Angeles").hour == 9)
+    // 22:30 in India: the next morning instead.
+    #expect(fire("Asia/Kolkata").weekday == 2 && fire("Asia/Kolkata").hour == 9)
+    // 06:00 Monday in Auckland (UTC+13 in December): 9 AM that day.
+    #expect(fire("Pacific/Auckland").weekday == 2 && fire("Pacific/Auckland").hour == 9)
+    // In summer time it is still 17:00 UTC, not an hour earlier as the
+    // server starts writing: Wednesday, July 1, 2026, the coming Sunday the 5th.
+    let july = Date(timeIntervalSince1970: 1_782_907_200)
+    #expect(fire("Europe/London", now: july).hour == 18)
+    #expect(fire("America/New_York", now: july).hour == 13)
+  }
+
+  @Test func decodesThePage() throws {
+    let a = "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f"
+    let json = #"""
+      {"id": "11111111-2222-3333-4444-555555555555", "starts_at": "2026-11-22T17:00:00Z",
+       "ends_at": "2026-11-29T17:00:00Z", "saves": 56,
+       "themes": [{"name": "Claude Code", "count": 21, "text": "Hooks run tests [item:\#(a)].", "items": ["\#(a)"]}],
+       "repeats": [], "try": ["\#(a)"],
+       "items": [{"id": "\#(a)", "url": "https://a.com", "source": "instagram", "status": "ready", "title": "Hooks",
+                  "summary": null, "thumbnail_url": null, "tags": null, "created_at": "2026-11-25T10:00:00Z",
+                  "remind_at": "2026-12-05T15:00:00Z"}],
+       "created_at": "2026-11-29T17:01:00Z"}
+      """#
+    let brief = try JSONDecoder.api.decode(Brief.self, from: Data(json.utf8))
+    #expect(brief.tryItems == [UUID(uuidString: a)!])
+    #expect(brief.item(UUID(uuidString: a)!)?.remindAt != nil)
+    #expect(WeekView.headline(brief) == "56 saves, 1 theme")
+    let now = brief.endsAt.addingTimeInterval(3 * 86_400)
+    #expect(LibraryModel.recent(brief, now: now) != nil)
+    #expect(LibraryModel.recent(brief, now: brief.endsAt.addingTimeInterval(8 * 86_400)) == nil)
+  }
+}
+
 /// Smart Lists: what the editor sends and how a list reads.
 @Suite struct SmartListTests {
   @Test func decodesAList() throws {

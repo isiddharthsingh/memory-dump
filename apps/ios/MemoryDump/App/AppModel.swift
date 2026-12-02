@@ -213,10 +213,11 @@ final class AppModel {
   }
 
   /// Schedules the phone's own notifications again: reminders, the daily
-  /// how-to and the places watched nearby.
+  /// how-to, the Sunday page, and the places watched nearby.
   func scheduleAlerts() async {
     await Reminders.shared.sync()
     await TryOne.shared.schedule()
+    await WeekAlert.schedule()
     await NearbyAlerts.shared.refresh()
   }
 
@@ -279,6 +280,8 @@ final class AppModel {
     }
     let tapped = action == UNNotificationDefaultActionIdentifier
     switch (kind, LocalAlerts.Action(rawValue: action)) {
+    case (.week, _):
+      if tapped { router.show(.week) }
     case (_, _) where tapped:
       guard let item else { return }
       router.show(.item(item))

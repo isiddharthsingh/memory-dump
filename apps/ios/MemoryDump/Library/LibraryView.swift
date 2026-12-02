@@ -126,6 +126,7 @@ struct LibraryView: View {
     }
     chips.endsAtSideBars().padding(.horizontal, -16)
     if model.filter == .all {
+      if let week = model.week { WeekCard(brief: week) { router.push(.week) } }
       Rediscover(pool: model.pool)
     }
     if model.filter == .kind("place"), !model.items.isEmpty {
