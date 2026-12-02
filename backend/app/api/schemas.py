@@ -177,6 +177,34 @@ class ListPreview(BaseModel):
     items: list[ItemSummary]
 
 
+class BriefTheme(BaseModel):
+    name: str
+    # How many of the week's saves belong to it.
+    count: int
+    # A sentence or two, citing saves as `[item:<id>]`.
+    text: str
+    items: list[uuid.UUID]
+
+
+class BriefOut(BaseModel):
+    """The weekly page: what the user's saves between `starts_at` and
+    `ends_at` were about, which repeat something saved before, and which to
+    try. `items` holds every item it names that still exists."""
+
+    # `try` is a Python keyword: the field is `try_`, sent as `try`.
+    model_config = ConfigDict(serialize_by_alias=True, validate_by_name=True)
+
+    id: uuid.UUID
+    starts_at: datetime
+    ends_at: datetime
+    saves: int
+    themes: list[BriefTheme]
+    repeats: list[uuid.UUID]
+    try_: list[uuid.UUID] = Field(alias="try")
+    items: list[ItemSummary]
+    created_at: datetime
+
+
 class IngestResponse(BaseModel):
     item: ItemSummary
 

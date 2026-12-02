@@ -18,6 +18,7 @@ from app.api import (
     ai,
     ask,
     auth,
+    briefs,
     chats,
     devices,
     export,
@@ -175,6 +176,7 @@ for router in (
     export.router,
     ai.router,
     lists.router,
+    briefs.router,
 ):
     app.include_router(router, prefix="/v1")
     # The same routes unversioned, for app builds from before /v1.
