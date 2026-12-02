@@ -19,6 +19,7 @@ from app import queue
 from app.config import get_settings
 from app.logging_setup import adopt
 from app.observability import init_sentry
+from app.workers.brief import brief_user
 from app.workers.compact import compact_topics, compact_user
 from app.workers.correct import correct_page
 from app.workers.digest import DIGEST_KEEP_RESULT_S, digest_user, weekly_digest
@@ -53,6 +54,7 @@ class WorkerSettings:
         compact_user,
         weekly_digest,
         func(digest_user, keep_result=DIGEST_KEEP_RESULT_S),
+        func(brief_user, keep_result=DIGEST_KEEP_RESULT_S),
     ]
     cron_jobs = [
         # Nightly at 03:14 UTC.

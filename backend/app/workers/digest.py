@@ -15,15 +15,16 @@ from app.workers.jobs import job, user_ids
 
 log = logging.getLogger(__name__)
 
-# digest_user keeps its result this long, so its job id (one per user per
-# week) refuses a second digest for the same week.
+# digest_user and brief_user keep their results this long, so their job ids
+# (one per user per week) refuse a second digest or brief for the same week.
 DIGEST_KEEP_RESULT_S = 8 * 24 * 3600
 
 
 @job
 async def weekly_digest(ctx: dict[str, Any]) -> str:
-    """Queues digest_user for every user, once per user per ISO week: a run
-    that stops halfway and starts again notifies nobody twice."""
+    """Queues digest_user and brief_user (This Week, app/workers/brief.py) for
+    every user, once per user per ISO week: a run that stops halfway and
+    starts again notifies nobody twice, nor writes anyone's brief twice."""
     year, week, _ = datetime.now(UTC).isocalendar()
     queued = 0
     async for user_id in user_ids():
@@ -31,6 +32,12 @@ async def weekly_digest(ctx: dict[str, Any]) -> str:
             "digest_user",
             str(user_id),
             _job_id=f"digest:{user_id}:{year}-W{week:02d}",
+            pool=ctx.get("redis"),
+        )
+        await enqueue(
+            "brief_user",
+            str(user_id),
+            _job_id=f"brief:{user_id}:{year}-W{week:02d}",
             pool=ctx.get("redis"),
         )
         queued += 1
