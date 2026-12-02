@@ -9,6 +9,8 @@ enum AppTab: Hashable {
 enum Route: Hashable {
   case item(UUID)
   case wiki(String)
+  /// A smart list's saves.
+  case list(UUID)
 }
 
 /// Tab selection, one navigation path per tab, and the app's own link scheme.

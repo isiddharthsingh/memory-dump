@@ -217,6 +217,12 @@ final class AppModel {
     await Reminders.shared.sync()
   }
 
+  /// Has the Library load again: something it shows changed elsewhere (a
+  /// list saved, a save marked done from a notification).
+  func bumpLibrary() {
+    libraryVersion += 1
+  }
+
   // MARK: Reminders
 
   /// Opens the reminder sheet for a save.

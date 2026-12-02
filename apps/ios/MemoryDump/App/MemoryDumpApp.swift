@@ -139,6 +139,7 @@ private struct RouteLinks: ViewModifier {
         switch route {
         case .item(let id): ItemReaderView(id: id)
         case .wiki(let slug): WikiPageView(slug: slug)
+        case .list(let id): SmartListView(id: id)
         }
       }
   }

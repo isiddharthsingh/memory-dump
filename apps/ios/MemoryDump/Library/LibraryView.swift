@@ -3,13 +3,14 @@ import SwiftUI
 struct LibraryView: View {
   @Environment(AppModel.self) private var app
   @Environment(Router.self) private var router
-  @Environment(\.horizontalSizeClass) private var sizeClass
   @State private var model = LibraryModel()
   @State private var query = ""
   @State private var noteTarget: ItemSummary?
   @State private var showSettings = false
   @State private var showSaveLink = false
   @State private var showMap = false
+  /// The list editor: `.some(nil)` makes a new list.
+  @State private var editingList: SmartList??
 
   private static let maxTagChips = 12
 
@@ -39,7 +40,14 @@ struct LibraryView: View {
       .task { await model.appeared() }
       .task { await model.pollWhileBusy() }
       .task(id: query.trimmingCharacters(in: .whitespacesAndNewlines)) { await model.search(query) }
-      .onChange(of: app.libraryVersion) { Task { await model.reload() } }
+      .onChange(of: app.libraryVersion) { Task { await model.appeared() } }
+      .sheet(isPresented: Binding(get: { editingList != nil }, set: { if !$0 { editingList = nil } })) {
+        let editing = editingList ?? nil
+        SmartListEditor(list: editing) { saved in
+          // A new list opens; an edited one stays in the row.
+          if let saved, editing == nil { router.push(.list(saved.id)) }
+        }
+      }
       .sheet(item: $noteTarget) { item in
         NoteEditor(itemId: item.id, title: item.title ?? Format.domain(item.url)) {
           await model.reload()
@@ -111,6 +119,11 @@ struct LibraryView: View {
   }
 
   @ViewBuilder private var cards: some View {
+    if model.filter == .all {
+      ListsRow(lists: model.lists, open: { router.push(.list($0.id)) }, edit: { editingList = .some($0) })
+        .padding(.horizontal, -16)
+        .padding(.bottom, 4)
+    }
     chips.endsAtSideBars().padding(.horizontal, -16)
     if model.filter == .all {
       Rediscover(pool: model.pool)
@@ -134,33 +147,7 @@ struct LibraryView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 32)
     }
-    ForEach(model.sections) { section in
-      HStack(alignment: .firstTextBaseline) {
-        Text(section.title).font(.display(21, .heavy, relativeTo: .title2)).foregroundStyle(Palette.ink)
-        Spacer()
-        Text(Format.plural(section.items.count, "item")).font(.footnote).foregroundStyle(Palette.ink3)
-      }
-      .padding(.top, 8)
-      .accessibilityAddTraits(.isHeader)
-      // iPad and other wide layouts get three columns.
-      Masonry(items: section.items, columns: sizeClass == .regular ? 3 : 2, estimate: ItemCardView.estimatedHeight) { item in
-        ItemCardView(
-          item: item,
-          onOpen: { router.push(.item(item.id)) },
-          onNote: { noteTarget = item },
-          onDone: { done in Task { await model.setDone(item, done) } },
-          onRetry: { Task { await model.retry(item) } },
-          onDelete: { Task { await model.delete(item) } },
-          onRemind: { app.remind(ReminderTarget(item)) }
-        )
-        .onAppear {
-          if item.id == model.items.last?.id { Task { await model.loadMore() } }
-        }
-      }
-    }
-    if model.isLoadingMore {
-      ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
-    }
+    ItemWall(model: model) { noteTarget = $0 }
   }
 
   private var chips: some View {

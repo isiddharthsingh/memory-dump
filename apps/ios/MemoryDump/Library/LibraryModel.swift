@@ -10,6 +10,8 @@ final class LibraryModel {
     case kind(String)
     /// Saves with a reminder.
     case reminders
+    /// A smart list's saves; its own screen, not a chip.
+    case list(UUID)
   }
 
   struct DateSection: Identifiable {
@@ -45,9 +47,15 @@ final class LibraryModel {
   var retryError: String?
 
   var filter: Filter = .all
+  /// The person's smart lists, for the row above the chips.
+  private(set) var lists: [SmartList] = []
 
   private let api = APIClient.shared
   private var loadedExtras = false
+
+  init(filter: Filter = .all) {
+    self.filter = filter
+  }
 
   var searchActive: Bool { searchQuery.count >= 2 }
 
@@ -91,12 +99,12 @@ final class LibraryModel {
       loadedExtras = true
       tags = (try? await APIClient.saved.tags()) ?? []
       pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: "ready")) ?? []
-      async let t: Void = loadTags()
-      async let p: Void = loadPool()
-      async let r: Void = reload()
-      _ = await (t, p, r)
+      lists = (try? await APIClient.saved.lists()) ?? []
+      await refreshAll()
     } else {
-      await reload()
+      async let r: Void = reload()
+      async let l: Void = loadLists()
+      _ = await (r, l)
     }
   }
 
@@ -104,13 +112,34 @@ final class LibraryModel {
     async let t: Void = loadTags()
     async let p: Void = loadPool()
     async let r: Void = reload()
-    _ = await (t, p, r)
+    async let l: Void = loadLists()
+    _ = await (t, p, r, l)
+  }
+
+  /// The lists, on the Library's own screen only.
+  private func loadLists() async {
+    guard isChip else { return }
+    if let l = try? await api.lists() { lists = l }
+  }
+
+  private var isChip: Bool {
+    if case .list = filter { return false }
+    return true
   }
 
   func setFilter(_ f: Filter) async {
     Haptics.selection()
     filter = filter == f ? .all : f
     items = []
+    loaded = false
+    await reload()
+  }
+
+  /// Loads from the top with nothing kept: the rules changed (a list was
+  /// edited), so a row loaded under the old ones may not belong any more.
+  func restart() async {
+    items = []
+    hasMore = false
     loaded = false
     await reload()
   }
@@ -189,6 +218,7 @@ final class LibraryModel {
     case .tag(let t): try await api.listItems(limit: limit, before: before, tag: t)
     case .kind(let k): try await api.listItems(limit: limit, before: before, kind: k)
     case .reminders: try await api.listItems(limit: limit, before: before, reminder: true)
+    case .list(let id): try await api.listItems(limit: limit, before: before, list: id)
     }
   }
 

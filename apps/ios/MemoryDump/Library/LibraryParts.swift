@@ -316,3 +316,43 @@ struct QueuedShares: View {
     }
   }
 }
+
+/// Date sections of cards in columns, with their actions: the Library's wall,
+/// and a smart list's.
+struct ItemWall: View {
+  let model: LibraryModel
+  let onNote: (ItemSummary) -> Void
+  @Environment(AppModel.self) private var app
+  @Environment(Router.self) private var router
+  @Environment(\.horizontalSizeClass) private var sizeClass
+
+  var body: some View {
+    ForEach(model.sections) { section in
+      HStack(alignment: .firstTextBaseline) {
+        Text(section.title).font(.display(21, .heavy, relativeTo: .title2)).foregroundStyle(Palette.ink)
+        Spacer()
+        Text(Format.plural(section.items.count, "item")).font(.footnote).foregroundStyle(Palette.ink3)
+      }
+      .padding(.top, 8)
+      .accessibilityAddTraits(.isHeader)
+      // iPad and other wide layouts get three columns.
+      Masonry(items: section.items, columns: sizeClass == .regular ? 3 : 2, estimate: ItemCardView.estimatedHeight) { item in
+        ItemCardView(
+          item: item,
+          onOpen: { router.push(.item(item.id)) },
+          onNote: { onNote(item) },
+          onDone: { done in Task { await model.setDone(item, done) } },
+          onRetry: { Task { await model.retry(item) } },
+          onDelete: { Task { await model.delete(item) } },
+          onRemind: { app.remind(ReminderTarget(item)) }
+        )
+        .onAppear {
+          if item.id == model.items.last?.id { Task { await model.loadMore() } }
+        }
+      }
+    }
+    if model.isLoadingMore {
+      ProgressView().frame(maxWidth: .infinity).padding(.vertical, 12)
+    }
+  }
+}

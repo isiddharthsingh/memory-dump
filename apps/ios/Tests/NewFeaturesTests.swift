@@ -68,3 +68,17 @@ import Testing
     #expect(!Reminders.isCurrent(nil, monday))
   }
 }
+
+/// Smart Lists: what the editor sends and how a list reads.
+@Suite struct SmartListTests {
+  @Test func decodesAList() throws {
+    let json = #"""
+      {"id": "11111111-2222-3333-4444-555555555555", "name": "Interview prep", "words": ["interview"],
+       "sources": [], "kinds": [], "done": null, "count": 25,
+       "created_at": "2026-12-01T10:00:00Z", "updated_at": "2026-12-01T10:00:00Z"}
+      """#
+    let list = try JSONDecoder.api.decode(SmartList.self, from: Data(json.utf8))
+    #expect(list.count == 25)
+    #expect(list.rules == ListRules(words: ["interview"]))
+  }
+}
