@@ -64,6 +64,9 @@ struct RootView: View {
           .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {
             ConsentView()
           }
+          .sheet(item: Binding(get: { app.reminderTarget }, set: { app.reminderTarget = $0 })) { target in
+            ReminderSheet(target: target) { date in Task { await app.setReminder(target, at: date) } }
+          }
       }
     }
     .overlay(alignment: .bottom) {
@@ -138,19 +141,34 @@ private struct ToastView: View {
   let dismiss: () -> Void
 
   var body: some View {
-    Button(action: dismiss) {
-      HStack(spacing: 12) {
-        Image(systemName: toast.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill")
-        Text(toast.message).font(.callout.weight(.medium)).multilineTextAlignment(.leading)
-        Spacer(minLength: 0)
+    HStack(spacing: 12) {
+      Button(action: dismiss) {
+        HStack(spacing: 12) {
+          Image(systemName: toast.symbol ?? (toast.ok ? "checkmark.circle.fill" : "exclamationmark.circle.fill"))
+          Text(toast.message).font(.callout.weight(.medium)).multilineTextAlignment(.leading)
+          Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
       }
-      .foregroundStyle(Palette.onInk)
-      .padding(.horizontal, 16)
-      .padding(.vertical, 14)
-      .background(toast.ok ? Palette.ink : Palette.failed, in: .rect(cornerRadius: 16))
-      .shadow(color: Palette.shadow(0.1), radius: 24, y: 8)
+      .buttonStyle(.plain)
+      .accessibilityHint("Tap to dismiss.")
+      if let action = toast.action {
+        Button(action.label) {
+          action.run()
+          dismiss()
+        }
+        .font(.callout.weight(.semibold))
+        .padding(.horizontal, 14)
+        .frame(minHeight: 36)
+        .background(Palette.onInk.opacity(0.16), in: .capsule)
+        .buttonStyle(.plain)
+      }
     }
-    .buttonStyle(.plain)
-    .accessibilityHint("Tap to dismiss.")
+    .foregroundStyle(Palette.onInk)
+    .padding(.leading, 16)
+    .padding(.trailing, toast.action == nil ? 16 : 8)
+    .padding(.vertical, toast.action == nil ? 14 : 8)
+    .background(toast.ok ? Palette.ink : Palette.failed, in: .rect(cornerRadius: 16))
+    .shadow(color: Palette.shadow(0.1), radius: 24, y: 8)
   }
 }

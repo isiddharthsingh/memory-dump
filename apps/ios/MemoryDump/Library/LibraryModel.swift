@@ -8,6 +8,8 @@ final class LibraryModel {
     case source(String)
     case tag(String)
     case kind(String)
+    /// Saves with a reminder.
+    case reminders
   }
 
   struct DateSection: Identifiable {
@@ -186,6 +188,7 @@ final class LibraryModel {
     case .source(let s): try await api.listItems(limit: limit, before: before, source: s)
     case .tag(let t): try await api.listItems(limit: limit, before: before, tag: t)
     case .kind(let k): try await api.listItems(limit: limit, before: before, kind: k)
+    case .reminders: try await api.listItems(limit: limit, before: before, reminder: true)
     }
   }
 

@@ -150,7 +150,8 @@ struct LibraryView: View {
           onNote: { noteTarget = item },
           onDone: { done in Task { await model.setDone(item, done) } },
           onRetry: { Task { await model.retry(item) } },
-          onDelete: { Task { await model.delete(item) } }
+          onDelete: { Task { await model.delete(item) } },
+          onRemind: { app.remind(ReminderTarget(item)) }
         )
         .onAppear {
           if item.id == model.items.last?.id { Task { await model.loadMore() } }
@@ -166,6 +167,12 @@ struct LibraryView: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: 8) {
         Chip(label: "All", selected: model.filter == .all) { Task { await model.setFilter(.all) } }
+        let reminders = Reminders.shared.items.count
+        if reminders > 0 || model.filter == .reminders {
+          Chip(label: "Reminders", count: reminders, symbol: "bell", selected: model.filter == .reminders) {
+            Task { await model.setFilter(.reminders) }
+          }
+        }
         if model.sources.count > 1 {
           ForEach(model.sources, id: \.self) { s in
             Chip(label: "\(Format.sourceKind(s).label)s", dot: Palette.sourceDot(s), selected: model.filter == .source(s)) {

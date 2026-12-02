@@ -102,6 +102,7 @@ final class ItemReaderModel {
 
 
 struct ItemReaderView: View {
+  @Environment(AppModel.self) private var app
   @Environment(Router.self) private var router
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
@@ -141,6 +142,8 @@ struct ItemReaderView: View {
     .toolbar(.hidden, for: .tabBar)
     .task { await model.load() }
     .task { await model.pollWhileBusy() }
+    // A reminder set or cleared, or a notification's button marking it done.
+    .onChange(of: app.libraryVersion) { Task { await model.load() } }
   }
 
   private func reader(_ it: ItemDetail) -> some View {
@@ -167,6 +170,13 @@ struct ItemReaderView: View {
             .padding(.top, 20)
             .accessibilityAddTraits(.isHeader)
           byline(it)
+        }
+        if let at = it.remindAt {
+          Button { app.remind(ReminderTarget(it)) } label: { ReminderTag(date: at) }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 20)
+            .padding(.top, 10)
+            .accessibilityLabel("Reminder \(ReminderChoice.describe(at)). Change it.")
         }
         tags(it.tags ?? []).padding(.top, isPost ? 18 : 14)
         status(it).padding(.horizontal, 16).padding(.top, 20)
@@ -199,6 +209,11 @@ struct ItemReaderView: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu("More actions", systemImage: "ellipsis") {
+          if it.status != "failed" {
+            Button(it.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell") {
+              app.remind(ReminderTarget(it))
+            }
+          }
           Button("Add note", systemImage: "square.and.pencil") { noteOpen = true }
           if it.status == "ready" {
             if it.isDone {

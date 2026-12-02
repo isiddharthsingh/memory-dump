@@ -2,9 +2,10 @@ import SwiftUI
 
 /// One saved item on the Library wall. Its shape follows the source: videos
 /// get a play frame, posts a dark quote card, reels a lilac card, articles an
-/// image or a pull quote. A long press opens the system menu: Add note, mark
-/// done, Share, Delete. There is no swipe to delete (commit 3988179 removed
-/// it). A done item carries a check in its corner.
+/// image or a pull quote. A long press opens the system menu: Remind me, Add
+/// note, mark done, Share, Delete. There is no swipe to delete (commit 3988179
+/// removed it). A done item carries a check in its corner, and one with a
+/// reminder a bell and its time.
 struct ItemCardView: View {
   let item: ItemSummary
   let onOpen: () -> Void
@@ -12,6 +13,7 @@ struct ItemCardView: View {
   let onDone: (Bool) -> Void
   let onRetry: () -> Void
   let onDelete: () -> Void
+  var onRemind: (() -> Void)? = nil
 
   enum Style: Equatable {
     case video, post, reel, file, failed
@@ -70,11 +72,17 @@ struct ItemCardView: View {
               .accessibilityHidden(true)
           }
         }
+        .overlay(alignment: .topLeading) {
+          if let at = item.remindAt { ReminderTag(date: at).padding(8) }
+        }
         .contentShape(.rect(cornerRadius: 22))
     }
     .buttonStyle(PressableCardStyle())
     .contentShape(.contextMenuPreview, .rect(cornerRadius: 22))
     .contextMenu {
+      if let onRemind, !item.isFailed {
+        Button(item.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell", action: onRemind)
+      }
       Button("Add note", systemImage: "square.and.pencil", action: onNote)
       if !item.isBusy && !item.isFailed {
         if item.isDone {
@@ -87,7 +95,8 @@ struct ItemCardView: View {
       Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
     }
     .accessibilityLabel(
-      "\(title), \(meta)\(item.isFailed ? ", failed" : "")\(item.isDone ? ", \(Format.doneLabel(item.kind))" : "")")
+      "\(title), \(meta)\(item.isFailed ? ", failed" : "")\(item.isDone ? ", \(Format.doneLabel(item.kind))" : "")"
+        + (item.remindAt.map { ", reminder \(ReminderChoice.describe($0))" } ?? ""))
     .accessibilityHint("Opens the item. Long-press for more actions.")
   }
 
@@ -264,6 +273,22 @@ struct ItemCardView: View {
     } else {
       meta.font(.caption).foregroundStyle(Palette.ink2).lineLimit(1)
     }
+  }
+}
+
+/// A bell and when it rings ("Sat, 10 AM", or "Due"), on a card with a reminder.
+struct ReminderTag: View {
+  let date: Date
+
+  var body: some View {
+    Label(ReminderChoice.short(date), systemImage: "bell.fill")
+      .font(.caption2.weight(.bold))
+      .foregroundStyle(date <= .now ? Palette.onInk : Palette.accent)
+      .padding(.horizontal, 8)
+      .frame(height: 24)
+      .background(date <= .now ? Palette.accent : Palette.card, in: .capsule)
+      .shadow(color: Palette.shadow(0.12), radius: 4, y: 1)
+      .accessibilityHidden(true)
   }
 }
 

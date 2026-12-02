@@ -7,12 +7,25 @@ import UserNotifications
 @Observable
 final class AppModel {
   struct Toast: Equatable {
+    /// A button on the toast, such as Undo.
+    struct Action {
+      let label: String
+      let run: () -> Void
+    }
+
     let message: String
     let ok: Bool
+    var symbol: String? = nil
+    var action: Action? = nil
+    let id = UUID()
+
+    static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
   }
 
   private(set) var session: Session?
   var toast: Toast?
+  /// The save the reminder sheet is open for.
+  var reminderTarget: ReminderTarget?
   /// The server's 426 detail: this build is too old for it. Shown as an alert.
   var updateNotice: String?
   let router = Router()
@@ -193,7 +206,54 @@ final class AppModel {
     Task { await refreshProfile() }
     sendQueue()
     libraryVersion += 1
+    // What the phone reminds the person of comes from the server, which
+    // another device may have changed.
+    Task { await scheduleAlerts() }
     await OfflineSync.run()
+  }
+
+  /// Schedules the phone's own notifications again: reminders.
+  func scheduleAlerts() async {
+    await Reminders.shared.sync()
+  }
+
+  // MARK: Reminders
+
+  /// Opens the reminder sheet for a save.
+  func remind(_ target: ReminderTarget) {
+    reminderTarget = target
+  }
+
+  /// Sets or clears the save's reminder, and says so with an Undo.
+  func setReminder(_ target: ReminderTarget, at date: Date?) async {
+    // The first reminder is when the phone asks to show notifications:
+    // before it's saved, so the sync after it can schedule it.
+    var allowed = true
+    if date != nil { allowed = await LocalAlerts.authorize() }
+    do {
+      try await Reminders.shared.set(target.id, at: date)
+      libraryVersion += 1
+      let previous = target.remindAt
+      let undo = Toast.Action(label: "Undo") { [weak self] in
+        Task {
+          _ = try? await Reminders.shared.set(target.id, at: previous)
+          self?.libraryVersion += 1
+        }
+      }
+      if let date {
+        guard allowed else {
+          show("Reminder saved. Turn on notifications for Memory Dump in Settings to get it.", ok: false)
+          return
+        }
+        var when = ReminderChoice.describe(date).replacingOccurrences(of: " at ", with: ", ")
+        if when.hasPrefix("Today") || when.hasPrefix("Tomorrow") { when = when.prefix(1).lowercased() + when.dropFirst() }
+        show("I’ll remind you \(when)", ok: true, symbol: "bell.fill", action: undo)
+      } else {
+        show("Reminder cleared", ok: true, symbol: "bell.slash", action: undo)
+      }
+    } catch {
+      show(error.localizedDescription, ok: false)
+    }
   }
 
   func wentToBackground() {
@@ -282,12 +342,13 @@ final class AppModel {
 
   // MARK: Toast
 
-  func show(_ message: String, ok: Bool) {
+  func show(_ message: String, ok: Bool, symbol: String? = nil, action: Toast.Action? = nil) {
     ok ? Haptics.success() : Haptics.error()
-    toast = Toast(message: message, ok: ok)
+    toast = Toast(message: message, ok: ok, symbol: symbol, action: action)
     toastTask?.cancel()
     toastTask = Task {
-      try? await Task.sleep(for: .seconds(4))
+      // Longer when there's something to undo.
+      try? await Task.sleep(for: .seconds(action == nil ? 4 : 6))
       if !Task.isCancelled { toast = nil }
     }
   }
