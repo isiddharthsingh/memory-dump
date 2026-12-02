@@ -48,10 +48,17 @@ enum OfflineSync {
         let items = try await walkLibrary(api)
         let ids = Set(items.map(\.id))
         // Deleted since the last walk, here or on another device: drop the copies too.
-        for id in manifest.items.keys where !ids.contains(id) { forget(id) }
+        for id in manifest.items.keys where !ids.contains(id) {
+          forget(id)
+          await AppModel.forgetDeleted(id)
+        }
         for item in items where manifest.items[item.id] != item.status { try await save(item.id) }
       } else {
-        for id in changes.deleted { forget(id) }
+        for id in changes.deleted {
+          forget(id)
+          // Deleted on another device: its reminder and notifications go here too.
+          await AppModel.forgetDeleted(id)
+        }
         for id in changes.changed where !changes.deleted.contains(id) { try await save(id) }
         // The saved Library pages still show the rows as they were.
         if !changes.changed.isEmpty || !changes.deleted.isEmpty { _ = try await walkLibrary(api) }

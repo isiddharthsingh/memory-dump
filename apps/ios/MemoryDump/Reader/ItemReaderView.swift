@@ -65,6 +65,7 @@ final class ItemReaderModel {
 
   func delete() async -> Bool {
     guard (try? await APIClient.shared.deleteItem(id)) != nil else { return false }
+    await AppModel.forgetDeleted(id)
     ImageCache.forget(item?.thumbnailUrl)
     return true
   }

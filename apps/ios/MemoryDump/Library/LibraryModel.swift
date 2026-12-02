@@ -271,6 +271,7 @@ final class LibraryModel {
   func delete(_ item: ItemSummary) async {
     do {
       try await api.deleteItem(item.id)
+      await AppModel.forgetDeleted(item.id)
       ImageCache.forget(item.thumbnailUrl)
       Haptics.success()
       items.removeAll { $0.id == item.id }

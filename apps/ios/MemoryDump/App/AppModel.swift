@@ -183,6 +183,13 @@ final class AppModel {
     ImageCache.clear()
     APIClient.forgetExports()
     PlaceLocator.forget()
+    // The phone's own notifications carry the account's titles, and the
+    // daily how-to and nearby watch were set up from its saves.
+    LocalAlerts.removeAll()
+    Reminders.shared.clear()
+    TryOne.shared.forget()
+    WeekAlert.forget()
+    Task { await NearbyAlerts.shared.forget() }
     // A session that ended on its own may end while the extension is copying.
     ShareQueue.clearInbox(keepingRecent: !queue)
     if queue { ShareQueue.clear() }
@@ -219,6 +226,15 @@ final class AppModel {
     await TryOne.shared.schedule()
     await WeekAlert.schedule()
     await NearbyAlerts.shared.refresh()
+  }
+
+  /// A save deleted, here or (seen by OfflineSync) on another device: its
+  /// reminder, its notifications, its place in the daily how-to and the
+  /// saved copy of the week's page that names it all go.
+  static func forgetDeleted(_ id: UUID) async {
+    APIClient.shared.forgetLatestBrief()
+    await Reminders.shared.forget(id)
+    await TryOne.shared.forget(item: id)
   }
 
   /// Has the Library load again: something it shows changed elsewhere (a
