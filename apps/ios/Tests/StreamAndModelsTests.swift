@@ -390,6 +390,19 @@ import Testing
   }
 }
 
+/// Ask sends a chat's saves and deletes one after another, so one the server
+/// never answers holds up the rest for as long as it may wait.
+@Suite struct ChatRequestTests {
+  @Test func aChatsSaveAndDeleteGiveUpAsSoonAsAReadDoes() throws {
+    let path = "/chats/\(UUID().lower)"
+    let read = try APIClient.shared.request(path, token: nil).timeoutInterval
+    #expect(try APIClient.shared.request(path, method: "PUT", token: nil).timeoutInterval == read)
+    #expect(try APIClient.shared.request(path, method: "DELETE", token: nil).timeoutInterval == read)
+    // An answer may go quiet for longer than that while it's being written.
+    #expect(try APIClient.shared.request("/ask/stream", method: "POST", token: nil).timeoutInterval > read)
+  }
+}
+
 @Suite struct ShareTextTests {
   @Test func findsTheFirstWebURL() {
     #expect(ShareText.firstHTTPURL(in: "look https://x.com/a/status/1 and http://b.com")?.absoluteString == "https://x.com/a/status/1")

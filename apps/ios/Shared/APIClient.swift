@@ -673,10 +673,12 @@ final class APIClient {
     // The server answers builds it no longer supports with 426.
     req.setValue(Self.build, forHTTPHeaderField: "X-App-Build")
     // A read has a saved copy to fall back on, so don't wait the default
-    // minute on a server that's asleep or off the network.
+    // minute on a server that's asleep or off the network. Nor does a chat's
+    // save or delete: Ask sends them one after another, and a save that gets
+    // no answer is kept on the phone and sent again.
     if let timeout {
       req.timeoutInterval = timeout
-    } else if method == "GET" {
+    } else if method == "GET" || path.hasPrefix("/chats/") {
       req.timeoutInterval = 10
     }
     if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
