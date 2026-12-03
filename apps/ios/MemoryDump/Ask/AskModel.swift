@@ -62,6 +62,8 @@ final class AskModel {
   /// What the answer under way is looking up ("Listing your places"),
   /// until its text starts.
   private(set) var step: String?
+  /// Something to tell the person about the chat that was open, until it's shown.
+  var notice: String?
 
   private var stream: Task<Void, Never>?
   /// Server writes run one after another, so an older copy of a chat never
@@ -86,6 +88,18 @@ final class AskModel {
   @ObservationIgnored private var sending: Set<UUID> = []
   /// History's list is the server's latest answer, and isn't being asked for again.
   @ObservationIgnored private var historyIsLive = false
+  /// The newest copy of each chat whose save is queued or on its way. The
+  /// phone's saved copy is written once the server takes the save, so until
+  /// then this one is ahead of it.
+  @ObservationIgnored private var pending: [UUID: Chat] = [:]
+  /// The open chat is a saved copy the server is still to be asked about
+  /// (see `check`): which asking, since a chat left and opened again is
+  /// asked about again.
+  @ObservationIgnored private var checking: UUID?
+  /// The saved copies shown before the server confirmed them, each as the
+  /// server had the chat when this phone last read it. What this phone has
+  /// changed in one since is whatever differs from it (see `base`).
+  @ObservationIgnored private var shown: [UUID: Chat] = [:]
 
   var chatId: UUID? { chat?.id }
   var turns: [Turn] { chat?.turns ?? [] }
@@ -179,29 +193,89 @@ final class AskModel {
     stop()
     chat = nil
     scope = nil
+    checking = nil
   }
 
-  /// Opens a chat from History. If it can't be fetched, the open chat stays.
+  /// Opens a chat from History: the newest copy on the phone at once, so a
+  /// server that can't be reached is never waited for. With no copy it is
+  /// fetched, and if it can't be, the open chat stays.
   func open(_ id: UUID) async throws {
     guard id != chat?.id else { return }
-    // Pending saves first, so the server copy has the latest turns; a copy
-    // the server never got is newer than anything it has.
-    await afterWrites {}.value
-    var opened: Chat
-    if let local = unsaved[id] {
-      opened = local
-    } else if historyIsLive, let listed = history?.first(where: { $0.id == id }),
-      let copy = await backend.savedChat(id), copy.isCurrent(for: listed)
-    {
+    // A save still on its way, or one the server never got, is newer than
+    // anything the server or the saved copy has.
+    if let local = pending[id] ?? unsaved[id] {
+      show(local)
+    } else if let copy = await backend.savedChat(id) {
+      show(copy)
       // The phone's copy is the chat the server's list names: nothing to fetch.
-      opened = copy
+      if historyIsLive, let listed = history?.first(where: { $0.id == id }), copy.isCurrent(for: listed) { return }
+      check(id)
     } else {
-      opened = try await backend.chat(id)
+      // Pending saves first, so the server copy has the latest turns.
+      await afterWrites {}.value
+      show(try await backend.chat(id))
     }
+  }
+
+  private func show(_ opened: Chat) {
+    var opened = opened
     opened.settle()
     stop()
     chat = opened
     scope = nil
+    checking = nil
+  }
+
+  /// Asks the server for the chat whose saved copy was just shown, behind
+  /// the saves under way so its answer has their turns. The server's turns
+  /// take the copy's place, but for the ones asked or tried again here since
+  /// it was shown, which are whatever differs from the copy. The copy is
+  /// kept as what the chat's saves were built on (`shown`), so one refused
+  /// for being behind the server is merged the same way, whether or not the
+  /// chat is still open by then.
+  private func check(_ id: UUID) {
+    guard let copy = chat, copy.id == id else { return }
+    let owner = backend.user()
+    let asking = UUID()
+    checking = asking
+    shown[id] = copy
+    afterWrites { [weak self, backend] in
+      // Left while this waited its turn: nothing to show the answer in.
+      guard let self, self.checking == asking else { return }
+      do {
+        var fresh = try await backend.chat(id)
+        guard self.checking == asking, backend.user() == owner, let open = self.chat else { return }
+        self.checking = nil
+        fresh.settle()
+        fresh.turns = Chat.merge(server: fresh.turns, local: open.turns, base: copy.turns)
+        self.chat = fresh
+      } catch APIError.http(404, _, _) {
+        guard self.checking == asking, backend.user() == owner, let open = self.chat else { return }
+        self.checking = nil
+        // Deleted on another device. Asked something meanwhile, it stays,
+        // and that save makes the chat again, as it does for one deleted
+        // while this phone couldn't reach the server.
+        guard open.turns == copy.turns else { return }
+        self.newChat()
+        self.shown[id] = nil
+        self.history?.removeAll { $0.id == id }
+        if let owner { backend.saves.remove("/chats/\(id.lower)", user: owner) }
+        self.notice = "This chat was deleted on another device."
+        // The list saved on the phone still names it; the server's replaces
+        // that, as after a delete here. Not awaited: it waits its turn behind this.
+        Task { await self.loadHistory() }
+      } catch {
+        // Out of reach: the copy is what there is.
+        if self.checking == asking { self.checking = nil }
+      }
+    }
+  }
+
+  /// The turns the server had when this phone read the chat this copy was
+  /// built on, when it is the one last shown from a saved copy: none else.
+  private func base(for chat: Chat) -> [ChatTurn] {
+    guard let copy = shown[chat.id], copy.version == chat.version else { return [] }
+    return copy.turns
   }
 
   func delete(_ id: UUID) async {
@@ -307,7 +381,12 @@ final class AskModel {
 
   private func upload(_ snapshot: Chat) {
     let owner = backend.user()
-    afterWrites { [weak self] in await self?.send(snapshot, owner: owner) }
+    pending[snapshot.id] = snapshot
+    afterWrites { [weak self] in
+      await self?.send(snapshot, owner: owner)
+      // Taken, held or dropped; unless a later save of the chat waits behind this one.
+      if self?.pending[snapshot.id]?.updatedAt == snapshot.updatedAt { self?.pending[snapshot.id] = nil }
+    }
   }
 
   /// One save, in its turn of `writes`.
@@ -353,7 +432,7 @@ final class AskModel {
       } catch APIError.http(409, _, _) where conflicts < 3 {
         conflicts += 1
         let server = try await backend.chat(chat.id)
-        chat.turns = Chat.merge(server: server.turns, local: chat.turns)
+        chat.turns = Chat.merge(server: server.turns, local: chat.turns, base: base(for: chat))
         chat.version = server.version
       }
     }
@@ -365,7 +444,7 @@ final class AskModel {
   private func took(_ saved: Chat) {
     guard var open = chat, open.id == saved.id else { return }
     let count = open.turns.count
-    open.turns = Chat.merge(server: saved.turns, local: open.turns)
+    open.turns = Chat.merge(server: saved.turns, local: open.turns, base: base(for: open))
     open.version = saved.version
     chat = open
     if open.turns.count != count { record(open) }

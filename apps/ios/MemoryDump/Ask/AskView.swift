@@ -168,6 +168,7 @@ private struct DrawerPan: UIGestureRecognizerRepresentable {
 struct AskView: View {
   let model: AskModel
   let drawer: HistoryDrawer
+  @Environment(AppModel.self) private var app
   @Environment(Router.self) private var router
   @Environment(\.historyShown) private var historyShown
   @State private var voice = VoiceInput()
@@ -229,6 +230,11 @@ struct AskView: View {
       takeDraft()
     }
     .onChange(of: router.askDraft) { takeDraft() }
+    .onChange(of: model.notice) {
+      guard let notice = model.notice else { return }
+      app.show(notice, ok: false)
+      model.notice = nil
+    }
     .onDisappear { voice.stop() }
     .alert(
       "Voice isn’t available",
