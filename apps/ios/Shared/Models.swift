@@ -224,8 +224,8 @@ struct Citation: Codable, Hashable {
 
 /// One question in an Ask chat and its answer. The JSON keys are single
 /// words, since request bodies are encoded without snake_case conversion.
-struct ChatTurn: Codable, Identifiable {
-  enum Status {
+struct ChatTurn: Codable, Identifiable, Equatable {
+  enum Status: Equatable {
     case streaming
     case done
     case failed(title: String, detail: String)
@@ -301,9 +301,13 @@ struct Chat: Codable, Identifiable {
 
   /// Another device saved the chat since this one's copy: the server's turns
   /// in order, each replaced by the local turn with the same id, then the
-  /// local turns the server doesn't have, in local order.
-  static func merge(server: [ChatTurn], local: [ChatTurn]) -> [ChatTurn] {
-    let mine = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+  /// local turns the server doesn't have, in local order. `base` is the
+  /// turns as the server had them when the local copy was read, when that is
+  /// known: a local turn still as it was there was never changed on this
+  /// device, so the server's stands, which another device may have changed.
+  static func merge(server: [ChatTurn], local: [ChatTurn], base: [ChatTurn] = []) -> [ChatTurn] {
+    let changed = local.filter { !base.contains($0) }
+    let mine = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
     let theirs = Set(server.map(\.id))
     return server.map { mine[$0.id] ?? $0 } + local.filter { !theirs.contains($0.id) }
   }

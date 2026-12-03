@@ -273,6 +273,29 @@ import Testing
     #expect(Chat.merge(server: server, local: []).map(\.id) == [a, b, c])
   }
 
+  /// With what both copies started from, only what this device changed since stays over the server's.
+  @Test func mergeLeavesTheServersTurnWhereThisDeviceChangedNothing() {
+    let (a, b, c) = (UUID(), UUID(), UUID())
+    let base = [
+      ChatTurn(id: a, question: "A", status: .failed(title: "No answer", detail: "")),
+      ChatTurn(id: b, question: "B", answer: "old", status: .done),
+    ]
+    let server = [
+      ChatTurn(id: a, question: "A", answer: "tried again on the other phone", status: .done),
+      ChatTurn(id: b, question: "B", answer: "old", status: .done),
+    ]
+    let local = [
+      base[0],
+      ChatTurn(id: b, question: "B", answer: "tried again here", status: .done),
+      ChatTurn(id: c, question: "C", answer: "asked here", status: .done),
+    ]
+    let merged = Chat.merge(server: server, local: local, base: base)
+    #expect(merged.map(\.id) == [a, b, c])
+    #expect(merged.map(\.answer) == ["tried again on the other phone", "tried again here", "asked here"])
+    // With no base, this device's copy of a turn stands, as before.
+    #expect(Chat.merge(server: server, local: local).map(\.answer) == ["", "tried again here", "asked here"])
+  }
+
   /// PUT bodies go out through a plain JSONEncoder, so the keys must already be the server's.
   @Test func encodesTurnsWithTheServersKeys() throws {
     let failed = ChatTurn(id: UUID(), question: "Why?", status: .failed(title: "Offline", detail: "No network"))
