@@ -117,6 +117,8 @@ final class AskModel {
     historyIsLive = false
     if history == nil {
       history = await backend.savedChats()
+      // With no list saved, the chats the server never got are all there is.
+      if history == nil, !unsaved.isEmpty { history = [] }
       // The server never got these, so its list doesn't have them.
       for chat in unsaved.values { record(chat) }
     }
@@ -131,6 +133,11 @@ final class AskModel {
       historyError = nil
       for chat in unsaved.values { record(chat) }
     case .failure(let error):
+      // A save still on its way when this began has failed with it.
+      if history == nil, !unsaved.isEmpty {
+        history = []
+        for chat in unsaved.values { record(chat) }
+      }
       if history == nil { historyError = error }
     }
   }

@@ -25,6 +25,8 @@ private final class FakeServer {
   /// phone has a network and the server isn't there.
   var isSilent = false
   var savesWait = false
+  /// History's list as the phone has it saved; nil when it has none.
+  var savedList: [ChatSummary]? = []
   /// The wiki pages the server has, and the phone's saved copy of them.
   var wiki: [TopicPageSummary] = []
   var savedWiki: [TopicPageSummary]?
@@ -100,7 +102,7 @@ private final class FakeServer {
         if self.isDown { throw self.unreachable }
         guard self.chats.removeValue(forKey: id) != nil else { throw APIError.http(404, "Chat not found") }
       },
-      savedChats: { [] },
+      savedChats: { self.savedList },
       savedChat: { id in
         guard let user = self.user else { return nil }
         return self.saves.read("/chats/\(id.lower)", user: user)
@@ -169,6 +171,37 @@ private final class FakeServer {
     #expect(model.turns.map(\.question) == ["Why?", "And then?"])
     #expect(server.gets.isEmpty)
     #expect(try heldNow().keys.contains(a.id))
+  }
+
+  /// A phone that never got History's list still has these to show.
+  @Test func heldChatsAreListedWithNoListSaved() async throws {
+    let a = chat()
+    try held(a)
+    server.savedList = nil
+    server.isDown = true
+    let model = AskModel(backend: server.backend)
+
+    await model.loadHistory()
+    #expect(model.history?.map(\.id) == [a.id])
+    #expect(model.historyError == nil)
+  }
+
+  /// The save is still on its way when History opens, and fails with the list.
+  @Test func aChatWhoseSaveFailsWhileHistoryLoadsIsListedWithNoListSaved() async throws {
+    server.savedList = nil
+    server.isDown = true
+    server.savesWait = true
+    let model = AskModel(backend: server.backend)
+    model.submit("Asked with no network")
+    await until { server.puts.count == 1 }
+
+    let loading = Task { await model.loadHistory() }
+    try? await Task.sleep(for: .milliseconds(20))
+    #expect(model.history == nil)
+    server.savesWait = false
+    await loading.value
+    #expect(model.history?.map(\.id) == [try #require(model.chatId)])
+    #expect(model.historyError == nil)
   }
 
   @Test func aHeldChatIsSentOnceHoweverOftenItIsAsked() async throws {
