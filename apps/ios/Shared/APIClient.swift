@@ -226,6 +226,13 @@ final class APIClient {
     return r.hits
   }
 
+  /// How long `/ask/stream` gets to start answering: to send its response
+  /// headers, after a token refresh when one is needed. The server sends
+  /// them before it searches or asks a model, so none by then means it isn't
+  /// there. The request's own timeout is how long an answer under way may go
+  /// quiet, and has to stay the default minute.
+  static let askStartTimeout: TimeInterval = 10
+
   /// `/ask/stream` as events. Cancel the consuming task to stop the request.
   /// `history` is the chat's turns before this question (see AskBody); a
   /// `scope` answers from that item or topic only, and is a 404 once it's gone.
@@ -233,30 +240,52 @@ final class APIClient {
     _ question: String, history: [ChatTurn] = [], scope: AskScope? = nil
   ) -> AsyncThrowingStream<AskEvent, Error> {
     let body = AskBody(question: question, earlier: history, scope: scope)
-    return AsyncThrowingStream { continuation in
+    return Self.events(startingWithin: Self.askStartTimeout) { started, yield in
+      let (bytes, _) = try await self.authorized { token in
+        var req = try self.request("/ask/stream", method: "POST", body: body, token: token)
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+        return req
+      } perform: { req in
+        try await self.http.bytes(for: req)
+      } detail: { bytes in
+        var text = ""
+        for try await line in bytes.lines { text += line }
+        return Data(text.utf8)
+      }
+      started()
+      var parser = SSEParser()
+      for try await line in bytes.lines {
+        if let event = try parser.feed(line) { yield(event) }
+      }
+    }
+  }
+
+  /// The events `work` yields, as a stream that fails with a timeout when
+  /// `work` hasn't called `started` within `seconds`, and stops `work` then
+  /// or when its consumer is cancelled. Once started it takes as long as it takes.
+  static func events(
+    startingWithin seconds: TimeInterval,
+    _ work: @escaping (_ started: () -> Void, _ yield: (AskEvent) -> Void) async throws -> Void
+  ) -> AsyncThrowingStream<AskEvent, Error> {
+    AsyncThrowingStream { continuation in
+      let deadline = Task {
+        try await Task.sleep(for: .seconds(seconds))
+        // The start can come as the time runs out, ahead of this in the queue.
+        try Task.checkCancellation()
+        continuation.finish(throwing: URLError(.timedOut))
+      }
       let task = Task {
         do {
-          let (bytes, _) = try await authorized { token in
-            var req = try self.request("/ask/stream", method: "POST", body: body, token: token)
-            req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-            return req
-          } perform: { req in
-            try await self.http.bytes(for: req)
-          } detail: { bytes in
-            var text = ""
-            for try await line in bytes.lines { text += line }
-            return Data(text.utf8)
-          }
-          var parser = SSEParser()
-          for try await line in bytes.lines {
-            if let event = try parser.feed(line) { continuation.yield(event) }
-          }
+          try await work({ deadline.cancel() }, { continuation.yield($0) })
           continuation.finish()
         } catch {
           continuation.finish(throwing: error)
         }
       }
-      continuation.onTermination = { _ in task.cancel() }
+      continuation.onTermination = { _ in
+        task.cancel()
+        deadline.cancel()
+      }
     }
   }
 

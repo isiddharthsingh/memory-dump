@@ -333,6 +333,63 @@ import Testing
   }
 }
 
+/// How long `/ask/stream` gets to start answering, apart from how long it
+/// may then go quiet.
+@Suite struct StreamStartTests {
+  private func read(_ stream: AsyncThrowingStream<AskEvent, Error>) async -> (events: [AskEvent], error: Error?) {
+    var events: [AskEvent] = []
+    do {
+      for try await event in stream { events.append(event) }
+      return (events, nil)
+    } catch {
+      return (events, error)
+    }
+  }
+
+  @Test func aStreamThatDoesNotStartInTimeFailsAndIsStopped() async {
+    var stopped = false
+    let stream = APIClient.events(startingWithin: 0.1) { _, _ in
+      do {
+        try await Task.sleep(for: .seconds(2))
+      } catch {
+        stopped = true
+        throw error
+      }
+    }
+    let (events, error) = await read(stream)
+    #expect(events.isEmpty)
+    #expect((error as? URLError)?.code == .timedOut)
+    for _ in 0..<200 where !stopped { try? await Task.sleep(for: .milliseconds(1)) }
+    #expect(stopped)
+  }
+
+  /// It starts in the instant its time runs out: the main actor is busy
+  /// past the limit, so the limit's turn comes only after the start.
+  @Test func aStreamThatStartsAsItsTimeRunsOutCarriesOn() async {
+    let stream = APIClient.events(startingWithin: 0.1) { started, yield in
+      let busyUntil = ContinuousClock.now + .milliseconds(250)
+      while ContinuousClock.now < busyUntil {}
+      started()
+      try await Task.sleep(for: .milliseconds(50))
+      yield(.token("just in time"))
+    }
+    let (events, error) = await read(stream)
+    #expect(events == [.token("just in time")])
+    #expect(error == nil)
+  }
+
+  @Test func aStreamThatStartedMayGoQuietForLonger() async {
+    let stream = APIClient.events(startingWithin: 0.1) { started, yield in
+      started()
+      try await Task.sleep(for: .milliseconds(300))
+      yield(.token("late"))
+    }
+    let (events, error) = await read(stream)
+    #expect(events == [.token("late")])
+    #expect(error == nil)
+  }
+}
+
 @Suite struct ShareTextTests {
   @Test func findsTheFirstWebURL() {
     #expect(ShareText.firstHTTPURL(in: "look https://x.com/a/status/1 and http://b.com")?.absoluteString == "https://x.com/a/status/1")
