@@ -21,10 +21,23 @@ private final class FakeServer {
   var listFailures: [Error] = []
   /// Run while a save is on its way, before the server answers it.
   var duringSave: (() -> Void)?
+  /// Reads get no answer, and saves none, until these are false again: the
+  /// phone has a network and the server isn't there.
+  var isSilent = false
+  var savesWait = false
+  /// The wiki pages the server has, and the phone's saved copy of them.
+  var wiki: [TopicPageSummary] = []
+  var savedWiki: [TopicPageSummary]?
   let saves = SavedResponses(
     root: FileManager.default.temporaryDirectory.appending(path: "saved-\(UUID().uuidString)"))
 
   private var unreachable: Error { URLError(.notConnectedToInternet) }
+
+  /// A read's wait for the server, and what it gets when the server is down.
+  private func reached() async throws {
+    while isSilent { try? await Task.sleep(for: .milliseconds(1)) }
+    if isDown { throw unreachable }
+  }
 
   private func summary(_ chat: Chat) -> ChatSummary {
     ChatSummary(
@@ -55,14 +68,16 @@ private final class FakeServer {
         }
       },
       chats: {
-        if self.isDown { throw self.unreachable }
+        try await self.reached()
         if !self.listFailures.isEmpty { throw self.listFailures.removeFirst() }
         return self.chats.values.map(self.summary).sorted { $0.updatedAt > $1.updatedAt }
       },
       chat: { id in
         self.gets.append(id)
-        if self.isDown { throw self.unreachable }
-        guard let chat = self.chats[id] else { throw APIError.http(404, "Chat not found") }
+        // The chat as it is when asked for: a slow answer is an old one.
+        let found = self.chats[id]
+        try await self.reached()
+        guard let chat = found else { throw APIError.http(404, "Chat not found") }
         return chat
       },
       saveChat: { chat in
@@ -70,6 +85,7 @@ private final class FakeServer {
         let user = self.user
         self.duringSave?()
         self.duringSave = nil
+        while self.savesWait { try? await Task.sleep(for: .milliseconds(1)) }
         if self.isDown { throw self.unreachable }
         if !self.failures.isEmpty { throw self.failures.removeFirst() }
         var saved = chat
@@ -90,6 +106,16 @@ private final class FakeServer {
         return self.saves.read("/chats/\(id.lower)", user: user)
           .flatMap { try? JSONDecoder.api.decode(Chat.self, from: $0) }
       },
+      tags: {
+        try await self.reached()
+        return []
+      },
+      wiki: {
+        try await self.reached()
+        return self.wiki
+      },
+      savedTags: { nil },
+      savedWiki: { self.savedWiki },
       saves: saves)
   }
 }
@@ -122,6 +148,11 @@ private final class FakeServer {
     // `open` waits for the queued saves; this chat isn't anywhere, so nothing else happens.
     for _ in 0..<3 { try? await model.open(UUID()) }
     server.gets.removeAll { server.chats[$0] == nil }
+  }
+
+  /// Waits, a second at most, for something under way to get there.
+  private func until(_ there: () -> Bool) async {
+    for _ in 0..<1000 where !there() { try? await Task.sleep(for: .milliseconds(1)) }
   }
 
   // MARK: Chats whose save failed
@@ -269,5 +300,27 @@ private final class FakeServer {
     await model.loadHistory()
     try await model.open(a.id)
     #expect(server.gets == [a.id, a.id])
+  }
+
+  // MARK: Suggested questions
+
+  @Test func suggestionsComeFromThePhoneWhileTheServerIsSilent() async {
+    server.savedWiki = [
+      TopicPageSummary(
+        id: UUID(), slug: "sourdough", title: "Sourdough", backlinks: nil, sourceItemIds: nil, version: 1,
+        updatedAt: .now)
+    ]
+    server.isSilent = true
+    let model = AskModel(backend: server.backend)
+
+    let loading = Task { await model.loadSuggestions() }
+    await until { model.suggestions.count > 1 }
+    #expect(model.suggestions.first == "What do I know about Sourdough?")
+
+    // The server turns out to be down: what the phone had stays.
+    server.isDown = true
+    server.isSilent = false
+    await loading.value
+    #expect(model.suggestions.first == "What do I know about Sourdough?")
   }
 }

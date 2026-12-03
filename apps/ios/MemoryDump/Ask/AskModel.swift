@@ -13,6 +13,11 @@ struct AskBackend {
   /// The copies saved on the phone; nil when there is none.
   var savedChats: () async -> [ChatSummary]?
   var savedChat: (UUID) async -> Chat?
+  /// What the suggested questions are made from, and the phone's copies of them.
+  var tags: () async throws -> [TagCount]
+  var wiki: () async throws -> [TopicPageSummary]
+  var savedTags: () async -> [TagCount]?
+  var savedWiki: () async -> [TopicPageSummary]?
   var saves: SavedResponses
 
   static let live = AskBackend(
@@ -24,6 +29,10 @@ struct AskBackend {
     deleteChat: { try await APIClient.shared.deleteChat($0) },
     savedChats: { try? await APIClient.saved.chats() },
     savedChat: { try? await APIClient.saved.chat($0) },
+    tags: { try await APIClient.shared.tags() },
+    wiki: { try await APIClient.shared.wiki() },
+    savedTags: { try? await APIClient.saved.tags() },
+    savedWiki: { try? await APIClient.saved.wiki() },
     saves: .shared)
 }
 
@@ -92,10 +101,15 @@ final class AskModel {
   }
 
   func loadSuggestions() async {
-    async let t = try? APIClient.shared.tags()
-    async let w = try? APIClient.shared.wiki()
-    tags = await t ?? []
-    wiki = await w ?? []
+    // The phone's copies first: a server that can't be reached takes its
+    // time to say so, and has nothing newer to give.
+    if tags.isEmpty, let saved = await backend.savedTags() { tags = saved }
+    if wiki.isEmpty, let saved = await backend.savedWiki() { wiki = saved }
+    let t = Task { try? await backend.tags() }
+    let w = Task { try? await backend.wiki() }
+    // What it shows stays when the server can't say.
+    if let fresh = await t.value { tags = fresh }
+    if let fresh = await w.value { wiki = fresh }
   }
 
   func loadHistory() async {
