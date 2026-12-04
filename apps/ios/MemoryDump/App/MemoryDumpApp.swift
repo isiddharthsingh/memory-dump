@@ -38,7 +38,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 
   // A tap on one of the phone's own notifications, or one of its buttons.
-  nonisolated func userNotificationCenter(
+  // On the main actor, not nonisolated: Swift calls the system's completion
+  // handler where this returns, and UIKit's handler aborts the app when it
+  // runs off the main thread (`_performBlockAfterCATransactionCommitSynchronizes`).
+  func userNotificationCenter(
     _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
   ) async {
     let request = response.notification.request
