@@ -48,6 +48,20 @@ import Testing
     #expect(router.libraryPath == [.wiki("llm-scaling"), .item(UUID(uuidString: a)!)])
   }
 
+  /// A notification's save opens on the Library with only it on the stack,
+  /// and each opening counts, which closes any sheet left over the tabs.
+  @Test func routerShowsANotificationsScreen() {
+    let router = Router()
+    router.tab = .wiki
+    router.libraryPath = [.wiki("llm-scaling")]
+    router.show(.item(UUID(uuidString: a)!))
+    #expect(router.tab == .library)
+    #expect(router.libraryPath == [.item(UUID(uuidString: a)!)])
+    #expect(router.shows == 1)
+    router.show(.item(UUID(uuidString: a)!))
+    #expect(router.shows == 2)
+  }
+
   /// A wiki link names a page only when it's a slug the server could make;
   /// anything else would be a path of its own in the request.
   @Test func routerOpensOnlyRealSlugs() {

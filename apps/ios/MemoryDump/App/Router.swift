@@ -26,6 +26,10 @@ final class Router {
   var askDraft: String?
   /// What that question is about, for the new chat it starts.
   var askScope: AskScope?
+  /// Counts the screens `show` has opened. A sheet left open over the tabs
+  /// (Settings, the map) closes when it moves (`closesOnShow`), or the save
+  /// would open behind it and the tap seem to do nothing.
+  private(set) var shows = 0
 
   /// Every item, topic and source opens through here, so this is where they tap.
   func push(_ route: Route) {
@@ -38,10 +42,11 @@ final class Router {
   }
 
   /// Opens a screen from outside the tabs (a notification): the Library, with
-  /// only that screen on its stack.
+  /// only that screen on its stack, and no sheet over it.
   func show(_ route: Route) {
     tab = .library
     libraryPath = [route]
+    shows += 1
   }
 
   func ask(_ question: String, scope: AskScope? = nil) {
@@ -88,6 +93,25 @@ final class Router {
   private func openTopic(_ slug: String) {
     guard Self.isSlug(slug) else { return }
     push(.wiki(slug))
+  }
+}
+
+extension View {
+  /// On a sheet's content: closes the sheet when a notification opens a
+  /// screen (`Router.show`), which opens on the tabs, under any sheet still
+  /// showing. Inside the sheet rather than on the view that presented it,
+  /// which may be in another tab or just taken off the stack by `show`.
+  func closesOnShow() -> some View {
+    modifier(CloseOnShow())
+  }
+}
+
+private struct CloseOnShow: ViewModifier {
+  @Environment(Router.self) private var router
+  @Environment(\.dismiss) private var dismiss
+
+  func body(content: Content) -> some View {
+    content.onChange(of: router.shows) { dismiss() }
   }
 }
 

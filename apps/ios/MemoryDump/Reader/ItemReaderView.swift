@@ -241,7 +241,7 @@ struct ItemReaderView: View {
       }
     }
     .sheet(isPresented: $noteOpen) {
-      NoteEditor(itemId: it.id, title: title) { await model.load() }
+      NoteEditor(itemId: it.id, title: title) { await model.load() }.closesOnShow()
     }
   }
 

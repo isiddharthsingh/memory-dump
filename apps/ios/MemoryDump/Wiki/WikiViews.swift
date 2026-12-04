@@ -347,7 +347,7 @@ struct WikiPageView: View {
       }
     }
     .sheet(isPresented: $correcting) {
-      CorrectionEditor(title: model.title) { text in try await model.correct(text) }
+      CorrectionEditor(title: model.title) { text in try await model.correct(text) }.closesOnShow()
     }
     .task { await model.load() }
   }

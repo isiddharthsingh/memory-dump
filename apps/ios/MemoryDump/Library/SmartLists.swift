@@ -150,9 +150,11 @@ struct SmartListView: View {
           dismiss()
         }
       }
+      .closesOnShow()
     }
     .sheet(item: $noteTarget) { item in
       NoteEditor(itemId: item.id, title: item.title ?? Format.domain(item.url)) { await model.reload() }
+        .closesOnShow()
     }
   }
 

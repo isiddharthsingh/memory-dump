@@ -47,23 +47,25 @@ struct LibraryView: View {
           // A new list opens; an edited one stays in the row.
           if let saved, editing == nil { router.push(.list(saved.id)) }
         }
+        .closesOnShow()
       }
       .sheet(item: $noteTarget) { item in
         NoteEditor(itemId: item.id, title: item.title ?? Format.domain(item.url)) {
           await model.reload()
         }
+        .closesOnShow()
       }
-      .sheet(isPresented: $showSettings) { SettingsView() }
+      .sheet(isPresented: $showSettings) { SettingsView().closesOnShow() }
       .alert("Couldn’t retry", isPresented: .constant(model.retryError != nil)) {
         Button("OK") { model.retryError = nil }
       } message: {
         Text(model.retryError ?? "")
       }
       .sheet(isPresented: $showSaveLink) {
-        SaveLinkSheet { await model.reload() }
+        SaveLinkSheet { await model.reload() }.closesOnShow()
       }
       .sheet(isPresented: $showMap) {
-        PlacesMapView { id in router.push(.item(id)) }
+        PlacesMapView { id in router.push(.item(id)) }.closesOnShow()
       }
   }
 

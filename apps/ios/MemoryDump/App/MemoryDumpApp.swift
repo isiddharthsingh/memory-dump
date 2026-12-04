@@ -84,6 +84,7 @@ struct RootView: View {
           }
           .sheet(item: Binding(get: { app.reminderTarget }, set: { app.reminderTarget = $0 })) { target in
             ReminderSheet(target: target) { date in Task { await app.setReminder(target, at: date) } }
+              .closesOnShow()
           }
       }
     }
