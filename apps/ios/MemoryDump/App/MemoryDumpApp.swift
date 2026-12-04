@@ -142,12 +142,18 @@ private struct RouteLinks: ViewModifier {
   func body(content: Content) -> some View {
     content
       .navigationDestination(for: Route.self) { route in
-        switch route {
-        case .item(let id): ItemReaderView(id: id)
-        case .wiki(let slug): WikiPageView(slug: slug)
-        case .list(let id): SmartListView(id: id)
-        case .week: WeekView()
+        Group {
+          switch route {
+          case .item(let id): ItemReaderView(id: id)
+          case .wiki(let slug): WikiPageView(slug: slug)
+          case .list(let id): SmartListView(id: id)
+          case .week: WeekView()
+          }
         }
+        // Each route is a screen of its own. Without this, `Router.show`
+        // swapping the stack's one save for another (a notification's) keeps
+        // the reader in that place, with the model it made for the first.
+        .id(route)
       }
   }
 }
