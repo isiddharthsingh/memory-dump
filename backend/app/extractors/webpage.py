@@ -5,6 +5,7 @@ import ipaddress
 import zlib
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpcore
 import httpx
@@ -29,6 +30,17 @@ USER_AGENTS: tuple[str, ...] = (SAFARI, GOOGLEBOT, LINK_PREVIEW)
 # these two with the place: never asked as a browser, whose empty page
 # would be saved as the item.
 MAPS_AGENTS: tuple[str, ...] = (LINK_PREVIEW, GOOGLEBOT)
+# Facebook answers a browser's share link with a page that only redirects (by
+# script and a meta refresh) and says nothing, and these two with a redirect
+# to the post and a page whose meta tags describe it.
+FACEBOOK_AGENTS: tuple[str, ...] = (LINK_PREVIEW, GOOGLEBOT)
+FACEBOOK_HOSTS = ("facebook.com", "fb.com", "fb.watch", "fb.me")
+
+
+def is_facebook_link(url: str) -> bool:
+    host = (urlsplit(url).hostname or "").removesuffix(".")
+    return any(host == h or host.endswith("." + h) for h in FACEBOOK_HOSTS)
+
 
 # Re-exported for the twitter / instagram extractors that still want a single
 # UA string. Points at the primary entry in the chain above.
@@ -291,8 +303,24 @@ class WebpageExtractor:
 
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
         async with public_client(timeout=TIMEOUT, follow_redirects=True) as client:
-            agents = MAPS_AGENTS if maps.is_maps_link(url) else USER_AGENTS
+            if maps.is_maps_link(url):
+                agents = MAPS_AGENTS
+            elif is_facebook_link(url):
+                agents = FACEBOOK_AGENTS
+            else:
+                agents = USER_AGENTS
             direct = await _fetch_direct(client, url, agents)
+            if (
+                direct is not None
+                and direct.request.headers.get("User-Agent") == SAFARI
+                and is_facebook_link(str(direct.url))
+                and not is_pdf(direct)
+            ):
+                # A link that led to Facebook (a shortener's) reached it as a
+                # browser, so its redirecting page or its login: the link is
+                # asked again as a preview, which Facebook leads to the post.
+                # One a crawler reached already has the post's page.
+                direct = await _fetch_direct(client, url, FACEBOOK_AGENTS)
             if direct is not None:
                 if is_pdf(direct):
                     return _from_pdf(direct, share_text)
