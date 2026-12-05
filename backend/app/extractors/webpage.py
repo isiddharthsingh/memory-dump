@@ -335,19 +335,21 @@ class WebpageExtractor:
         meta = self._parse_og(html)
         body = await asyncio.to_thread(self._extract_body, html, url)
 
-        title = meta.get("og:title") or meta.get("twitter:title")
+        # A post's caption (Facebook's) can be in both, blank lines and all.
+        title = flatten(meta.get("og:title")) or flatten(meta.get("twitter:title")) or None
+        description = flatten(meta.get("og:description"))
         thumb = meta.get("og:image") or meta.get("twitter:image")
         site = meta.get("og:site_name")
 
         text_parts: list[str] = []
         if title:
             text_parts.append(f"Title: {title}")
-        if meta.get("og:description"):
-            text_parts.append("Summary: " + meta["og:description"])
+        if description:
+            text_parts.append("Summary: " + description)
         if body:
             text_parts.append("Body:\n" + body)
-        if share_text:
-            text_parts.append("User note:\n" + share_text)
+        if note := flatten(share_text):
+            text_parts.append("User note:\n" + note)
 
         return ExtractedContent(
             title=title,
@@ -377,13 +379,15 @@ class WebpageExtractor:
             # still has the link in their inbox.
             return _stub(url, share_text)
 
+        # The reader's markdown keeps paragraphs apart with blank lines.
+        body = flatten(body)
         text_parts: list[str] = []
         if title:
             text_parts.append(f"Title: {title}")
         if body:
             text_parts.append("Body:\n" + body)
-        if share_text:
-            text_parts.append("User note:\n" + share_text)
+        if note := flatten(share_text):
+            text_parts.append("User note:\n" + note)
 
         return ExtractedContent(
             title=title,
@@ -406,7 +410,7 @@ class WebpageExtractor:
             content = attrs.get("content")
             if key and content:
                 out[key] = content
-        if not out.get("og:title"):
+        if not out.get("og:title", "").strip():
             title_node = tree.css_first("title")
             if title_node and title_node.text():
                 out["og:title"] = title_node.text().strip()
@@ -493,8 +497,8 @@ def _looks_like_challenge(title: str | None, body: str | None) -> bool:
 
 def _stub(url: str, share_text: str | None) -> ExtractedContent:
     parts = [f"URL: {url}"]
-    if share_text:
-        parts.append("User note:\n" + share_text)
+    if note := flatten(share_text):
+        parts.append("User note:\n" + note)
     return ExtractedContent(
         title=None,
         thumbnail_url=None,

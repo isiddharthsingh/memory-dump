@@ -175,6 +175,25 @@ async def test_a_pdf_a_link_led_to_on_facebook_is_kept(
     assert facebook.asked == [(SAFARI, "www.facebook.com/menu.pdf")]
 
 
+async def test_a_caption_in_paragraphs_stays_one_section(
+    serve: Callable[[Handler], None],
+) -> None:
+    # Facebook's title and description both carry the caption, blank lines
+    # and all; the app's reader splits sections at blank lines.
+    serve(
+        Facebook(
+            title="1.8M views | Is Ravana really glorified?\n\n#ravana",
+            description="Is Ravana really glorified?\n\n\n#ramayana  \n\nCredit - Ok Fine",
+        )
+    )
+    content = await WebpageExtractor().extract(SHARE)
+    assert content.title == "1.8M views | Is Ravana really glorified?\n#ravana"
+    assert content.raw_text == (
+        "Title: 1.8M views | Is Ravana really glorified?\n#ravana\n\n"
+        "Summary: Is Ravana really glorified?\n#ramayana\nCredit - Ok Fine"
+    )
+
+
 async def test_a_facebook_link_facebook_fails_on_is_tried_again_later(
     serve: Callable[[Handler], None],
 ) -> None:
@@ -206,3 +225,41 @@ async def test_a_post_a_crawler_reached_is_not_asked_for_again(
         (GOOGLEBOT, "www.facebook.com/share/v/1A5VPdu3hK/"),
         (GOOGLEBOT, "www.facebook.com/reel/1199460056079017/"),
     ]
+
+
+async def test_a_note_in_paragraphs_stays_one_section(
+    serve: Callable[[Handler], None],
+) -> None:
+    serve(Facebook())
+    content = await WebpageExtractor().extract(SHARE, share_text="Watch\n\nlater  \n\n\nwith Sam")
+    assert content.raw_text == (
+        f"Title: {TITLE}\n\nSummary: {CAPTION}\n\nUser note:\nWatch\nlater\nwith Sam"
+    )
+
+
+async def test_a_post_read_through_the_reader_stays_one_section(
+    serve: Callable[[Handler], None],
+) -> None:
+    # Facebook turns both away; the reader's markdown keeps paragraphs apart
+    # with blank lines, which would split the body into sections.
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers["User-Agent"])
+        if request.url.host == "r.jina.ai":
+            return httpx.Response(
+                200,
+                text=f"Title: {CAPTION}\nURL Source: {SHARE}\n\nMarkdown Content:\n"
+                "Is Ravana really glorified?\n\n\nCredit - Ok Fine\n",
+            )
+        return httpx.Response(429)
+
+    serve(handler)
+    content = await WebpageExtractor().extract(SHARE, share_text="for\n\nlater")
+    assert content.raw_text == (
+        f"Title: {CAPTION}\n\nBody:\nIs Ravana really glorified?\nCredit - Ok Fine"
+        "\n\nUser note:\nfor\nlater"
+    )
+    # Never as a browser, even when both are turned away.
+    assert SAFARI not in asked
+    assert asked[:2] == [LINK_PREVIEW, GOOGLEBOT]
