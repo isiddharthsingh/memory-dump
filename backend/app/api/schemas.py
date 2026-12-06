@@ -69,9 +69,7 @@ class ItemReminder(BaseModel):
 
     @field_validator("at", mode="before")
     @classmethod
-    def _text(cls, value: Any) -> Any:
-        # A JSONEncoder writes a Date as a number of seconds since 2001 by
-        # default, which would be read as seconds since 1970: refuse it.
+    def _not_a_number(cls, value: Any) -> Any:
         if isinstance(value, int | float):
             raise ValueError("a time is an ISO 8601 string with an offset")
         return value

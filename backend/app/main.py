@@ -12,7 +12,7 @@ from sqlalchemy import text
 from supertokens_python.framework.fastapi import get_middleware
 from voyageai import error as voyage_error
 
-from app import kv, logging_setup  # noqa: F401  — configures stdlib + structlog
+from app import kv
 from app.ai.wire import ProviderError
 from app.api import (
     ai,
@@ -41,12 +41,14 @@ from app.errors import (
     retry_after,
     user_message,
 )
+from app.logging_setup import configure_logging
 from app.metrics import render
 from app.observability import BodyLimit, MinAppBuild, RequestContext, init_sentry
 from app.queue import close_arq_pool
 
 log = logging.getLogger(__name__)
 
+configure_logging()
 init_sentry("api")
 init_supertokens(get_settings())
 

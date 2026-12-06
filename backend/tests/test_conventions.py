@@ -199,13 +199,12 @@ def test_every_worker_function_is_a_job() -> None:
     async def probe(ctx: dict[str, Any]) -> None: ...
 
     run = jobs.job(probe).__code__
-    # Sets two gauges a minute: nothing to log, count or retry.
-    exempt = {"observe_queue"}
+    gauges_only = {"observe_queue"}
     bare = [
         getattr(fn, "__name__", repr(fn))
         for entry in [*WorkerSettings.functions, *WorkerSettings.cron_jobs]
         for fn in [getattr(entry, "coroutine", entry)]
-        if getattr(fn, "__code__", None) is not run and fn.__name__ not in exempt
+        if getattr(fn, "__code__", None) is not run and fn.__name__ not in gauges_only
     ]
     assert not bare, (
         "Decorate worker functions with @job (app/workers/jobs.py): it binds the job to its "

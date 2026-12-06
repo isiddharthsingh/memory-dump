@@ -5,7 +5,6 @@ from typing import Any, Protocol
 
 from app.ai.analyze import KIND_RULES, Analysis, parse, schema
 from app.ai.clients import claude_json
-from app.config import get_settings
 
 _VISION_SYSTEM = """You are an analyst extracting structured information from \
 a single document or image that the user saved to a personal knowledge base.
@@ -119,17 +118,4 @@ class AnthropicVisionProvider:
 
 
 def get_vision_provider() -> VisionProvider:
-    """Pick a vision provider from settings.
-
-    To add a new backend (e.g. OpenRouter): implement `VisionProvider` and
-    add another branch here. The name comes from the `AI_VISION_PROVIDER`
-    env var.
-    """
-    name = (get_settings().ai_vision_provider or "anthropic").lower()
-    if name == "anthropic":
-        return AnthropicVisionProvider()
-    # Future:
-    #   if name == "openrouter":
-    #       from app.ai.providers_openrouter import OpenRouterVisionProvider
-    #       return OpenRouterVisionProvider()
-    raise ValueError(f"Unknown AI_VISION_PROVIDER: {name!r}")
+    return AnthropicVisionProvider()

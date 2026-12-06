@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any, Literal
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embed import embed_query, rerank
@@ -348,7 +348,3 @@ async def hybrid_search(
         if min_score is not None:
             fused_candidates = [c for c in fused_candidates if (c.kind, str(c.chunk_id)) in keyword]
         return _cap(fused_candidates, per_parent)[:final_limit]
-
-
-# Keep bindparam imported for SQLAlchemy versions that want it explicit.
-_ = bindparam

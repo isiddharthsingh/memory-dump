@@ -7,7 +7,7 @@ from prometheus_client import start_http_server
 
 from app import queue
 from app.config import get_settings
-from app.logging_setup import adopt
+from app.logging_setup import adopt, configure_logging
 from app.observability import init_sentry
 from app.workers.brief import brief_user
 from app.workers.compact import compact_topics, compact_user
@@ -19,6 +19,7 @@ from app.workers.reconcile import observe_queue, requeue_stuck, sweep_files
 from app.workers.synthesize import forget_item, synthesize_topics
 
 _settings = get_settings()
+configure_logging()
 init_sentry("worker")
 
 

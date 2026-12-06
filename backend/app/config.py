@@ -62,15 +62,6 @@ class Settings(BaseSettings):
     voyage_embed_model: str = "voyage-3-large"
     voyage_rerank_model: str = "rerank-2.5"
 
-    # Multimodal backend for /ingest/file. Currently only "anthropic" is
-    # implemented; see app/ai/providers.py for how to add another (e.g.
-    # "openrouter") without changing call sites.
-    ai_vision_provider: str = "anthropic"
-
-    # Where uploaded files wait for the worker (app/storage.py). "local" keeps
-    # them in uploads_dir, which must be the same volume in the api and worker
-    # containers; "s3" keeps them in an S3-compatible bucket, so the two can
-    # run on different hosts.
     storage_backend: str = "local"
     uploads_dir: str = "/uploads"
     s3_bucket: str = ""

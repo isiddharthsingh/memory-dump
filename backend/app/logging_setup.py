@@ -54,6 +54,3 @@ def configure_logging() -> None:
 def adopt(logger: logging.Logger) -> None:
     logger.handlers = []
     logger.propagate = True
-
-
-configure_logging()
