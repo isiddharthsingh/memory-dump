@@ -80,11 +80,29 @@ final class ItemReaderModel {
     if let b = body, let t = item.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, b.hasPrefix(t) {
       body = String(b.dropFirst(t.count)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    // Extractors put one newline between paragraphs; markdown would join them.
-    body = body.map { $0.split(separator: "\n").joined(separator: "\n\n") }
+    body = body.map(Self.paragraphs)
     fullBlocks = body.map(MarkdownBlocks.parse) ?? []
     readMinutes = body.map { max(1, ($0.split(whereSeparator: \.isWhitespace).count + 115) / 230) } ?? 0
     previewBlocks = body.flatMap(Self.preview).map(MarkdownBlocks.parse)
+  }
+
+  /// Extractors put one newline between paragraphs, which markdown would
+  /// join into one: each line becomes its own paragraph, except inside a
+  /// fenced code block, whose lines stay together.
+  static func paragraphs(_ body: String) -> String {
+    var out: [String] = []
+    var fence: Substring?
+    for line in body.split(separator: "\n") {
+      let start = line.drop { $0 == " " }
+      if let open = fence {
+        out[out.count - 1] += "\n" + line
+        if start.hasPrefix(open) { fence = nil }
+      } else {
+        out.append(String(line))
+        if start.hasPrefix("```") || start.hasPrefix("~~~") { fence = start.prefix(3) }
+      }
+    }
+    return out.joined(separator: "\n\n")
   }
 
   /// Cuts a long article at a paragraph or sentence, so it never ends mid-word.

@@ -213,6 +213,13 @@ import Testing
     #expect(preview == "\(para)\n\n\(para)")
     #expect(ItemReaderModel.preview(of: "short") == nil)
   }
+
+  @Test func eachLineIsAParagraphButCodeStaysWhole() {
+    let body = "First.\nSecond.\n```swift\nlet a = 1\nlet b = 2\n```\nAfter."
+    let blocks = MarkdownBlocks.parse(ItemReaderModel.paragraphs(body))
+    #expect(blocks.map(\.kind) == [.paragraph, .paragraph, .code, .paragraph])
+    #expect(String(blocks[2].text.characters) == "let a = 1\nlet b = 2\n")
+  }
 }
 
 @Suite struct MarkdownBlocksTests {
