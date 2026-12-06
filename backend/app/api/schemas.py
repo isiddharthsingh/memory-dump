@@ -87,9 +87,11 @@ class ItemProgress(BaseModel):
     done: int
 
 
-class PlaceOut(BaseModel):
-    """One place a saved item names, for the map."""
+class BusyCount(BaseModel):
+    count: int
 
+
+class PlaceOut(BaseModel):
     item: uuid.UUID
     title: str | None
     name: str

@@ -18,7 +18,7 @@ from app.ai.embed import chunk_text, embed_chunks
 from app.ai.providers import get_vision_provider
 from app.ai.wire import ProviderError
 from app.config import get_settings
-from app.db.models import Item, ItemChunk
+from app.db.models import BUSY_STATUSES, Item, ItemChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient, user_message
 from app.extractors import webpage
@@ -46,7 +46,7 @@ class _Claim:
 async def _claim(item_id: uuid.UUID, generation: int | None) -> _Claim | None:
     stmt = (
         update(Item)
-        .where(Item.id == item_id, Item.status.in_(("pending", "processing")))
+        .where(Item.id == item_id, Item.status.in_(BUSY_STATUSES))
         .values(status="processing", updated_at=func.now())
         .returning(
             Item.user_id,

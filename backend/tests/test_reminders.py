@@ -154,3 +154,22 @@ def test_progress_counts_the_ready_items_of_a_kind_and_how_many_are_done(
     )
     assert client.get("/v1/items/progress", headers=auth).status_code == 422
     assert client.get("/v1/items/progress", params={"kind": "howto"}).status_code == 401
+
+
+def test_busy_counts_the_callers_pending_and_processing_items(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    auth, user_id = account
+    for status in ("pending", "processing", "ready", "failed"):
+        _item(db, user_id, status, status=status)
+    stranger = signup(client)
+    try:
+        stranger_id = uuid.UUID(client.get("/v1/auth/me", headers=stranger).json()["id"])
+        _item(db, stranger_id, "Theirs", status="pending")
+
+        resp = client.get("/v1/items/busy", headers=auth)
+        assert resp.status_code == 200, resp.text
+        assert resp.json() == {"count": 2}
+    finally:
+        client.delete("/v1/auth/me", headers=stranger)
+    assert client.get("/v1/items/busy").status_code == 401

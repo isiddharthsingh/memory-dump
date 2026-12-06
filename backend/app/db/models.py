@@ -34,7 +34,8 @@ from sqlalchemy.orm import (
     unmapped_column,
 )
 
-EMBED_DIM = 1024  # voyage-3-large
+EMBED_DIM = 1024
+BUSY_STATUSES = ("pending", "processing")
 
 
 class Base(DeclarativeBase):

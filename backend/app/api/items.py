@@ -17,6 +17,7 @@ from app.ai.analyze import KINDS
 from app.api.cached import cached_json
 from app.api.lists import list_matching, owned_list
 from app.api.schemas import (
+    BusyCount,
     ItemChanges,
     ItemDetail,
     ItemDone,
@@ -29,7 +30,15 @@ from app.api.schemas import (
     TopicPageSummary,
 )
 from app.auth.rate_limit import rate_limit
-from app.db.models import TOMBSTONE_DAYS, Item, ItemChunk, ItemTombstone, TopicPage, User
+from app.db.models import (
+    BUSY_STATUSES,
+    TOMBSTONE_DAYS,
+    Item,
+    ItemChunk,
+    ItemTombstone,
+    TopicPage,
+    User,
+)
 from app.db.session import get_session
 from app.deps import get_current_user
 from app.errors import ConsentRequired
@@ -202,6 +211,17 @@ async def kind_progress(
         )
     ).one()
     return ItemProgress(total=row[0], done=row[1])
+
+
+@router.get("/busy", response_model=BusyCount)
+async def busy_count(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> BusyCount:
+    count = await session.scalar(
+        select(func.count()).where(Item.user_id == current_user.id, Item.status.in_(BUSY_STATUSES))
+    )
+    return BusyCount(count=count or 0)
 
 
 @router.get("/changes", response_model=ItemChanges)
