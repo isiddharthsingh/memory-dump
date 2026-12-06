@@ -1,0 +1,53 @@
+# The checks that replace written rules: lints, types, tests and the docs'
+# references. scripts/check.sh runs the same against a local stack.
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  static:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docs name only what exists
+        run: python3 scripts/check_docs.py
+      - name: iOS lint (side bars, sheets, privacy manifests)
+        run: python3 apps/ios/scripts/lint.py
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.7"
+      - name: requirements.lock matches pyproject.toml
+        run: sh scripts/check_lock.sh
+
+  backend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Secrets for this run only
+        run: |
+          for name in POSTGRES_PASSWORD REDIS_PASSWORD SUPERTOKENS_API_KEY S3_ACCESS_KEY_ID S3_SECRET_ACCESS_KEY; do
+            echo "$name=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
+          done
+          cp .env.example .env
+          echo "KEYS_SECRET=$(openssl rand -hex 32)" >> .env
+      - name: Start the stack (with the dev tools)
+        working-directory: backend
+        run: docker compose up -d --build --wait api
+      - name: ruff
+        working-directory: backend
+        run: docker compose exec -T api ruff check .
+      - name: ruff format
+        working-directory: backend
+        run: docker compose exec -T api ruff format --check .
+      - name: mypy
+        working-directory: backend
+        run: docker compose exec -T api mypy app
+      - name: pytest
+        working-directory: backend
+        run: docker compose exec -T api pytest -q
+      - name: The stack's logs, when a step failed
+        if: failure()
+        working-directory: backend
+        run: docker compose logs --tail 200
