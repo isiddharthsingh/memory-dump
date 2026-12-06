@@ -95,3 +95,10 @@ ignore = ["E501"]
 testpaths = ["tests"]
 addopts = "-ra"
 asyncio_mode = "auto"
+# Every async fixture here is per test, and gets that test's event loop.
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    # trafilatura loads urllib3's optional SOCKS support for its own
+    # downloader, which nothing uses: pages are fetched with public_client.
+    "ignore:SOCKS support in urllib3:urllib3.exceptions.DependencyWarning",
+]
