@@ -100,7 +100,6 @@ def test_get_extractor_returns_correct_source() -> None:
     assert get_extractor("instagram").source == "instagram"
     assert get_extractor("reddit").source == "reddit"
     assert get_extractor("web").source == "web"
-    # Unknown sources fall back to web.
     assert get_extractor("not-a-source").source == "web"
 
 
@@ -108,15 +107,12 @@ def test_reddit_to_json_url() -> None:
     assert _to_json_url("https://www.reddit.com/r/python/comments/abc/title/") == (
         "https://www.reddit.com/r/python/comments/abc/title.json?raw_json=1"
     )
-    # old.reddit / m.reddit are rewritten to www.
     assert _to_json_url("https://old.reddit.com/r/python/comments/abc/title").startswith(
         "https://www.reddit.com/"
     )
-    # redd.it short links become canonical comment URLs.
     assert _to_json_url("https://redd.it/abc123") == (
         "https://www.reddit.com/comments/abc123.json?raw_json=1"
     )
-    # Pre-existing query strings are preserved.
     assert "context=3" in _to_json_url(
         "https://www.reddit.com/r/python/comments/abc/title/cmt/?context=3"
     )
@@ -162,7 +158,6 @@ def test_reddit_parse_post_with_comments() -> None:
     assert content.raw_text is not None
     assert "Because it's readable." in content.raw_text
     assert "u/bob: Agreed." in content.raw_text
-    # Deleted comments are skipped.
     assert "carol" not in content.raw_text
 
 
@@ -226,15 +221,13 @@ def test_chunk_text_packs_paragraphs() -> None:
 
     text = "\n\n".join(["short para"] * 5)
     chunks = chunk_text(text, max_chars=1000)
-    assert len(chunks) == 1  # fits in one chunk
+    assert len(chunks) == 1
 
     big = "x" * 5000
     chunks = chunk_text(big, max_chars=1000)
     assert len(chunks) > 1
     assert all(len(c) <= 1000 for c in chunks)
 
-    # A flattened section (a linked PDF's text) is one paragraph: it is packed
-    # by whole lines, and a line longer than a chunk is cut between words.
     lines = [f"Line {n} of the paper says something." for n in range(200)]
     chunks = chunk_text("Body:\n" + "\n".join(lines), max_chars=1000)
     assert len(chunks) > 1 and all(len(c) <= 1000 for c in chunks)
@@ -243,7 +236,6 @@ def test_chunk_text_packs_paragraphs() -> None:
     chunks = chunk_text(words, max_chars=1000, overlap=100)
     assert all(len(c) <= 1000 for c in chunks)
     assert all(piece.startswith("word") and piece.split()[-1] in words.split() for piece in chunks)
-    # Each piece starts inside the end of the one before.
     assert all(b.split()[0] in a for a, b in zip(chunks, chunks[1:], strict=False))
 
 
@@ -272,15 +264,12 @@ def test_twitter_compose_keeps_each_section_free_of_blank_lines() -> None:
     )
     assert c.title == "Post by Factory"
     assert c.thumbnail_url == "https://pbs.twimg.com/v.jpg"
-    # A deleted quote is left out rather than shown as a tombstone.
     assert "Quoted post" not in (compose(_post(quote={"type": "tombstone"}), None).raw_text or "")
 
 
 def test_flatten_drops_blank_lines_in_linear_time() -> None:
     assert flatten("a \n\n  \nb\n  c\n") == "a\nb\n  c"
     assert flatten(None) == ""
-    # A share note may be 20,000 characters; a regex took seconds on a long
-    # run of spaces around one newline.
     start = time.monotonic()
     assert flatten(" " * 30_000 + "\n" + " " * 30_000) == ""
     assert time.monotonic() - start < 1
@@ -347,7 +336,6 @@ def test_twitter_compose_adds_the_linked_page_or_its_card() -> None:
     assert "Link: https://site/notes\n\nTitle: Notes\n\nBody:\nThe article." in c.raw_text
     assert c.thumbnail_url == "https://site/og.png"
 
-    # A bot-walled page leaves a stub; the card's title and description stand in.
     stub = ExtractedContent(raw_text="URL: https://site/notes")
     card = {"url": "https://site/notes", "title": "Notes", "description": "What I learned"}
     c = compose(_post(card=card), None, link="https://site/notes", linked=stub)
@@ -366,7 +354,6 @@ def test_twitter_oembed_text_drops_the_byline() -> None:
 
 
 async def test_public_address_refuses_this_machine_and_its_network() -> None:
-    # A post's author picks the link, so nothing on this machine or its network.
     for host in ("localhost", "127.0.0.1", "169.254.169.254", "10.0.0.5", "192.168.1.9", "::1", ""):
         with pytest.raises(NotPublic):
             await public_address(host)
@@ -374,7 +361,6 @@ async def test_public_address_refuses_this_machine_and_its_network() -> None:
 
 
 async def test_public_only_transport_checks_each_connection() -> None:
-    # Checked as the connection opens, which also covers every redirect hop.
     async with public_client() as client:
         for url in ("http://127.0.0.1:9/", "http://169.254.169.254/latest/meta-data/"):
             with pytest.raises(NotPublic):
@@ -388,7 +374,6 @@ async def test_a_shared_link_to_a_private_address_is_not_fetched() -> None:
 
 
 async def test_a_name_that_does_not_resolve_is_a_connection_error() -> None:
-    # Not "private": a DNS failure fails like it always did.
     async with public_client() as client:
         with pytest.raises(httpx.ConnectError):
             await client.get("http://no-such-host.invalid/")

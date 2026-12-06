@@ -1,16 +1,3 @@
-"""Nightly wiki upkeep, one job per user.
-
-The `compact_topics` cron only queues a `compact_user` job for each user, so
-no job walks every user and one user's failure is nobody else's. Each one:
-
-1. Queues `forget_item` again for items the user's pages still cite that no
-   longer exist: the job queued when each was deleted was lost or gave up.
-2. Asks Claude to inspect the slug list and propose merges of near-duplicate
-   pages. A merge is put together outside any transaction and written under
-   the wiki lock only if none of its pages changed meanwhile; otherwise it
-   waits for the next night.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -68,7 +55,6 @@ _MERGES_SCHEMA: dict[str, Any] = {
 
 @job
 async def compact_topics(ctx: dict[str, Any]) -> str:
-    """Queues compact_user for every user, once per user per day."""
     day = datetime.now(UTC).date().isoformat()
     queued = 0
     async for user_id in user_ids():
@@ -131,7 +117,6 @@ async def _merge_duplicates(user_id: uuid.UUID) -> int:
         return 0
 
     try:
-        # Medium effort: a wrong merge folds two topics into one page for good.
         plan = await claude_json(
             purpose="compact",
             schema=_MERGES_SCHEMA,
@@ -142,8 +127,6 @@ async def _merge_duplicates(user_id: uuid.UUID) -> int:
             messages=[{"role": "user", "content": "Slugs:\n" + "\n".join(slugs)}],
         )
     except (ValueError, Refused, AccountRefusal) as exc:
-        # Past the month's spend limit (or without the user's consent) there's
-        # no plan either; tomorrow's run asks again.
         log.warning("compact: no merge plan: %s", exc)
         return 0
 
@@ -168,9 +151,6 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
     if not dups:
         return 0
 
-    # Naive merge: append each dup body under a `## Merged from <slug>`
-    # heading, pointing its links at the kept page. The next ingest into the
-    # kept page lets Claude re-organize it.
     body = pages[keep].body_md
     for dup in dups:
         body = body.rstrip() + f"\n\n## Merged from {dup.slug}\n\n" + dup.body_md.strip()
@@ -203,7 +183,6 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
             for sid in current[dup.slug].source_item_ids or []:
                 if sid not in source_ids:
                     source_ids.append(sid)
-            # What the user corrected on a merged page still holds on this one.
             corrections += current[dup.slug].corrections or []
             await session.delete(current[dup.slug])
         kept.source_item_ids = source_ids

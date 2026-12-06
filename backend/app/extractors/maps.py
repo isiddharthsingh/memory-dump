@@ -1,8 +1,3 @@
-"""Google Maps links. The address a shared link leads to names the place:
-`/maps?q=<name>,+<address>` or `/maps/place/<name>/@…`. The page there is
-about the place only for some clients and some links; otherwise it is
-Google's own, in the link's language, with a map of somewhere else."""
-
 from __future__ import annotations
 
 import re
@@ -11,7 +6,6 @@ from urllib.parse import parse_qs, unquote_plus, urlsplit
 from app.extractors.base import ExtractedContent, flatten, sections
 
 _GOOGLE = re.compile(r"^(www\.|maps\.)?google\.(com|[a-z]{2}|com?\.[a-z]{2})$")
-# A point on the map, not a place's name.
 _COORDINATES = re.compile(r"^(loc:)?\s*-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$")
 
 
@@ -28,9 +22,6 @@ def is_maps_link(url: str) -> bool:
 
 
 def place_text(url: str) -> str | None:
-    """The place a Maps address names, as Google wrote it ("name, address"),
-    or None when it names none: a short link not yet followed, a point, a
-    view, a route, a place by its id."""
     if not is_maps_link(url):
         return None
     parts = urlsplit(url)
@@ -45,11 +36,6 @@ def place_text(url: str) -> str | None:
 
 
 def page(url: str, meta: dict[str, str], share_text: str | None) -> ExtractedContent:
-    """What to save of the Maps page at `url` (after redirects), from its meta
-    tags `meta`; its body only asks for JavaScript. When the address names a
-    place, the page's title, description and picture are kept only if the
-    title starts with the place's name: any other page is Google's own,
-    whatever language or client it was written for."""
     text = place_text(url)
     title = flatten(meta.get("og:title")).removesuffix(" - Google Maps")
     if text is None:

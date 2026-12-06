@@ -15,22 +15,10 @@ _pool: ArqRedis | None = None
 
 
 def job_serializer(data: Any) -> bytes:
-    """Jobs and their results go to Redis as JSON, not arq's default pickle,
-    which runs whatever a job's bytes say when it's read: anyone who could
-    write to Redis could run code in the worker. Every job's arguments are
-    strings and numbers; a result that isn't (an exception) is kept as its
-    repr.
-
-    Jobs queued as pickle by a build from before this can't be read: arq
-    fails each one, so before upgrading from such a build, stop the api and
-    let the worker empty the queue (`arq:queue` in Redis)."""
     return json.dumps(data, default=_json_default, separators=(",", ":")).encode()
 
 
 def _json_default(value: Any) -> str:
-    # A failed job's result is its exception, kept as its repr. Anything else
-    # that isn't JSON is an argument a job would get back as a repr string in
-    # place of the value (a UUID, a datetime), so enqueueing it fails instead.
     if isinstance(value, BaseException):
         return repr(value)
     raise TypeError(f"{type(value).__name__} can't go in a job; pass strings and numbers")
@@ -95,7 +83,6 @@ def correct_job_id(correction_id: uuid.UUID | str) -> str:
 async def enqueue_ingest(
     item_id: uuid.UUID, generation: int, *, upload: bool = False, pool: ArqRedis | None = None
 ) -> Job | None:
-    """Queues the item's ingest for `generation` (Item.ingest_generation)."""
     return await enqueue(
         "ingest_file" if upload else "ingest_item",
         str(item_id),

@@ -9,7 +9,6 @@ from app.config import get_settings
 from app.main import app
 from tests.conftest import Jobs, signup
 
-# A 1×1 PNG.
 PNG = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
     "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
@@ -156,7 +155,6 @@ def test_the_first_page_says_how_many_items_there_are(
     assert count() == "0"
     saved = [_save(client, auth) for _ in range(4)]
     assert count() == "4"
-    # A new link counts once; sharing it again returns the saved item.
     first = client.post("/v1/ingest", json={"url": "https://example.com/x"}, headers=auth)
     again = client.post("/v1/ingest", json={"url": "https://example.com/x"}, headers=auth)
     assert first.status_code == again.status_code == 202
@@ -164,7 +162,6 @@ def test_the_first_page_says_how_many_items_there_are(
     assert count() == "5"
     assert client.delete(f"/v1/items/{saved[0]}", headers=auth).status_code == 204
     assert count() == "4"
-    # Only the whole Library's first page carries it.
     for params in (
         {"limit": 2, "before": saved[3]},
         {"limit": 2, "status": "pending"},
@@ -189,13 +186,11 @@ def test_changes_lists_what_changed_and_what_was_deleted(
     assert kept in changes["changed"]
     assert gone not in changes["changed"]
     assert changes["deleted"] == [gone]
-    # A `since` without a timezone is taken as UTC.
     naive = client.get(
         "/v1/items/changes", params={"since": start["until"].removesuffix("Z")}, headers=auth
     )
     assert naive.status_code == 200
     assert naive.json()["deleted"] == [gone]
-    # Deletions from that long ago aren't kept: walk the list.
     old = client.get("/v1/items/changes", params={"since": "2020-01-01T00:00:00Z"}, headers=auth)
     assert old.json()["full"] is True
 
@@ -220,9 +215,7 @@ def test_item_detail_answers_304_until_it_changes(
     changed = client.get(f"/v1/items/{item_id}", headers={**auth, "If-None-Match": etag})
     assert changed.status_code == 200
     assert changed.json()["share_text"] == "a note"
-    # Queued, not claimed: the reconciler fails items left "processing".
     assert changed.json()["status"] == "pending"
-    # The edit queued generation 1; a job still running for 0 writes nothing.
     assert jobs[-1] == ("ingest_item", item_id, {"generation": 1, "_job_id": f"ingest:{item_id}:1"})
 
 
@@ -256,8 +249,6 @@ def test_uploads_over_5_mb_are_refused_before_they_are_stored(
     from app.api.ingest import MAX_UPLOAD_BYTES
 
     assert MAX_UPLOAD_BYTES == 5 * 1024 * 1024
-    # One byte over, which BodyLimit lets through for the route to refuse,
-    # and well over, which BodyLimit refuses before reading it.
     details = []
     for size in (MAX_UPLOAD_BYTES + 1, 2 * MAX_UPLOAD_BYTES):
         big = PNG + bytes(size - len(PNG))

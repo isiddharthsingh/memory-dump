@@ -21,9 +21,6 @@ def upgrade() -> None:
     op.add_column(
         "users", sa.Column("item_count", sa.Integer(), nullable=False, server_default="0")
     )
-    # In the insert's or delete's own transaction, so it never drifts from the
-    # rows, whichever code (or cascade) writes them. One user's saves only
-    # touch that user's row.
     op.execute(
         """
         CREATE FUNCTION count_items() RETURNS trigger LANGUAGE plpgsql AS $$

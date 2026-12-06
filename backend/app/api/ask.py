@@ -23,9 +23,6 @@ _ask_rate_limit = rate_limit("ask", "rate_limit_ask_per_hour")
 
 
 async def _within_limit(current_user: Annotated[User, Depends(get_current_user)]) -> None:
-    """Answers 402 before anything is searched or streamed when the month's
-    spend limit is reached. Without it the search would fall back to keywords
-    and the answer would fail halfway, as an event in a 200."""
     await routing.resolve()
 
 
@@ -39,8 +36,6 @@ def _history(body: AskRequest) -> list[ask_module.Turn]:
 
 
 async def _scope(session: AsyncSession, user: User, body: AskRequest) -> Scope | None:
-    """The item or page the question is about. One the user doesn't have is
-    a 404, answered before the stream starts with a 200."""
     try:
         return await ask_module.resolve_scope(session, user.id, item=body.item, topic=body.topic)
     except LookupError as e:
@@ -100,7 +95,6 @@ async def ask_stream_endpoint(
                 if isinstance(evt, ask_module.StreamToken):
                     yield _sse("token", {"text": evt.text})
                 elif isinstance(evt, ask_module.StreamStep):
-                    # Builds that don't know the event skip it.
                     yield _sse("step", {"text": evt.text})
                 else:
                     yield _sse(
@@ -118,7 +112,7 @@ async def ask_stream_endpoint(
                             ]
                         },
                     )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             # The answer has started streaming, so the status is already 200:
             # the failure goes in the stream, as a sentence the app can show.
             log.warning("ask stream failed", exc_info=e)

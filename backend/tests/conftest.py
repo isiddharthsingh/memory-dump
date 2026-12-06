@@ -1,10 +1,3 @@
-"""Shared pytest setup.
-
-Tests run inside the compose stack (`docker compose exec api pytest`), against
-the real Postgres, Redis and SuperTokens core. The helpers sign up throwaway
-accounts the way the app does: SuperTokens' /auth/signup, header-based tokens.
-"""
-
 import asyncio
 import os
 import shutil
@@ -19,7 +12,6 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-# Every test signs up from the same address; the sign-in limit has its own test.
 os.environ["RATE_LIMIT_AUTH_PER_HOUR"] = "0"
 
 PASSWORD = "super-secret-pw-123"
@@ -49,7 +41,6 @@ def jobs(monkeypatch: pytest.MonkeyPatch) -> Iterator[Jobs]:
 
     monkeypatch.setattr(queue, "get_arq_pool", pool)
     yield queued
-    # The uploads no worker got to.
     from app.api.ingest import _MIME_TO_EXT
     from app.storage import get_storage
 
@@ -61,8 +52,6 @@ def jobs(monkeypatch: pytest.MonkeyPatch) -> Iterator[Jobs]:
 
 @pytest.fixture
 def serve(monkeypatch: pytest.MonkeyPatch) -> Callable[[Handler], None]:
-    """Answers the extractors' fetches with `handler`, through the same
-    capped client every extractor uses, at the configured cap."""
     from app.config import get_settings
     from app.extractors import webpage
 
@@ -80,7 +69,6 @@ def serve(monkeypatch: pytest.MonkeyPatch) -> Callable[[Handler], None]:
 
 
 def alive(pid: int) -> bool:
-    """Whether `pid` runs, and isn't a zombie (Linux: /proc)."""
     try:
         return Path(f"/proc/{pid}/stat").read_text().split()[2] != "Z"
     except OSError:
@@ -89,10 +77,6 @@ def alive(pid: int) -> bool:
 
 @pytest.fixture
 def child_script(monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str], Path]]:
-    """Points `sys.executable` at a shell script with the given body, standing
-    in for the child a module starts (`python -m …`); returns the script's
-    folder. Children run as the sandbox user, so the folder is one it can run
-    from and write in: pytest's own are root's alone."""
     folder = Path(tempfile.mkdtemp(prefix="child-"))
     folder.chmod(0o777)
     script = folder / "child.sh"
@@ -119,9 +103,6 @@ def form(email: str, password: str = PASSWORD, **extra: str) -> dict:
 def signup(
     client: TestClient, email: str | None = None, *, consent: bool = True, **extra: str
 ) -> dict[str, str]:
-    """Signs up a fresh user; returns the Authorization header for its session.
-    Like the app, it agrees to the AI services next (`consent=False` doesn't),
-    since no model call is made for an account that hasn't."""
     resp = client.post(
         "/auth/signup",
         json=form(email or unique_email(), **extra),

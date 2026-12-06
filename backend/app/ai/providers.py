@@ -1,14 +1,3 @@
-"""Vision/PDF analysis providers.
-
-A thin abstraction over multimodal model calls used by the file-ingest
-pipeline. The shape is intentionally narrow so a second provider
-(OpenRouter, OpenAI, local model, ...) can be added by implementing
-`VisionProvider` and registering it in `get_vision_provider`.
-
-The existing URL-ingest path still uses `app.ai.analyze.analyze` directly
-against Anthropic; this module covers only the new file-based path.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -47,8 +36,6 @@ VISION_SYSTEM = _VISION_SYSTEM.format(kind_rules=KIND_RULES)
 
 
 class VisionResult:
-    """Pair of (Analysis, raw_text) returned by vision providers."""
-
     __slots__ = ("analysis", "raw_text")
 
     def __init__(self, analysis: Analysis, raw_text: str | None) -> None:
@@ -57,18 +44,11 @@ class VisionResult:
 
 
 class VisionProvider(Protocol):
-    """Multimodal analysis interface.
-
-    Implementations receive raw bytes plus a hint (filename or mime type)
-    and return a populated `VisionResult`.
-    """
-
     async def analyze_pdf(self, data: bytes, filename: str) -> VisionResult: ...
 
     async def analyze_image(self, data: bytes, mime_type: str) -> VisionResult: ...
 
 
-# raw_text holds a PDF's whole text, so its answer can run long.
 _SCHEMA = schema(raw_text={"type": "string"})
 
 
@@ -77,8 +57,6 @@ def _result(data: dict[str, Any], fallback_title: str | None) -> VisionResult:
 
 
 class AnthropicVisionProvider:
-    """Vision/PDF analyzer backed by the Anthropic Messages API."""
-
     name = "anthropic"
 
     async def analyze_pdf(self, data: bytes, filename: str) -> VisionResult:
@@ -89,8 +67,6 @@ class AnthropicVisionProvider:
             schema=_SCHEMA,
             effort="medium",
             job="analysis",
-            # 60,000 characters of raw_text plus thinking: room for scripts
-            # that take more tokens per character than English (Devanagari).
             max_tokens=64_000,
             system=VISION_SYSTEM,
             messages=[

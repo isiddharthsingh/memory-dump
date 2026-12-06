@@ -1,7 +1,3 @@
-"""The OpenAI / OpenRouter adapter: what it sends for a request in the
-Anthropic Messages shape, and how it reads the answer. No network: the
-provider is an httpx.MockTransport."""
-
 import json
 from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
@@ -21,7 +17,6 @@ Handler = Callable[[httpx.Request], httpx.Response]
 
 
 def serve(monkeypatch: pytest.MonkeyPatch, handler: Handler) -> list[httpx.Request]:
-    """Answers the adapter's requests with `handler` and returns them as they come."""
     seen: list[httpx.Request] = []
 
     def record(request: httpx.Request) -> httpx.Response:
@@ -57,9 +52,6 @@ def answer(
 
 
 class Body(httpx.AsyncByteStream):
-    """A response body that arrives a few bytes at a time, as a stream's
-    does: events are cut anywhere, and it stays open until it is closed."""
-
     def __init__(self, data: bytes) -> None:
         self.data = data
         self.closed = False
@@ -73,7 +65,6 @@ class Body(httpx.AsyncByteStream):
 
 
 def sse(*chunks: dict[str, Any] | str) -> Handler:
-    """A streamed answer: each dict a `data:` event, each str a line as is."""
     lines = [c if isinstance(c, str) else f"data: {json.dumps(c)}" for c in chunks]
     text = "\n\n".join([*lines, "data: [DONE]", ""])
     return lambda request: httpx.Response(
@@ -176,7 +167,6 @@ async def test_openrouter_text_request_and_usage(monkeypatch: pytest.MonkeyPatch
         "max_tokens": 2048,
         "reasoning": {"effort": "high"},
     }
-    # The answer named no model, so it is the one asked for.
     assert message.model == "anthropic/claude-sonnet-5.5"
     assert message.usage == wire.Usage(
         input_tokens=300,
@@ -211,7 +201,7 @@ async def test_cache_control_only_reaches_anthropic_models(
     )
     first = {"type": "text", "text": "the item"}
     if kept:
-        first["cache_control"] = {"type": "ephemeral"}  # type: ignore[assignment]
+        first["cache_control"] = {"type": "ephemeral"}
     assert sent(seen[0])["messages"][1] == {
         "role": "user",
         "content": [first, {"type": "text", "text": "the page"}],
@@ -298,8 +288,6 @@ async def test_tools_round_trip(monkeypatch: pytest.MonkeyPatch) -> None:
     assert (call.id, call.name, call.input) == ("call_1", "read", {"ref": "item:abc"})
     assert call.raw == CALL
 
-    # The turn goes back as ask_stream sends it, with a call that has no raw
-    # and a block of a type Chat Completions has no place for.
     turn = [
         SimpleNamespace(type="thinking", thinking="hm"),
         *echo(first.content),
@@ -366,8 +354,6 @@ async def test_arguments_that_do_not_parse_are_empty(monkeypatch: pytest.MonkeyP
 
 
 async def test_effort_with_tools(monkeypatch: pytest.MonkeyPatch) -> None:
-    """OpenAI's newer models refuse function tools sent with an effort on
-    Chat Completions; OpenRouter takes both."""
     seen = serve(monkeypatch, answer())
     request = params(tools=TOOLS, output_config={"effort": "medium"})
     await openai_chat.create("openai", KEY, request, timeout_s=5)
@@ -469,7 +455,6 @@ async def test_stream_final_message_reads_what_text_stream_left(
 
 
 async def test_openrouter_stream(monkeypatch: pytest.MonkeyPatch) -> None:
-    """OpenRouter sends usage unasked, in a last chunk that repeats the finish."""
     last = delta("stop", content="")
     last["usage"] = {"prompt_tokens": 12, "completion_tokens": 4, "cost": 0.002}
     seen = serve(monkeypatch, sse(delta(content="Hi"), delta("stop"), last))
@@ -529,8 +514,6 @@ async def test_streamed_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 async def test_reasoning_details_go_back_with_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    """OpenRouter keeps a model's reasoning (Gemini's thought signatures,
-    Claude's thinking) on the message, and wants it back with the tool results."""
     call = {"id": "call_1", "type": "function", "function": {"name": "read", "arguments": "{}"}}
     signed = {"type": "reasoning.text", "text": "Think", "signature": "s1", "format": "f"}
     serve(

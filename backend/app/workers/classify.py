@@ -1,15 +1,3 @@
-"""Gives every item analysed before kinds were kept its kind and details
-(app/ai/analyze.py), from what is saved of it:
-
-    docker compose exec worker python -m app.workers.classify [--user <id>] [--limit <n>]
-
-Only ready items without a kind are read, so it can stop and start again, and
-new saves get theirs from ingest. One Claude call per item
-(CLAUDE_ANALYSIS_MODEL); nothing is embedded again. An item is written under
-its row lock only if it is still ready at the generation it was read at, so an
-ingest that ran meanwhile wins.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -32,8 +20,6 @@ log = logging.getLogger(__name__)
 
 
 async def classify_item(item_id: uuid.UUID) -> bool:
-    """False when the item isn't ready, already has a kind, or a newer ingest
-    moved its generation on while Claude read it."""
     Session = get_sessionmaker()
     async with Session() as session:
         item = await session.get(Item, item_id)
@@ -49,7 +35,6 @@ async def classify_item(item_id: uuid.UUID) -> bool:
             title=title, summary=summary, raw_text=raw_text, url=url, source=source
         )
     except Refused:
-        # Asking again gets the same answer; "other" keeps it out of the next run.
         kind, details = "other", None
 
     async with Session() as session:
@@ -65,13 +50,11 @@ async def classify_item(item_id: uuid.UUID) -> bool:
 
 
 async def classify_all(user_id: uuid.UUID | None = None, limit: int | None = None) -> int:
-    """Classifies the ready items that have no kind; returns how many failed."""
     stmt = (
         select(Item.id)
         .where(
             Item.status == "ready",
             Item.kind.is_(None),
-            # Only accounts that agreed to their content going to the AI services.
             Item.user_id.in_(select(User.id).where(User.ai_consent_at.is_not(None))),
         )
         .order_by(Item.created_at.desc())
@@ -85,8 +68,6 @@ async def classify_all(user_id: uuid.UUID | None = None, limit: int | None = Non
         await session.commit()
 
     done = skipped = failed = 0
-    # Background work: it takes the jobs' share of Claude's slots
-    # (app/ai/clients.py), leaving the rest to Ask.
     structlog.contextvars.bind_contextvars(job="classify")
     for item_id in item_ids:
         try:

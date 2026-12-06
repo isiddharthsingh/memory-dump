@@ -22,9 +22,6 @@ DIGEST_KEEP_RESULT_S = 8 * 24 * 3600
 
 @job
 async def weekly_digest(ctx: dict[str, Any]) -> str:
-    """Queues digest_user and brief_user (This Week, app/workers/brief.py) for
-    every user, once per user per ISO week: a run that stops halfway and
-    starts again notifies nobody twice, nor writes anyone's brief twice."""
     year, week, _ = datetime.now(UTC).isocalendar()
     queued = 0
     async for user_id in user_ids():
@@ -47,7 +44,6 @@ async def weekly_digest(ctx: dict[str, Any]) -> str:
 
 @job
 async def digest_user(ctx: dict[str, Any], user_id: str) -> str:
-    """A notification summarizing the user's last 7 days of saves."""
     uid = uuid.UUID(user_id)
     saved = select(Item).where(
         Item.user_id == uid,

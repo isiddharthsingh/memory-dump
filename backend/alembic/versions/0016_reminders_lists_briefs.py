@@ -60,7 +60,6 @@ def upgrade() -> None:
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),
-        # Also what finds a user's newest brief.
         sa.UniqueConstraint("user_id", "starts_at", name="uq_briefs_user_starts"),
     )
 

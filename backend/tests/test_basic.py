@@ -1,5 +1,3 @@
-"""Tests that don't need a running database or external services."""
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -86,7 +84,6 @@ def test_old_builds_are_asked_to_update(monkeypatch: pytest.MonkeyPatch) -> None
         assert too_old.status_code == 426
         assert "Update" in too_old.json()["detail"]
         assert client.get("/v1/items", headers={"X-App-Build": "10"}).status_code == 401
-        # Builds from before /v1 sent no build number and call unversioned routes.
         assert client.get("/items").status_code == 426
         assert client.get("/v1/items").status_code == 401
         assert client.get("/healthz").status_code == 200

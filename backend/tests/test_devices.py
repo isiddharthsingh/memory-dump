@@ -1,8 +1,3 @@
-"""Device registration for APNs push.
-
-Run via `docker compose exec api pytest tests/test_devices.py`.
-"""
-
 import secrets
 from collections.abc import Iterator
 

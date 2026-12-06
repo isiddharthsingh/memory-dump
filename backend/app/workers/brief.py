@@ -1,22 +1,3 @@
-"""This Week: a page about what the user saved in the last seven days.
-
-    docker compose exec worker python -m app.workers.brief --user <id>
-
-`weekly_digest` queues `brief_user` for every user on Sundays, beside the push
-digest; the command above writes one now. The week runs from the top of the
-hour seven days back until the job runs, so a second run in the same hour
-replaces the first (one row per user and `starts_at`).
-
-Claude (`job="synthesis"`) groups the week's saves into at most four themes,
-each a sentence or two citing saves as `[item:<id>]`, and picks up to three
-saves not yet done to try, how-tos first. It sees the saves by number, never
-by id, and anything it names that isn't one of the week's saves is dropped.
-Which saves repeat something saved before the week is decided without it,
-from the embeddings (`REPEAT_MAX_DISTANCE`). Nothing is written for a user who
-hasn't agreed to AI processing, for a week with fewer than three ready saves,
-or when the user's spend limit stops the call.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -45,24 +26,13 @@ from app.workers.jobs import job, last_try, later
 
 log = logging.getLogger(__name__)
 
-# Fewer ready saves than this in the week and there's nothing to write about.
 MIN_SAVES = 3
 MAX_THEMES = 4
 MAX_TRY = 3
-# The newest saves of the week Claude reads; `saves` still counts every one.
 PROMPT_SAVES = 100
 SUMMARY_CHARS = 500
-# Saves not done yet that Claude may pick from to try, how-tos first.
 TRY_CANDIDATES = 15
-# A save repeats an older one when a chunk of it lies this close (cosine
-# distance, voyage-3-large) to one of the older save's. /items/{id}/related
-# calls 0.45 related and ~0.35 strongly related: two saves about one subject
-# sit there. Saving the same thing again (a repost, the same article on
-# another site, a video and a post of its transcript) lands far closer, so the
-# floor is half of related.
 REPEAT_MAX_DISTANCE = 0.2
-# Of each save, the first chunks compared, so a long PDF costs no more than
-# a post: at most PROMPT_SAVES * REPEAT_CHUNKS nearest-neighbour lookups.
 REPEAT_CHUNKS = 3
 
 BRIEF_SYSTEM = """You write a short page about what someone saved to their \
@@ -125,11 +95,6 @@ class _Save:
 async def _repeats(
     session: AsyncSession, user_id: uuid.UUID, starts: datetime, week: list[uuid.UUID]
 ) -> list[uuid.UUID]:
-    """The week's saves with a chunk within REPEAT_MAX_DISTANCE of a chunk of
-    one of the user's saves from before the week, closest first. Each lookup
-    is one nearest neighbour through the HNSW index; the index holds everyone's
-    chunks, so the scan goes on until it finds one of this user's (pgvector's
-    iterative scan, in strict order so the first is the nearest it found)."""
     await session.execute(
         text(
             "SELECT set_config('hnsw.iterative_scan', 'strict_order', true),"
@@ -190,9 +155,6 @@ def _prompt(saves: list[_Save], total: int, candidates: list[int]) -> str:
 def read_answer(
     data: dict[str, Any], numbered: dict[int, uuid.UUID], candidates: list[int], total: int
 ) -> dict[str, Any]:
-    """The body from Claude's answer: numbers turned into the saves' ids, and
-    whatever doesn't name one of the week's saves dropped."""
-
     def ref(value: Any) -> str | None:
         n = value if isinstance(value, int) else int(value) if str(value).strip().isdigit() else 0
         return str(numbered[n]) if n in numbered else None
@@ -209,9 +171,6 @@ def read_answer(
             return f"{m.group(1)}[item:{item}]"
 
         name = " ".join(str(theme.get("name") or "").split())
-        # A sentence citing no save (or only numbers that name none) goes:
-        # deleting a save takes out the sentences that cite it, so one that
-        # cites nothing could keep what a deleted save said.
         body = cited_only(ITEM_MARKER_RE.sub(mark, str(theme.get("text") or "")))
         listed = [i for i in (ref(n) for n in theme.get("items") or []) if i is not None]
         items = list(dict.fromkeys(listed + cited))
@@ -232,8 +191,6 @@ def read_answer(
 
 
 async def write_brief(user_id: uuid.UUID) -> str:
-    """Writes the user's brief for the week ending now, or says why not:
-    "no consent", "too few". Raises what the Claude call raises."""
     Session = get_sessionmaker()
     async with Session() as session:
         user = await session.get(User, user_id)
@@ -283,7 +240,6 @@ async def write_brief(user_id: uuid.UUID) -> str:
         job="synthesis",
         schema=_schema(),
         effort="medium",
-        # Thinking counts toward it; the answer itself is short.
         max_tokens=16_000,
         system=BRIEF_SYSTEM,
         messages=[{"role": "user", "content": _prompt(saves, total, candidates)}],
@@ -292,9 +248,6 @@ async def write_brief(user_id: uuid.UUID) -> str:
     body["repeats"] = [str(item_id) for item_id in repeats]
 
     async with Session() as session:
-        # A save deleted while Claude wrote is left out. The rest are held
-        # until this commits, so a delete waits for it and its forget_item
-        # finds the brief.
         named = referenced(body)
         alive = set(
             (
@@ -334,8 +287,6 @@ async def write_brief(user_id: uuid.UUID) -> str:
 
 @job
 async def brief_user(ctx: dict[str, Any], user_id: str) -> str:
-    """Writes the user's This Week page. A busy or failing provider is tried
-    again later; the user's spend limit or consent stops it for the week."""
     structlog.contextvars.bind_contextvars(user_id=user_id)
     try:
         return await write_brief(uuid.UUID(user_id))
@@ -351,7 +302,6 @@ async def brief_user(ctx: dict[str, Any], user_id: str) -> str:
 
 
 async def _main(user_id: uuid.UUID) -> int:
-    # Background work: it takes the jobs' share of Claude's slots.
     structlog.contextvars.bind_contextvars(job="brief_user", user_id=str(user_id))
     try:
         outcome = await write_brief(user_id)

@@ -1,5 +1,3 @@
-"""APNs delivery and provider-token signing, against a mock transport."""
-
 from pathlib import Path
 
 import httpx

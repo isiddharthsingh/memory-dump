@@ -10,7 +10,6 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Override sqlalchemy.url from settings (sync URL for migrations)
 config.set_main_option("sqlalchemy.url", get_settings().sync_database_url)
 
 target_metadata = Base.metadata

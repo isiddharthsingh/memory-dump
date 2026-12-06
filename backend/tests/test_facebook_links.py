@@ -1,8 +1,3 @@
-"""A shared Facebook link saves the post it points to. Facebook answers a
-browser's share link with a page that only redirects (by script and a meta
-refresh) and says nothing, and a link-preview client or a crawler with a
-redirect to the post and a page whose meta tags describe it."""
-
 from collections.abc import Callable
 
 import httpx
@@ -42,10 +37,6 @@ def _html(text: str) -> httpx.Response:
 
 
 class Facebook:
-    """Facebook as it answers a share link: a redirecting page for a browser
-    and a redirect for anything else. `blocks` are the clients it turns away.
-    Keeps who asked for what."""
-
     def __init__(
         self,
         blocks: tuple[str, ...] = (),
@@ -111,7 +102,6 @@ async def test_a_facebook_share_link_saves_the_post_it_points_to(
     assert content.title == TITLE
     assert content.raw_text == f"Title: {TITLE}\n\nSummary: {CAPTION}"
     assert content.thumbnail_url == PICTURE
-    # Asked as a link preview: a browser would get the redirecting page.
     assert facebook.asked == [
         (LINK_PREVIEW, "www.facebook.com/share/v/1A5VPdu3hK/"),
         (LINK_PREVIEW, "www.facebook.com/reel/1199460056079017/"),
@@ -125,7 +115,6 @@ async def test_a_facebook_link_is_asked_as_a_crawler_when_the_preview_is_turned_
     serve(facebook)
     content = await WebpageExtractor().extract(SHARE)
     assert content.title == TITLE
-    # Never as a browser: its redirecting page would be saved as the item.
     assert [agent for agent, _ in facebook.asked] == [LINK_PREVIEW, GOOGLEBOT, GOOGLEBOT]
 
 
@@ -137,8 +126,6 @@ async def test_a_link_that_leads_to_facebook_is_asked_again_as_a_preview(
     content = await WebpageExtractor().extract("https://bit.ly/3fBsHaRe")
     assert content.title == TITLE
     assert content.thumbnail_url == PICTURE
-    # Any other link is asked as a browser first, which lands on the
-    # redirecting page; the link is then asked again as a link preview.
     assert facebook.asked == [
         (SAFARI, "bit.ly/3fBsHaRe"),
         (SAFARI, "www.facebook.com/share/v/1A5VPdu3hK/"),
@@ -151,8 +138,6 @@ async def test_a_link_that_leads_to_facebook_is_asked_again_as_a_preview(
 async def test_a_link_that_leads_to_facebooks_login_still_saves_the_post(
     serve: Callable[[Handler], None],
 ) -> None:
-    # The browser is sent on to the login page, which names no post: the link
-    # itself is asked again, so the preview reaches the post through it.
     serve(Facebook(login=True))
     content = await WebpageExtractor().extract("https://bit.ly/3fBsHaRe")
     assert content.title == TITLE
@@ -171,15 +156,12 @@ async def test_a_pdf_a_link_led_to_on_facebook_is_kept(
     serve(handler)
     content = await WebpageExtractor().extract("https://bit.ly/3fBsHaRe")
     assert content.pdf == b"%PDF-1.7 menu"
-    # A file isn't a redirecting page: nothing is asked again.
     assert facebook.asked == [(SAFARI, "www.facebook.com/menu.pdf")]
 
 
 async def test_a_caption_in_paragraphs_stays_one_section(
     serve: Callable[[Handler], None],
 ) -> None:
-    # Facebook's title and description both carry the caption, blank lines
-    # and all; the app's reader splits sections at blank lines.
     serve(
         Facebook(
             title="1.8M views | Is Ravana really glorified?\n\n#ravana",
@@ -204,7 +186,6 @@ async def test_a_facebook_link_facebook_fails_on_is_tried_again_later(
         return httpx.Response(503)
 
     serve(failing)
-    # Raised, so the job retries it, instead of asking as a browser.
     with pytest.raises(httpx.HTTPStatusError):
         await WebpageExtractor().extract(SHARE)
     assert asked == [LINK_PREVIEW]
@@ -213,8 +194,6 @@ async def test_a_facebook_link_facebook_fails_on_is_tried_again_later(
 async def test_a_post_a_crawler_reached_is_not_asked_for_again(
     serve: Callable[[Handler], None],
 ) -> None:
-    # The browser is turned away, so the shortener is followed as Googlebot,
-    # which Facebook answers with the post: that page is kept as it is.
     facebook = Facebook(blocks=(SAFARI,))
     serve(facebook)
     content = await WebpageExtractor().extract("https://bit.ly/3fBsHaRe")
@@ -240,8 +219,6 @@ async def test_a_note_in_paragraphs_stays_one_section(
 async def test_a_post_read_through_the_reader_stays_one_section(
     serve: Callable[[Handler], None],
 ) -> None:
-    # Facebook turns both away; the reader's markdown keeps paragraphs apart
-    # with blank lines, which would split the body into sections.
     asked: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -260,6 +237,5 @@ async def test_a_post_read_through_the_reader_stays_one_section(
         f"Title: {CAPTION}\n\nBody:\nIs Ravana really glorified?\nCredit - Ok Fine"
         "\n\nUser note:\nfor\nlater"
     )
-    # Never as a browser, even when both are turned away.
     assert SAFARI not in asked
     assert asked[:2] == [LINK_PREVIEW, GOOGLEBOT]

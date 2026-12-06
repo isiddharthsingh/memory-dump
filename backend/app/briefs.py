@@ -1,10 +1,3 @@
-"""A brief's body, the weekly page app/workers/brief.py writes and
-`GET /briefs/latest` serves: {"themes": [{"name", "count", "text", "items"}],
-"repeats": [item id], "try": [item id]}, ids as strings, theme text citing
-items as `[item:<id>]`. Here: which items a body names, and taking items out
-of it, which deleting an item does (`forget_item`) so no brief keeps a trace
-of it."""
-
 from __future__ import annotations
 
 import re
@@ -16,11 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Brief
 
-# An `[item:…]` marker and the space before it, which goes with it.
 ITEM_MARKER_RE = re.compile(r"(\s*)\[item:([^\]]*)\]")
-# A sentence: up to an end mark followed by a space or the end of the text
-# (so "Node.js" or "v1.2" doesn't end one), with any markers that follow the
-# mark, which cite it.
 SENTENCE_RE = re.compile(r".+?(?:[.!?]+(?:\s*\[item:[^\]]*\])*(?=\s|$)|$)", re.S)
 
 
@@ -29,14 +18,10 @@ def sentences(text: str) -> list[str]:
 
 
 def cited_only(text: str) -> str:
-    """Only the sentences that cite a save: one that cites none can't be
-    taken out when the save it describes is deleted."""
     return " ".join(s for s in sentences(text) if ITEM_MARKER_RE.search(s))
 
 
 def referenced(body: dict[str, Any]) -> list[uuid.UUID]:
-    """Every item the body names, in its themes, their text, the repeats or
-    what to try; each once, in the order first named."""
     raw: list[str] = []
     for theme in body.get("themes") or []:
         raw += theme.get("items") or []
@@ -53,12 +38,6 @@ def referenced(body: dict[str, Any]) -> list[uuid.UUID]:
 
 
 def without(body: dict[str, Any], gone: set[str]) -> dict[str, Any]:
-    """The body with the items `gone` (lowercase ids) taken out: off every
-    list, every sentence that cites one out of the text (what it says about
-    the item goes with it, not just the marker), a theme left with no items
-    or no text dropped, and a theme's count down by one for each of its
-    items that went."""
-
     def keep(ids: list[str]) -> list[str]:
         return [i for i in ids if i.lower() not in gone]
 
@@ -83,8 +62,6 @@ def without(body: dict[str, Any], gone: set[str]) -> dict[str, Any]:
 
 
 async def forget_in_briefs(session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID) -> None:
-    """Takes a deleted item out of every brief of its owner's that names it,
-    in the caller's transaction."""
     ref = str(item_id)
     briefs = (
         await session.execute(

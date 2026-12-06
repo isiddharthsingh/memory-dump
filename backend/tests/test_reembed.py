@@ -1,9 +1,3 @@
-"""`python -m app.workers.reembed` gives saved items and wiki pages fresh
-embeddings without calling Claude, and leaves alone what changed meanwhile.
-
-Every test passes its throwaway user: a run over everyone would re-embed the
-real library with these fake vectors."""
-
 import uuid
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -46,7 +40,6 @@ def db() -> Iterator[Any]:
 
 @pytest.fixture
 def embedded(monkeypatch: pytest.MonkeyPatch) -> tuple[list[str], list[Callable[[], None]]]:
-    """What reaches Voyage, in place of Voyage, and hooks run on each call."""
     texts: list[str] = []
     hooks: list[Callable[[], None]] = []
 
@@ -66,8 +59,6 @@ BODY = "\n\n".join(f"## Part {i}\n" + "Pages cite their items. " * 60 for i in r
 
 
 def _library(db: Any, user_id: uuid.UUID) -> dict[str, uuid.UUID]:
-    """A ready item, a failed one and a page, each with old chunks, and a
-    stub page with none."""
     ids = {name: uuid.uuid4() for name in ("ready", "failed", "page", "stub")}
     with db.begin() as conn:
         for name, status in (("ready", "ready"), ("failed", "failed")):
@@ -141,10 +132,9 @@ def test_reembed_replaces_a_users_item_and_page_chunks(
     with db.connect() as conn:
         before = conn.execute(select(Item.updated_at).where(Item.id == ids["ready"])).scalar_one()
 
-    counts = client.portal.call(reembed, user_id)  # type: ignore[union-attr]
+    counts = client.portal.call(reembed, user_id)
     assert counts == Counts(items=1, pages=1)
 
-    # Rebuilt from the row as ingest builds it, stored plain.
     item_chunks = chunk_text(
         "Title: Context in RAG\n\nSummary: Why chunks need their document.\n\n"
         "Tags: rag, embeddings\n\nPeople: Ada\n\n" + RAW
@@ -153,7 +143,6 @@ def test_reembed_replaces_a_users_item_and_page_chunks(
     assert len(item_chunks) >= 2 and len(page_chunks) >= 2
     assert _item_chunks(db, ids["ready"]) == [(c, pytest.approx(0.1)) for c in item_chunks]
     assert _page_chunks(db, ids["page"]) == [(c, pytest.approx(0.1)) for c in page_chunks]
-    # Embedded with what they belong to in front, after the first.
     context = "Title: Context in RAG\nSummary: Why chunks need their document."
     assert texts == [
         item_chunks[0],
@@ -162,7 +151,6 @@ def test_reembed_replaces_a_users_item_and_page_chunks(
         *(f"Page Title\n\n{c}" for c in page_chunks[1:]),
     ]
 
-    # Only ready items; a stub gets no chunks; nothing else on the rows moves.
     assert _item_chunks(db, ids["failed"]) == [("old", pytest.approx(0.5))]
     assert _page_chunks(db, ids["stub"]) == []
     with db.connect() as conn:
@@ -172,8 +160,7 @@ def test_reembed_replaces_a_users_item_and_page_chunks(
         )
         assert conn.scalar(select(TopicPage.version).where(TopicPage.id == ids["page"])) == 3
 
-    # Safe to run again.
-    assert client.portal.call(reembed, user_id) == Counts(items=1, pages=1)  # type: ignore[union-attr]
+    assert client.portal.call(reembed, user_id) == Counts(items=1, pages=1)
     assert _item_chunks(db, ids["ready"]) == [(c, pytest.approx(0.1)) for c in item_chunks]
 
 
@@ -187,8 +174,6 @@ def test_reembed_skips_an_item_and_a_page_that_changed_meanwhile(
     ids = _library(db, user_id)
 
     def changed() -> None:
-        # A retry queues a new generation, and synthesis patches the page,
-        # while Voyage embeds the old copies.
         with db.begin() as conn:
             conn.execute(
                 update(Item.__table__)
@@ -202,7 +187,7 @@ def test_reembed_skips_an_item_and_a_page_that_changed_meanwhile(
             )
 
     hooks.append(changed)
-    counts = client.portal.call(reembed, user_id)  # type: ignore[union-attr]
+    counts = client.portal.call(reembed, user_id)
     assert counts == Counts(items_skipped=1, pages_skipped=1)
     assert _item_chunks(db, ids["ready"]) == [("old", pytest.approx(0.5))]
     assert _page_chunks(db, ids["page"]) == [("old", pytest.approx(0.5))]

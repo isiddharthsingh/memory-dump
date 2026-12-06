@@ -1,7 +1,3 @@
-"""The Gemini adapter: an Anthropic-shaped request becomes a `generateContent`
-call, and Gemini's answer comes back in the app's wire types. Google is a
-mock transport; nothing here reaches the network."""
-
 import json
 from collections.abc import Callable
 from typing import Any
@@ -17,8 +13,6 @@ MODEL = "gemini-3.8-flash"
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
-# Tools shaped like Ask's (app/ai/ask_tools.py): strict, nullable through
-# `anyOf`, with an enum and a date.
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "search",
@@ -52,8 +46,6 @@ TOOLS: list[dict[str, Any]] = [
 
 
 class Google:
-    """Stands in for the Gemini API and keeps the requests it got."""
-
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.requests: list[httpx.Request] = []
         self.handler: Handler = lambda request: httpx.Response(200, json=answer("ok"))
@@ -162,7 +154,6 @@ async def test_a_text_request_and_its_answer(google: Google) -> None:
     assert message.content[0].type == "text"
     assert message.stop_reason == "end_turn"
     assert message.model == "gemini-3.8-flash-001"
-    # Cached tokens come out of the prompt's; thoughts are billed as output.
     assert message.usage == wire.Usage(
         input_tokens=20, output_tokens=37, cache_read_input_tokens=100
     )
@@ -189,7 +180,6 @@ async def test_the_answer_without_counts_or_a_version(google: Google) -> None:
         )
     )
     message = await create()
-    # Thought summaries aren't the answer; the text parts are one block.
     assert message.content == [wire.Text(text="One, two.")]
     assert message.model == MODEL
     assert message.usage == wire.Usage()
@@ -241,7 +231,6 @@ async def test_a_json_schema_asks_for_json(google: Google) -> None:
     params = request(
         output_config={"effort": "low", "format": {"type": "json_schema", "schema": schema}}
     )
-    # As `claude_json` reads it: the final message, without the text stream.
     async with gemini.stream("gemini", KEY, params, timeout_s=30) as stream:
         message = await stream.get_final_message()
 
@@ -317,11 +306,9 @@ async def test_tools_round_trip(google: Google) -> None:
     assert (search.type, search.id, search.name) == ("tool_use", "fc_1", "search")
     assert search.input == {"query": "ramen"}
     assert search.raw == CALL_PART
-    # A call Gemini gave no id gets one of ours.
     assert read.id.startswith("call_") and len(read.id) == len("call_") + 32
     assert read.raw == unsigned
 
-    # The turn goes back as Ask sends it: the answer's blocks, then the results.
     messages.append({"role": "assistant", "content": first.content})
     messages.append(
         {
@@ -342,7 +329,6 @@ async def test_tools_round_trip(google: Google) -> None:
 
     assert google.body["contents"] == [
         {"role": "user", "parts": [{"text": "Any ramen?"}]},
-        # The calls as Gemini made them, signature included.
         {"role": "model", "parts": [{"text": "Let me look."}, CALL_PART, unsigned]},
         {
             "role": "user",
@@ -354,7 +340,6 @@ async def test_tools_round_trip(google: Google) -> None:
                         "response": {"result": "[item:1] Ramen"},
                     }
                 },
-                # Our id for the second call stays here.
                 {"functionResponse": {"name": "read", "response": {"error": "No such page."}}},
                 {"text": "Answer now."},
             ],
@@ -383,7 +368,6 @@ async def test_a_call_without_its_part_and_a_result_without_its_call(google: Goo
         },
     ]
 
-    # Gemini can't be told which function a result is from without its call.
     with pytest.raises(ValueError, match="toolu_2"):
         await create(
             messages=[
@@ -453,7 +437,6 @@ async def test_a_stream_read_whole_or_from_part_way(google: Google) -> None:
         async for text in stream.text_stream:
             assert text == "Two places: "
             break
-        # The rest of the response is read for the whole message.
         check_streamed(await stream.get_final_message())
 
 
@@ -505,7 +488,6 @@ async def test_a_blocked_prompt_is_a_refusal(google: Google) -> None:
     message = await create()
     assert (message.content, message.stop_reason) == ([], "refusal")
     assert message.usage.input_tokens == 12
-    # No candidate at all reads the same.
     assert (await create()).stop_reason == "refusal"
     async with gemini.stream("gemini", KEY, request(), timeout_s=30) as stream:
         assert (await stream.get_final_message()).stop_reason == "refusal"
@@ -522,7 +504,6 @@ async def test_an_error_answer_keeps_its_status(google: Google, status: int) -> 
     assert (error.provider, error.status_code, error.retry_after) == ("gemini", status, None)
     assert "API key not valid." in error.message
 
-    # A streamed call's error body is read before it is raised.
     with pytest.raises(wire.ProviderError) as caught:
         async with gemini.stream("gemini", KEY, request(), timeout_s=30):
             pytest.fail("the stream opened")
@@ -579,7 +560,6 @@ async def test_a_stream_that_breaks_part_way(google: Google) -> None:
             await stream.get_final_message()
     assert caught.value.status_code is None
 
-    # An error Google sends after its 200 isn't an empty answer.
     async with gemini.stream("gemini", KEY, request(), timeout_s=30) as stream:
         with pytest.raises(wire.ProviderError) as caught:
             _ = [text async for text in stream.text_stream]
@@ -627,7 +607,6 @@ async def test_the_key_is_never_in_a_url_or_an_error(google: Google) -> None:
 
 
 async def test_a_key_google_doesnt_know_reads_as_unauthorized(google: Google) -> None:
-    """Checked live 2026-11-19: an invalid key is a 400 naming API_KEY_INVALID."""
     body = {
         "error": {
             "code": 400,

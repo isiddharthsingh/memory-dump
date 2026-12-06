@@ -14,11 +14,6 @@ from app.config import get_settings
 from app.extractors import maps
 from app.extractors.base import ExtractedContent, flatten, sections
 
-# Tried in order. The Safari UA is the default; if a site walls it off
-# (Medium, some Substack tier links, Cloudflare bot challenges), we retry
-# as Googlebot — most publishers leave that lane open or they'd lose SEO —
-# and finally as facebookexternalhit, which is what social link-preview
-# bots send and which sites usually permit for OG/Twitter card scraping.
 SAFARI = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_4) AppleWebKit/605.1.15 "
     "(KHTML, like Gecko) Version/17.4 Safari/605.1.15"
@@ -42,42 +37,27 @@ def is_facebook_link(url: str) -> bool:
     return any(host == h or host.endswith("." + h) for h in FACEBOOK_HOSTS)
 
 
-# Re-exported for the twitter / instagram extractors that still want a single
-# UA string. Points at the primary entry in the chain above.
 USER_AGENT = USER_AGENTS[0]
 
-# Status codes that mean "your client is blocked" rather than "the page
-# doesn't exist". These trigger a UA retry; anything else (404, 5xx)
-# bubbles up so we don't burn the chain.
 RETRY_STATUSES = frozenset({401, 403, 429, 451})
 
-# Public read-mode proxy. When every UA gets blocked (typically because the
-# publisher filters by datacenter IP, not UA — Medium does this), we fetch
-# the article through Jina AI Reader, which returns a markdown rendering
-# with a "Title:" / "Markdown Content:" frontmatter.
 JINA_READER = "https://r.jina.ai/"
 
 TIMEOUT = httpx.Timeout(20.0, connect=10.0)
 
 
 class TooLarge(Exception):
-    """The page's body is over EXTRACT_MAX_BYTES, before or after
-    decompression. The app shows the stored `TooLarge: <url>` as its own
-    message."""
+    pass
 
 
 class NotPublic(Exception):
-    """The address isn't on the open internet: this machine, its network, or
-    a cloud metadata service. The app shows the stored `NotPublic: <host>`
-    as its own message."""
+    pass
 
 
 async def public_address(host: str) -> str:
-    """An address for `host`, when every address it resolves to is public."""
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, None) if host else []
     except OSError as exc:
-        # A name that doesn't resolve fails as it would anywhere else.
         raise httpcore.ConnectError(f"{host}: {exc}") from exc
     addresses = [str(info[4][0]).split("%")[0] for info in infos]
     if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
@@ -86,9 +66,6 @@ async def public_address(host: str) -> str:
 
 
 class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
-    """Resolves and checks the host as each connection opens, then connects to
-    the address it checked, so a DNS answer can't change in between."""
-
     def __init__(self) -> None:
         self._backend = httpcore.AnyIOBackend()
 
@@ -118,9 +95,6 @@ class _PublicOnlyBackend(httpcore.AsyncNetworkBackend):
 
 
 class PublicOnlyTransport(httpx.AsyncHTTPTransport):
-    """Every connection, redirects included, goes only to public addresses.
-    TLS still checks the certificate against the host name."""
-
     def __init__(self) -> None:
         super().__init__()
         # httpx has no public way to pick httpcore's network backend.
@@ -134,21 +108,12 @@ class PublicOnlyTransport(httpx.AsyncHTTPTransport):
 # decoders expand a whole network chunk at once, so a few hundred bytes could
 # become gigabytes before any size check ran.
 ACCEPT_ENCODING = "gzip, deflate"
-# The Content-Encoding values that compress. Others aren't codings at all.
 _COMPRESSING = frozenset(
     {"gzip", "x-gzip", "deflate", "br", "zstd", "compress", "x-compress", "x-bzip2"}
 )
 
 
 class _CappedClient(httpx.AsyncClient):
-    """Reads at most `max_bytes` of a response body, counted after
-    decompression, so neither a huge download nor a small compressed bomb can
-    fill the worker's memory. Raises TooLarge past it. It decompresses the raw
-    bytes itself, never producing more than the bytes still allowed, and
-    refuses a Content-Encoding it didn't ask for (httpx.DecodingError).
-    Follows redirects itself: httpx would read each redirect's whole body
-    before following it."""
-
     def __init__(self, *, max_bytes: int, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._max_bytes = max_bytes
@@ -167,7 +132,6 @@ class _CappedClient(httpx.AsyncClient):
             response = await super().send(request, stream=True, follow_redirects=False, **kwargs)
             if not (follow and response.next_request is not None):
                 break
-            # Its body is never read.
             await response.aclose()
             request = response.next_request
         else:
@@ -181,15 +145,11 @@ class _CappedClient(httpx.AsyncClient):
             body = await _read_capped(response, self._max_bytes)
         finally:
             await response.aclose()
-        # What Response.aread() would have stored.
         response._content = bytes(body)
         return response
 
 
 async def _read_capped(response: httpx.Response, max_bytes: int) -> bytearray:
-    """The body decoded, or TooLarge once its raw or decoded bytes pass
-    `max_bytes`. Each decompress call is asked for at most one byte more than
-    what's left, so memory stays within the cap whatever the ratio."""
     url = str(response.request.url)
     if response.is_stream_consumed:
         # Built in memory with its body already read (a test's mock
@@ -286,10 +246,6 @@ class _Inflater:
 
 
 def public_client(**kwargs: Any) -> httpx.AsyncClient:
-    """The HTTP client every extractor fetches with. Anyone who can sign up
-    picks the URLs, so it only reaches public addresses, no proxy from the
-    environment connects for it, and it reads at most EXTRACT_MAX_BYTES of a
-    body."""
     return _CappedClient(
         transport=PublicOnlyTransport(),
         trust_env=False,
@@ -324,11 +280,9 @@ class WebpageExtractor:
             if direct is not None:
                 if is_pdf(direct):
                     return _from_pdf(direct, share_text)
-                # By where the link led, so one that redirects to Maps counts.
                 if maps.is_maps_link(str(direct.url)):
                     return maps.page(str(direct.url), self._parse_og(direct.text), share_text)
                 return await self._from_html(direct.text, url, share_text)
-            # Direct fetch hit a wall on every UA. Try the reader fallback.
             return await self._from_reader(client, url, share_text)
 
     async def _from_html(self, html: str, url: str, share_text: str | None) -> ExtractedContent:
@@ -359,8 +313,6 @@ class WebpageExtractor:
         url: str,
         share_text: str | None,
     ) -> ExtractedContent:
-        # Reader requires no auth for basic use. It rate-limits aggressively,
-        # so we only hit it after all direct UAs have failed.
         resp = await client.get(
             JINA_READER + url,
             headers={"Accept": "text/plain", "X-Return-Format": "markdown"},
@@ -370,8 +322,6 @@ class WebpageExtractor:
 
         title, body = _split_reader_payload(text)
         if _looks_like_challenge(title, body):
-            # Even the reader proxy hit a bot wall. Save a stub so the user
-            # still has the link in their inbox.
             return _stub(url, share_text)
 
         return ExtractedContent(
@@ -421,8 +371,6 @@ class WebpageExtractor:
 async def _fetch_direct(
     client: httpx.AsyncClient, url: str, agents: tuple[str, ...] = USER_AGENTS
 ) -> httpx.Response | None:
-    """Try each UA in order. Returns the first 2xx response, None if every UA
-    was rate-limited or blocked. Raises on non-block errors (404, 5xx)."""
     blocked = False
     for ua in agents:
         resp = await client.get(url, headers={"User-Agent": ua})
@@ -433,23 +381,18 @@ async def _fetch_direct(
         return resp
     if blocked:
         return None
-    return None  # all UAs blocked
+    return None
 
 
 PDF_TYPES = frozenset({"application/pdf", "application/x-pdf"})
 
 
 def is_pdf(resp: httpx.Response) -> bool:
-    """By its Content-Type, or by its first bytes when the server sends a
-    generic one (application/octet-stream, text/plain)."""
     media_type = resp.headers.get("content-type", "").split(";")[0].strip().lower()
     return media_type in PDF_TYPES or resp.content[:1024].lstrip().startswith(b"%PDF-")
 
 
 def _from_pdf(resp: httpx.Response, share_text: str | None) -> ExtractedContent:
-    """The PDF itself, for the analysis to read; trafilatura would read its
-    bytes as text. The title is the file's name in the URL it came from
-    (after redirects) until the analysis names it."""
     # httpx has decoded the path already.
     name = " ".join(PurePosixPath(resp.url.path).name.split())[:120]
     return ExtractedContent(
@@ -489,14 +432,11 @@ def _stub(url: str, share_text: str | None) -> ExtractedContent:
 
 
 def _split_reader_payload(text: str) -> tuple[str | None, str | None]:
-    """Jina Reader returns 'Title: ...\\nURL Source: ...\\nMarkdown Content:\\n...'.
-    Pull the title and the body separately."""
     title: str | None = None
     body: str | None = None
     marker = "\nMarkdown Content:\n"
     head_end = text.find(marker)
     if head_end == -1:
-        # No frontmatter — treat the whole payload as body.
         stripped = text.strip()
         return None, stripped or None
     head = text[:head_end]

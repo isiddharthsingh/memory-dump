@@ -1,7 +1,3 @@
-"""Retries, backoff, the provider breaker and slots, rate limits, caps, upload
-storage and thumbnails. Run via `docker compose exec api pytest tests/test_resilience.py`
-(the slot and bucket tests use the stack's Redis)."""
-
 import asyncio
 import contextlib
 import gzip
@@ -67,7 +63,6 @@ def test_transient_failures_are_the_ones_worth_another_try() -> None:
     assert not is_transient(InvalidRequestError("bad input"))
     assert not is_transient(NotPublic("10.0.0.1"))
     assert not is_transient(httpx.UnsupportedProtocol("intent://open"))
-    # Upload storage that's down or overloaded, not one that refuses.
     assert is_transient(boto_error.EndpointConnectionError(endpoint_url="http://seaweedfs:8333"))
     assert is_transient(_storage(503))
     assert not is_transient(_storage(403))
@@ -76,11 +71,11 @@ def test_transient_failures_are_the_ones_worth_another_try() -> None:
 def test_backoff_doubles_with_jitter_and_honors_retry_after() -> None:
     for job_try in (1, 2, 3):
         ceiling = 60 * 2 ** (job_try - 1)
-        delay = later({"job_try": job_try}, 60).defer_score / 1000  # type: ignore[operator]
+        delay = later({"job_try": job_try}, 60).defer_score / 1000
         assert ceiling / 2 <= delay <= ceiling
-    assert later({"job_try": 30}, 60).defer_score <= MAX_DELAY_S * 1000  # type: ignore[operator]
+    assert later({"job_try": 30}, 60).defer_score <= MAX_DELAY_S * 1000
     asked = later({"job_try": 1}, 60, ProviderUnavailable("voyage", 300))
-    assert asked.defer_score >= 300_000  # type: ignore[operator]
+    assert asked.defer_score >= 300_000
 
 
 def test_site_failures_get_fewer_tries_than_provider_ones() -> None:
@@ -99,7 +94,6 @@ def test_breaker_opens_after_transient_failures_in_a_row() -> None:
     breaker.succeeded()
     breaker.check()
 
-    # A request that is simply wrong doesn't open it.
     other = _Breaker("anthropic")
     for _ in range(_Breaker.THRESHOLD * 2):
         other.failed(InvalidRequestError("bad input"))
@@ -113,7 +107,6 @@ async def test_the_slot_cap_holds_extra_calls_back(monkeypatch: pytest.MonkeyPat
         with pytest.raises(ProviderUnavailable):
             async with clients._slot(provider, 1):
                 pass
-    # Freed once the first call ended.
     async with clients._slot(provider, 1):
         pass
 
@@ -156,8 +149,6 @@ def _message(stop_reason: str, text: str = "", model: str = "m") -> SimpleNamesp
 
 
 class _Claude:
-    """Stands in for the Anthropic client: answers every call with `answer`."""
-
     def __init__(self, answer: SimpleNamespace) -> None:
         self.answer = answer
         self.sent: list[dict[str, Any]] = []
@@ -205,7 +196,6 @@ async def test_claude_calls_ask_for_fallbacks_effort_and_a_schema(
         purpose="t", job="synthesis", effort="medium", model="claude-sonnet-5-5", max_tokens=10
     )
     haiku, sonnet = fake.sent
-    # Haiku 5.5 has no server-side fallback; a request naming one is refused.
     assert "fallbacks" not in haiku and "betas" not in haiku
     assert haiku["output_config"] == {
         "effort": "low",
@@ -298,7 +288,6 @@ async def test_a_compression_bomb_never_expands_past_the_cap() -> None:
         _, peak = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
-    # The compressed body plus at most the cap, never the 64 MiB.
     assert peak < 4 * 1024 * 1024
 
 
@@ -316,7 +305,6 @@ async def test_codings_it_did_not_ask_for_are_refused(coding: str) -> None:
 
 @pytest.mark.parametrize("coding", ["UTF-8", "none", "identity", "binary"])
 async def test_a_content_encoding_that_compresses_nothing_is_ignored(coding: str) -> None:
-    # Misconfigured servers send these; httpx reads the body as it is, and so does this.
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200, stream=httpx.ByteStream(b"plain page"), headers={"Content-Encoding": coding}
@@ -393,8 +381,7 @@ def test_thumbnails_scale_images_draw_a_pdfs_first_page_and_skip_the_rest() -> N
     Image.new("RGBA", (3000, 1500), (255, 0, 0, 0)).save(wide, "PNG")
     thumb = Image.open(io.BytesIO(thumbnails.make(wide.getvalue(), "image/png") or b""))
     assert (thumb.format, thumb.size) == ("JPEG", (1200, 600))
-    # Transparent is white, not black.
-    assert min(thumb.convert("RGB").getpixel((0, 0))) > 240  # type: ignore[arg-type]
+    assert min(thumb.convert("RGB").getpixel((0, 0))) > 240
 
     pdf = pdfium.PdfDocument.new()
     pdf.new_page(612, 792)
@@ -403,11 +390,9 @@ def test_thumbnails_scale_images_draw_a_pdfs_first_page_and_skip_the_rest() -> N
     pdf.close()
     page = Image.open(io.BytesIO(thumbnails.make(letter.getvalue(), "application/pdf") or b""))
     assert page.format == "JPEG"
-    # The top 4:3 of a page drawn 1200 px tall.
     width, height = page.size
     assert 900 < width < 1200 and height == width * 3 // 4
 
-    # A photo stored sideways is turned upright, after it's shrunk.
     sideways = io.BytesIO()
     exif = Image.Exif()
     exif[0x0112] = 6
@@ -415,7 +400,6 @@ def test_thumbnails_scale_images_draw_a_pdfs_first_page_and_skip_the_rest() -> N
     upright = Image.open(io.BytesIO(thumbnails.make(sideways.getvalue(), "image/jpeg") or b""))
     assert upright.size == (600, 1200)
 
-    # Over MAX_PIXELS, it isn't decoded: a few KB of PNG would be 64 MP.
     bomb = io.BytesIO()
     Image.new("1", (8000, 8000)).save(bomb, "PNG")
     assert thumbnails.make(bomb.getvalue(), "image/png") is None
@@ -427,14 +411,12 @@ async def test_thumbnails_are_drawn_in_a_child_killed_when_it_takes_too_long(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def drawing() -> int:
-        """Children still running `python -m app.thumbnails` (Linux: /proc)."""
         found = 0
         for proc in Path("/proc").glob("[0-9]*"):
             with contextlib.suppress(OSError):
                 found += b"app.thumbnails" in (proc / "cmdline").read_bytes()
         return found
 
-    # The child gets none of the worker's secrets.
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
     assert "ANTHROPIC_API_KEY" not in thumbnails.child_env()
 
@@ -443,8 +425,6 @@ async def test_thumbnails_are_drawn_in_a_child_killed_when_it_takes_too_long(
     jpeg = await thumbnails.draw(png.getvalue(), "image/png")
     assert Image.open(io.BytesIO(jpeg or b"")).size == (1200, 800)
     assert await thumbnails.draw(b"not an image", "image/png") is None
-    # Python alone takes longer than this to start, so the child is still
-    # starting when the time is up: it is killed, not left to finish.
     monkeypatch.setattr(thumbnails, "TIMEOUT_S", 0.01)
     assert await thumbnails.draw(png.getvalue(), "image/png") is None
     assert drawing() == 0
@@ -480,17 +460,13 @@ async def test_each_child_runs_as_a_sandbox_user_of_its_own() -> None:
         "        pass\n"
     )
     async with sandbox.user() as first, sandbox.user() as second:
-        # Two at once never share a user, so neither can trace, signal or
-        # read the other, whose file may be another person's.
         assert first["user"] != second["user"]
         assert {first["user"], second["user"]} <= _sandbox_uids()
-        # Nor the worker's environment.
         assert (await _run(first, sys.executable, "-c", probe)).split() == [str(first["user"])]
 
 
 async def test_what_a_child_leaves_running_is_killed_when_it_is_done() -> None:
     async with sandbox.user() as user:
-        # Out of the child's process group, where killing the group misses it.
         left = int(await _run(user, "sh", "-c", "setsid sleep 30 >/dev/null 2>&1 & echo $!"))
         assert alive(left)
     assert not alive(left)
@@ -515,7 +491,6 @@ def test_sandbox_users_are_far_from_other_services_uids() -> None:
 
 
 async def test_a_user_another_process_holds_is_not_handed_out() -> None:
-    # Say a script run beside the worker, reading a reel of its own.
     hold = (
         "import asyncio\nfrom app import sandbox\n"
         "async def hold():\n"
@@ -535,7 +510,6 @@ async def test_a_user_another_process_holds_is_not_handed_out() -> None:
     finally:
         holder.kill()
         await holder.wait()
-    # Its lock went with it: every user is free again.
     async with contextlib.AsyncExitStack() as stack:
         for _ in sandbox.USERS:
             await stack.enter_async_context(sandbox.user())
@@ -547,7 +521,6 @@ async def test_a_user_whose_processes_outlive_the_kill_isnt_handed_out_again(
     monkeypatch.setattr(sandbox, "KILL_TRIES", 2)
     async with sandbox.user() as user:
         stuck = user["user"]
-        # One that won't go: it would be running beside the next child.
         monkeypatch.setattr(
             sandbox, "_running_as", lambda uid: iter([1 << 22] if uid == stuck else [])
         )
@@ -595,7 +568,6 @@ async def test_without_the_sandbox_users_no_child_starts_as_root(
     with pytest.raises(PermissionError):
         async with sandbox.user():
             pass
-    # Neither child starts, and neither save fails over it.
     caplog.set_level(logging.WARNING)
     assert await thumbnails.draw(b"png", "image/png") is None
     assert await reel.fetch("https://www.instagram.com/reel/abc/", timeout_s=5) is None
@@ -612,7 +584,6 @@ async def test_a_thumbnail_child_is_sandboxed_and_only_a_bounded_jpeg_is_kept(
     assert int(said) in _sandbox_uids()
     child_script("cat > /dev/null\nprintf '\\377\\330a jpeg'")
     assert await thumbnails.draw(b"png", "image/png") == b"\xff\xd8a jpeg"
-    # Whatever a child taken over by a decoder bug sends back.
     child_script("cat > /dev/null\nprintf 'not a jpeg'")
     assert await thumbnails.draw(b"png", "image/png") is None
     child_script(
@@ -625,7 +596,6 @@ async def test_a_bucket_allows_its_allowance_then_says_how_long_to_wait() -> Non
     key = f"rl:test:{uuid.uuid4()}"
     assert [await take(key, 3) for _ in range(3)] == [0, 0, 0]
     wait = await take(key, 3)
-    # One more request every 3600/3 seconds.
     assert 0 < wait <= 1200
     assert await take(key, 0) == 0
 
@@ -640,7 +610,7 @@ def _clear(client: TestClient, key: str) -> None:
     async def delete() -> None:
         await kv.redis().delete(key)
 
-    client.portal.call(delete)  # type: ignore[union-attr]
+    client.portal.call(delete)
 
 
 def test_sign_in_attempts_are_capped_per_address(
@@ -652,7 +622,6 @@ def test_sign_in_attempts_are_capped_per_address(
     try:
         attempt = form(unique_email("limit"), password="wrong-password-123")
         headers = {"st-auth-mode": "header"}
-        # Every spelling SuperTokens answers draws from the one bucket.
         for path in ("/auth/signin", "/auth/signin/"):
             assert client.post(path, json=attempt, headers=headers).status_code == 200
         refused = client.post("/auth/public/signin", json=attempt, headers=headers)
@@ -675,7 +644,6 @@ def _scope(path: str) -> dict[str, Any]:
 
 
 def test_auth_limit_matches_every_sign_in_route() -> None:
-    # Each of these reaches a sign-in or sign-up in SuperTokens.
     for path in (
         "/auth/signup/",
         "/auth/public/signup",
@@ -725,21 +693,15 @@ async def test_jobs_go_to_redis_as_json_never_pickle() -> None:
     assert WorkerSettings.job_deserializer is queue.job_deserializer
     job = {"t": 1, "f": "ingest_item", "a": [str(uuid.uuid4())], "k": {"generation": 2}}
     assert queue.job_deserializer(queue.job_serializer(job)) == job
-    # A result that isn't JSON (a failure's exception) is kept as its repr.
     assert queue.job_deserializer(queue.job_serializer({"r": ValueError("x")})) == {
         "r": "ValueError('x')"
     }
-    # Pickled bytes, which would run code as they're read, are refused.
     with pytest.raises(ValueError):
         queue.job_deserializer(pickle.dumps(job))
-    # An argument that isn't JSON fails as it's queued, never reaching the
-    # job as its repr.
     with pytest.raises(TypeError):
         queue.job_serializer({"a": [uuid.uuid4()]})
 
     pool = await queue.get_arq_pool()
-    # A queue of its own, which the compose worker running beside the tests
-    # never takes jobs from.
     queue_name = f"arq:test:{uuid.uuid4()}"
     try:
         queued = await queue.enqueue(

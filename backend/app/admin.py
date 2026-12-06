@@ -1,14 +1,3 @@
-"""Makes an account an admin, or an ordinary one again:
-
-    python -m app.admin someone@example.com
-    python -m app.admin someone@example.com --revoke
-    python -m app.admin --list
-
-An admin has no monthly cap on what it spends on the server's keys
-(app/ai/routing.py). The email is looked up in SuperTokens, which owns it, so
-the core has to be running.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -27,8 +16,6 @@ from app.db.session import get_engine, get_sessionmaker
 
 
 async def set_admin(email: str, admin: bool) -> str | None:
-    """The account's id once its flag is set; None when no account has that
-    email."""
     found = await list_users_by_account_info("public", AccountInfoInput(email=email))
     if not found:
         return None
@@ -55,7 +42,6 @@ async def _main(args: argparse.Namespace) -> int:
     init_supertokens(get_settings())
     try:
         if args.list:
-            # The operator's own terminal: this is the command's answer.
             sys.stdout.write("\n".join(await admins()) + "\n")
             return 0
         if await set_admin(args.email, not args.revoke) is None:

@@ -99,9 +99,6 @@ def test_forget_in_body_leaves_a_page_without_the_item_alone() -> None:
     assert forget_in_body(body, X, set()) == body
 
 
-# Deleting an item, end to end against Postgres. Claude and Voyage are stubbed.
-
-
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     with TestClient(app) as c:
@@ -152,17 +149,13 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
     auth, user_id = account
     x, y = uuid.uuid4(), uuid.uuid4()
     pages = {
-        # Only x supported it, so it goes, and so do links to it.
         "only-x": ([x], f"Only x [item:{x}]. See [[shared]]."),
-        # Both did: x's claims and links go, y's stay.
         "shared": (
             [x, y],
             f"## Overview\n\nAbout y [item:{y}].\n\n## From x\n\nX claim [item:{x}]. "
             f"Joint claim [item:{x}] [item:{y}].\n\n## Related\n\n- [[only-x]]\n- [[x-stub]]",
         ),
-        # A stub x's page linked to; once nothing links to it, it goes.
         "x-stub": (None, "_pending_"),
-        # Only links to a page x supported.
         "linker": ([y], f"Mentions [[only-x]] in passing [item:{y}]."),
         "untouched": ([y], f"Y only [item:{y}]."),
     }
@@ -230,14 +223,13 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
     async def remove_from_page(*, body: str, item_id: uuid.UUID, gone_slugs: list[str]) -> str:
         assert item_id == x
         asked.append((body.split("\n")[0], gone_slugs))
-        # Claude drops the "see also" link that only x's material needed.
         return body.replace("\n- [[x-stub]]", "")
 
     monkeypatch.setattr(synthesize_worker, "remove_from_page", remove_from_page)
 
     assert client.delete(f"/items/{x}", headers=auth).status_code == 204
     assert jobs == [("forget_item", str(user_id), str(x), {"_job_id": f"forget:{x}"})]
-    result = client.portal.call(forget_item, {}, str(user_id), str(x))  # type: ignore[union-attr]
+    result = client.portal.call(forget_item, {}, str(user_id), str(x))
     assert result == "removed:1,rewrote:2,stubs:1"
     assert sorted(asked) == [
         ("## Overview", ["only-x"]),
@@ -271,8 +263,7 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
     assert [c["id"] for c in turn["citations"]] == [str(y)]
     assert client.get(f"/chats/{y_chat}", headers=auth).json()["turns"] == [y_turn]
 
-    # Running it again finds nothing left to do.
-    again = client.portal.call(forget_item, {}, str(user_id), str(x))  # type: ignore[union-attr]
+    again = client.portal.call(forget_item, {}, str(user_id), str(x))
     assert again == "removed:0,rewrote:0,stubs:0"
 
 
@@ -323,7 +314,7 @@ def test_synthesis_keeps_nothing_of_an_item_deleted_while_claude_writes(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
-    result = client.portal.call(synthesize_topics, {}, str(item_id))  # type: ignore[union-attr]
+    result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "deleted"
     page = client.get("/wiki/soon-deleted", headers=auth).json()
     assert (page["body_md"], page["version"]) == ("Before.", 1)
@@ -345,7 +336,7 @@ def test_forget_waits_until_the_item_is_deleted(
             )
         )
     with pytest.raises(Retry):
-        client.portal.call(forget_item, {}, str(user_id), str(item_id))  # type: ignore[union-attr]
+        client.portal.call(forget_item, {}, str(user_id), str(item_id))
 
 
 def test_forget_retries_after_a_rate_limit_and_keeps_what_it_finished(
@@ -392,9 +383,6 @@ def test_forget_retries_after_a_rate_limit_and_keeps_what_it_finished(
     page = client.get("/wiki/shared", headers=auth).json()
     assert page["body_md"] == shared
     assert page["source_item_ids"] == [str(y)]
-
-
-# Held topics: a new page waits until two items support it.
 
 
 def _ready_item(db: Any, user_id: uuid.UUID, **values: Any) -> uuid.UUID:
@@ -449,7 +437,7 @@ def test_a_new_topic_one_item_proposes_is_held_and_gets_no_page(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", _patch_appending(calls))
 
-    result = client.portal.call(synthesize_topics, {}, str(item_id))  # type: ignore[union-attr]
+    result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "held:sourdough"
     assert calls == []
     assert client.get("/wiki", headers=auth).json() == []
@@ -477,7 +465,6 @@ def test_a_link_stub_doesnt_become_a_page_for_one_item(
         )
 
     async def propose_slugs(**kwargs: Any) -> ProposedSlugs:
-        # A stub is listed with the pages, which the proposer prefers.
         assert "vector-databases" in kwargs["existing_slugs"]
         return ProposedSlugs(slugs=["vector-databases"])
 
@@ -485,7 +472,7 @@ def test_a_link_stub_doesnt_become_a_page_for_one_item(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", _patch_appending(calls))
 
-    result = client.portal.call(synthesize_topics, {}, str(item_id))  # type: ignore[union-attr]
+    result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "held:vector-databases"
     assert calls == []
     page = client.get("/wiki/vector-databases", headers=auth).json()
@@ -513,11 +500,9 @@ def test_a_second_item_on_a_held_topic_writes_the_page_from_both(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", _patch_appending(calls))
 
-    result = client.portal.call(synthesize_topics, {}, str(second))  # type: ignore[union-attr]
+    result = client.portal.call(synthesize_topics, {}, str(second))
     assert result == "ok:sourdough"
-    # The proposer is offered what earlier items wait on, so it can match it.
     assert asked["held_slugs"] == ["rye", "sourdough"]
-    # The earlier item goes in first, then this one on top of it.
     assert calls == [("", first, "First"), (f"Claim [item:{first}].", second, "Second")]
     page = client.get("/wiki/sourdough", headers=auth).json()
     assert page["body_md"] == f"Claim [item:{first}]. Claim [item:{second}]."
@@ -545,7 +530,6 @@ def test_a_hold_that_goes_while_claude_drafts_leaves_the_topic_held(
     patch = _patch_appending(calls)
 
     async def patch_page(**kwargs: Any) -> PatchedPage:
-        # The earlier item is deleted while Claude writes the page from it.
         with db.begin() as conn:
             conn.execute(delete(Item.__table__).where(Item.id == first))
         return await patch(**kwargs)
@@ -553,7 +537,7 @@ def test_a_hold_that_goes_while_claude_drafts_leaves_the_topic_held(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
-    result = client.portal.call(synthesize_topics, {}, str(second))  # type: ignore[union-attr]
+    result = client.portal.call(synthesize_topics, {}, str(second))
     assert result == "held:sourdough"
     assert client.get("/wiki", headers=auth).json() == []
     assert _held(db, second) == (["sourdough"], "done")
@@ -616,7 +600,6 @@ async def test_patch_page_puts_the_item_first_under_a_cache_breakpoint(
 
     item_blocks = [c["messages"][0]["content"][0] for c in calls]
     page_blocks = [c["messages"][0]["content"][1] for c in calls]
-    # Byte for byte the same across the item's pages, so the second reads the cache.
     assert item_blocks[0] == item_blocks[1]
     assert item_blocks[0]["cache_control"] == {"type": "ephemeral"}
     assert str(X) in item_blocks[0]["text"] and "other" in item_blocks[0]["text"]

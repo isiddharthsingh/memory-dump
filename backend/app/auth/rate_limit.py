@@ -1,17 +1,3 @@
-"""Token buckets in Redis.
-
-Per user, they cap spend on the endpoints that call Claude or Voyage
-(`rate_limit(...)`, a FastAPI dependency); per client address, they cap
-password guessing on sign-in and sign-up (`AuthRateLimit`). A bucket holds an
-hour's allowance and refills at the same rate, so a burst can use it all at
-once and then gets one more request every 3600/limit seconds. One Lua script
-takes a token atomically, on Redis's clock, so API processes on different hosts
-share each bucket.
-
-When Redis can't be reached the request goes through, and that's logged: a
-quota isn't worth an outage.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -58,8 +44,6 @@ return wait
 
 
 async def take(key: str, per_hour: int) -> float:
-    """Takes one request from `key`'s bucket: 0 when it may go ahead, else
-    the seconds until it may."""
     if per_hour <= 0:
         return 0
     try:
@@ -72,10 +56,6 @@ async def take(key: str, per_hour: int) -> float:
 
 
 def rate_limit(bucket: str, limit_attr: str) -> Callable[..., Coroutine[None, None, None]]:
-    """Return a FastAPI dependency enforcing `limit_attr` requests/hour
-    per user for the given bucket. `limit_attr` is the `Settings` field
-    name so the cap stays env-tunable without redeploying."""
-
     async def _dep(
         current_user: Annotated[User, Depends(get_current_user)],
         settings: Annotated[Settings, Depends(get_settings)],

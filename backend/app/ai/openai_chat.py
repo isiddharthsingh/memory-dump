@@ -1,20 +1,3 @@
-"""A user's own OpenAI or OpenRouter key: a request in the Anthropic Messages
-shape, made against the provider's Chat Completions API and answered with the
-types in app/ai/wire.py.
-
-`create` and `stream` read `model`, `max_tokens`, `system`, `messages`, `tools`
-and `output_config` from `params` and ignore every other key (`betas`,
-`fallbacks`). What the two providers take differently:
-- the output cap: `max_completion_tokens` (OpenAI), `max_tokens` (OpenRouter);
-- effort: `reasoning_effort` (OpenAI), `reasoning.effort` (OpenRouter);
-- `cache_control` on a text part means something only to Anthropic's models,
-  which only OpenRouter serves;
-- usage in a stream: OpenAI sends it when asked, OpenRouter always.
-
-Every failure is a `wire.ProviderError`. The key goes into the Authorization
-header and nowhere else.
-"""
-
 from __future__ import annotations
 
 import json
@@ -56,8 +39,6 @@ def _data_url(source: dict[str, Any]) -> str:
 
 
 def _user(blocks: list[dict[str, Any]], keep_cache: bool) -> list[dict[str, Any]]:
-    """A user turn's blocks: a `tool` message per tool result, then the rest
-    as one user message."""
     out: list[dict[str, Any]] = []
     parts: list[dict[str, Any]] = []
     for block in blocks:
@@ -83,7 +64,6 @@ def _user(blocks: list[dict[str, Any]], keep_cache: bool) -> list[dict[str, Any]
 
 
 def _echoed(call: Any) -> dict[str, Any]:
-    """A tool call going back: as the provider sent it, when it was kept."""
     if call.raw is not None:
         return dict(call.raw)
     function = {"name": call.name, "arguments": json.dumps(call.input)}
@@ -91,8 +71,6 @@ def _echoed(call: Any) -> dict[str, Any]:
 
 
 def _assistant(blocks: list[Any]) -> dict[str, Any]:
-    """An assistant turn echoed back: `wire.Text` and `wire.ToolUse` objects.
-    Blocks of any other type (thinking) have no place here."""
     text = "".join(b.text for b in blocks if b.type == "text")
     calls = [_echoed(b) for b in blocks if b.type == "tool_use"]
     # A turn that only calls tools has no content, and one without calls must have some.
@@ -181,7 +159,6 @@ def _stop(finish: str | None, refusal: str | None, called: bool) -> wire.StopRea
     if refusal or finish == "content_filter":
         return "refusal"
     if finish == "length":
-        # Before the calls: one cut off here may be half a call.
         return "max_tokens"
     # Some models finish with "stop" on a turn that calls tools.
     return "tool_use" if called or finish == "tool_calls" else "end_turn"
@@ -264,10 +241,6 @@ def _add_reasoning(kept: list[dict[str, Any]], details: list[dict[str, Any]]) ->
 
 
 class _Stream:
-    """A Chat Completions SSE answer as a `wire.Stream`. `text_stream` and
-    `get_final_message` share one reader, so either goes on from where the
-    other stopped."""
-
     def __init__(self, provider: str, model: str, response: httpx.Response) -> None:
         self._provider = provider
         self._model = model
@@ -315,7 +288,6 @@ class _Stream:
             raise wire.failure(self._provider, exc) from exc
 
     def _take(self, chunk: dict[str, Any]) -> str:
-        """Adds one chunk to the answer and returns the text it brought."""
         if chunk.get("error"):
             raise _reported(self._provider, chunk["error"])
         # The usage chunk has no choices (OpenAI) or an empty delta (OpenRouter).
@@ -337,7 +309,6 @@ class _Stream:
 async def create(
     provider: str, key: str, params: dict[str, Any], *, timeout_s: float
 ) -> wire.Message:
-    """One Chat Completions call, answered whole."""
     try:
         response = await wire.http().post(
             f"{_BASE[provider]}/chat/completions",
@@ -370,7 +341,6 @@ async def create(
 async def stream(
     provider: str, key: str, params: dict[str, Any], *, timeout_s: float
 ) -> AsyncIterator[wire.Stream]:
-    """A streamed Chat Completions call. Leaving the block closes the response."""
     client = wire.http()
     request = client.build_request(
         "POST",
@@ -386,7 +356,6 @@ async def stream(
     try:
         if not response.is_success:
             try:
-                # Read first, so the error carries what the provider said.
                 await response.aread()
                 response.raise_for_status()
             except httpx.HTTPError as exc:
@@ -397,7 +366,6 @@ async def stream(
 
 
 async def check_key(provider: str, key: str) -> None:
-    """Returns when the provider takes `key`; `wire.ProviderError` otherwise."""
     try:
         response = await wire.http().get(
             _BASE[provider] + _KEY_CHECK[provider],

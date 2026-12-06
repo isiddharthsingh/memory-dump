@@ -1,6 +1,3 @@
-# Kept out of the image, at any depth: secrets, which would be baked into its
-# layers, and local caches. The stack reads .env from the repo root at run
-# time.
 **/.env
 **/.env.*
 **/secrets
@@ -12,5 +9,4 @@
 **/.mypy_cache
 **/.pytest_cache
 **/.ruff_cache
-# The retrieval eval names the library's real saved links.
 evals

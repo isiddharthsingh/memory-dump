@@ -19,9 +19,6 @@ from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
 log = logging.getLogger(__name__)
 
-# FxTwitter (the open-source FxEmbed project) reads public posts without auth
-# and returns what X's own endpoints leave out: the full text of long posts,
-# quoted posts, X Articles and expanded links. X's oEmbed is the fallback.
 FXTWITTER = "https://api.fxtwitter.com/i/status/"
 OEMBED = "https://publish.x.com/oembed"
 
@@ -31,13 +28,6 @@ _BLANK_LINES = re.compile(r"\n\s*\n+")
 
 
 class TwitterExtractor:
-    """A post's text, the post it quotes, and the article behind it.
-
-    An X Article's body comes with the post. For a post that links out, the
-    linked page is read by its own source's extractor, so the item holds the
-    article (or transcript) and not just the line that shared it.
-    """
-
     source = "twitter"
 
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
@@ -52,8 +42,6 @@ class TwitterExtractor:
         link = None if tweet.get("article") else linked_url(tweet)
         if link:
             try:
-                # Its own source's extractor: a YouTube link gets the transcript.
-                # Like every fetch, it only reaches public addresses.
                 linked = await get_extractor(detect_source(link)).extract(link)
             except Exception as exc:
                 log.info("linked page fetch failed for %s: %s", link, exc)
@@ -86,8 +74,6 @@ def compose(
     link: str | None = None,
     linked: ExtractedContent | None = None,
 ) -> ExtractedContent:
-    """Sections in the `Key:` layout the app's reader parses. Values keep
-    single newlines only: the reader splits sections at blank lines."""
     author = tweet.get("author") or {}
     name = author.get("name") or author.get("screen_name")
     article = tweet.get("article")
@@ -96,7 +82,6 @@ def compose(
         about.append(("Title: ", article.get("title")))
         about.append(("Body:\n", article_markdown(article) or article.get("preview_text")))
     elif link and linked and linked.raw_text and not linked.raw_text.startswith("URL:"):
-        # Anything but the stub a bot-walled page leaves.
         about.append(("Link: ", link))
         about.append(Spliced(linked.raw_text))
     elif card := tweet.get("card"):
@@ -121,7 +106,6 @@ def compose(
 
 
 def linked_url(tweet: dict[str, Any]) -> str | None:
-    """The first page the post links to outside X, if any."""
     facets = (tweet.get("raw_text") or {}).get("facets") or []
     candidates = [f.get("replacement") for f in facets if f.get("type") == "url"]
     candidates.append((tweet.get("card") or {}).get("url"))
@@ -136,7 +120,6 @@ def linked_url(tweet: dict[str, Any]) -> str | None:
 
 
 def article_markdown(article: dict[str, Any]) -> str:
-    """An X Article's Draft.js blocks as markdown, one block per line."""
     content = article.get("content") or {}
     entities = {str(e.get("key")): e.get("value") or {} for e in content.get("entityMap") or []}
     prefixes = {
@@ -210,8 +193,6 @@ def _thumbnail(tweet: dict[str, Any]) -> str | None:
 async def _from_oembed(
     client: httpx.AsyncClient, url: str, share_text: str | None
 ) -> ExtractedContent:
-    """Text and author only. Tweets X won't embed (deleted, private) keep the
-    shared text, or the bare link."""
     try:
         resp = await client.get(OEMBED, params={"url": url, "omit_script": "true", "dnt": "true"})
         resp.raise_for_status()
@@ -235,7 +216,6 @@ async def _from_oembed(
 
 
 def _oembed_text(html: str) -> str:
-    """The post's own paragraph, without the `— Name (@handle) date` byline."""
     from selectolax.lexbor import LexborHTMLParser as HTMLParser
 
     tree = HTMLParser(re.sub(r"<br\s*/?>", "\n", html))

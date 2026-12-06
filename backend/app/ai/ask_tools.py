@@ -1,13 +1,3 @@
-"""What Ask can look up while it answers: another search, a list of saved
-items, one item or wiki page in full.
-
-Ask's first search finds a handful of passages, which answers a question about
-one thing. These are for the questions it can't: every item of a kind, how
-many were saved in a period, a comparison across items, a passage that was cut
-short. Every lookup reads only the user's own rows, and only the scope's when
-the question is about one item or one wiki page.
-"""
-
 from __future__ import annotations
 
 import uuid
@@ -23,16 +13,11 @@ from app.ai.analyze import KINDS
 from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, hybrid_search
 from app.db.models import Item, TopicPage
 
-# Passages one search returns, at most PER_SOURCE of them from one item or page.
 SEARCH_CHUNKS = 8
 PER_SOURCE = 2
-# Items one list_items call returns; `offset` reaches the rest.
 LIST_ITEMS = 40
 SUMMARY_CHARS = 240
-# How much of an item's text or a page's body `read` returns.
 READ_CHARS = 12_000
-# Lookups one turn may make. Every answer is sent again with each later
-# round, so a turn that asks for more is told to ask again for the rest.
 MAX_CALLS = 6
 
 _DATE = {"anyOf": [{"type": "string", "format": "date"}, {"type": "null"}]}
@@ -41,7 +26,6 @@ _KIND = {"anyOf": [{"type": "string", "enum": list(KINDS)}, {"type": "null"}]}
 
 
 def _tool(name: str, description: str, properties: dict[str, Any]) -> dict[str, Any]:
-    """A tool whose input always matches its schema (`strict`)."""
     return {
         "name": name,
         "description": description,
@@ -123,7 +107,6 @@ _SOURCE_NAMES = {
 }
 
 
-# Each kind's saves as the app's step line names them ("Listing your places").
 _KIND_NAMES = {
     "place": "places",
     "recipe": "recipes",
@@ -142,8 +125,6 @@ def _day(at: datetime | None, tz: tzinfo) -> str:
 
 
 def format_chunks(chunks: list[Candidate], tz: tzinfo) -> str:
-    """Passages as Ask reads them: each under its marker, what it comes from
-    and the day it was saved (a wiki page: updated)."""
     blocks = []
     for c in chunks:
         if c.kind == "item":
@@ -171,7 +152,6 @@ def _date(value: Any) -> date | None:
 
 
 def _details(details: dict[str, Any] | None) -> list[str]:
-    """An item's places, ingredients, steps and price as lines."""
     details = details or {}
     lines = []
     for place in details.get("places") or []:
@@ -188,15 +168,12 @@ def _details(details: dict[str, Any] | None) -> list[str]:
 
 @dataclass
 class Toolbox:
-    """Runs Ask's lookups for one user, inside `scope` when there is one."""
-
     session: AsyncSession
     user_id: uuid.UUID
     scope: Scope | None
     tz: tzinfo
 
     def describe(self, name: str, args: dict[str, Any]) -> str:
-        """What a lookup is doing, for the app to show while it runs."""
         if name == "search":
             return f"Searching for “{_cut(str(args.get('query') or ''), 60)}”"
         if name == "list_items":
@@ -208,8 +185,6 @@ class Toolbox:
         return "Looking something up"
 
     async def run(self, name: str, args: dict[str, Any]) -> str:
-        """The lookup's answer as text. LookupError when it names something
-        the user doesn't have; its message goes back to Claude."""
         try:
             if name == "search":
                 return await self._search(args)
@@ -219,7 +194,6 @@ class Toolbox:
                 return await self._read(str(args.get("ref") or ""))
             raise LookupError(f"There is no tool called {name}.")
         finally:
-            # No pooled connection is held while Claude reads the answer.
             await self.session.commit()
 
     def _filters(self, args: dict[str, Any]) -> Filters:
@@ -353,25 +327,16 @@ class Toolbox:
 
 @dataclass
 class StreamStep:
-    """A lookup under way ("Listing your places"), for the app to show
-    until the answer starts."""
-
     text: str
 
 
 def echo(content: list[Any]) -> list[Any]:
-    """An assistant turn as it is sent back with its lookups' answers:
-    unchanged, thinking blocks included. When a fallback model took over
-    mid-turn, the thinking and tool calls from before its `fallback` block
-    are left out, as the API asks."""
     last = max((i for i, b in enumerate(content) if b.type == "fallback"), default=-1)
     dropped = ("thinking", "redacted_thinking", "tool_use")
     return [b for i, b in enumerate(content) if i >= last or b.type not in dropped]
 
 
 async def lookups(toolbox: Toolbox, calls: list[Any]) -> AsyncIterator[StreamStep | dict[str, Any]]:
-    """Runs a turn's lookups one after another (they share a database
-    session), yielding what each is doing and then its `tool_result`."""
     for n, call in enumerate(calls):
         result: dict[str, Any] = {"type": "tool_result", "tool_use_id": call.id}
         if n >= MAX_CALLS:

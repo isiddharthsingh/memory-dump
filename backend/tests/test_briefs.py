@@ -1,6 +1,3 @@
-"""This Week: the weekly page about the week's saves, written by Claude from
-them, with the saves that repeat older ones found from their embeddings."""
-
 import math
 import re
 import uuid
@@ -68,7 +65,6 @@ def _vec(*weights: tuple[int, float]) -> list[float]:
 
 
 def _at(distance: float, a: int, b: int) -> list[float]:
-    """A unit vector at `distance` (cosine) from axis `a`, leaning toward `b`."""
     cos = 1 - distance
     return _vec((a, cos), (b, math.sqrt(1 - cos * cos)))
 
@@ -95,7 +91,6 @@ def _briefs(db: Any, user_id: uuid.UUID) -> list[Any]:
 
 
 def _numbers(prompt: str) -> dict[str, int]:
-    """Each save's number in the prompt, by title."""
     return {title: int(n) for n, title in re.findall(r"^\[(\d+)\] (.+)$", prompt, re.M)}
 
 
@@ -106,7 +101,7 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     auth, user_id = account
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert client.get("/v1/briefs/latest", headers=auth).status_code == 404
 
     ramen_before = _item(db, user_id, "Ichiran guide", 30, kind="place")
@@ -116,18 +111,14 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
     skills = _item(db, user_id, "Claude Code skills", 3, kind="howto", done_at=datetime.now(UTC))
     pasta = _item(db, user_id, "Pasta al limone", 4, kind="recipe")
     _item(db, user_id, "Still saving", 1, status="pending")
-    # The same thing as an older save: a repeat.
     _chunk(db, user_id, ramen_before, _vec((0, 1.0)))
     _chunk(db, user_id, again, _at(0.05, 0, 1))
-    # Close to an older save, but only related.
     _chunk(db, user_id, hooks_before, _vec((2, 1.0)))
     _chunk(db, user_id, hooks, _at(0.3, 2, 3))
-    # Two of this week's saves alike don't make either a repeat.
     _chunk(db, user_id, hooks, _vec((5, 1.0)), ord=1)
     _chunk(db, user_id, pasta, _vec((5, 1.0)))
     stranger = signup(client)
     try:
-        # Someone else saved the very same pasta earlier: not a repeat of the user's.
         stranger_id = uuid.UUID(client.get("/v1/auth/me", headers=stranger).json()["id"])
         theirs = _item(db, stranger_id, "Their pasta", 30)
         _chunk(db, stranger_id, theirs, _vec((5, 1.0)))
@@ -145,7 +136,6 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
                     f"[item:{n['Claude Code skills']}]. Also [item:99].",
                     "items": [n["Claude Code hooks"], n["Claude Code skills"], 99],
                 },
-                # Nothing it names is one of the week's saves.
                 {"name": "Made up", "count": 1, "text": "Only [item:99].", "items": [99]},
                 {
                     "name": "Ramen",
@@ -179,7 +169,6 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
     assert theme["additionalProperties"] is False
     assert set(theme["required"]) == {"name", "count", "text", "items"}
     prompt = params["messages"][0]["content"]
-    # The week's ready saves only.
     assert set(_numbers(prompt)) == {
         "Ichiran, again",
         "Claude Code hooks",
@@ -196,11 +185,9 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
         {
             "name": "Claude Code",
             "count": 2,
-            # "Also." cites no save, so it isn't kept.
             "text": f"Hooks [item:{hooks}] and skills [item:{skills}].",
             "items": [str(hooks), str(skills)],
         },
-        # Its cited save counts as one of its items.
         {
             "name": "Ramen",
             "count": 1,
@@ -210,7 +197,6 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
     ]
     assert len(row.body["themes"]) == 4
     assert row.body["repeats"] == [str(again)]
-    # Not done, from the week, three at most.
     assert row.body["try"] == [str(hooks), str(pasta), str(again)]
 
     resp = client.get("/v1/briefs/latest", headers=auth)
@@ -237,7 +223,6 @@ def test_a_brief_groups_the_weeks_saves_finds_repeats_and_picks_what_to_try(
         client.get("/v1/briefs/latest", headers={**auth, "If-None-Match": etag}).status_code == 304
     )
 
-    # A second run in the same hour replaces the brief instead of adding one.
     hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
     assert run(brief_user, {}, str(user_id)) == "written"
     if datetime.now(UTC).replace(minute=0, second=0, microsecond=0) == hour:
@@ -251,7 +236,7 @@ def test_a_brief_isnt_written_for_a_quiet_week_or_without_consent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _, user_id = account
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
 
     async def claude_json(**params: Any) -> dict[str, Any]:
         raise AssertionError("Claude isn't asked")
@@ -311,7 +296,7 @@ def test_deleting_an_item_takes_it_out_of_every_brief(
         )
 
     assert client.delete(f"/v1/items/{x}", headers=auth).status_code == 204
-    client.portal.call(forget_item, {}, str(user_id), str(x))  # type: ignore[union-attr]
+    client.portal.call(forget_item, {}, str(user_id), str(x))
 
     [row] = _briefs(db, user_id)
     assert row.body == {
@@ -319,8 +304,6 @@ def test_deleting_an_item_takes_it_out_of_every_brief(
             {
                 "name": "Both",
                 "count": 2,
-                # Every sentence citing x goes, what it said with it; a
-                # marker after a sentence's end mark cites that sentence.
                 "text": f"Y showed caching [item:{y}]. Y once more!",
                 "items": [str(y)],
             }
@@ -351,7 +334,6 @@ def test_a_cited_sentence_goes_whole_and_one_citing_nothing_isnt_written() -> No
         "repeats": [],
         "try": [],
     }
-    # A dot inside a word doesn't end the sentence, so nothing of x is left.
     assert without(body, {x})["themes"][0]["text"] == f"And v1.2 notes [item:{y}]."
 
     answer = {
@@ -374,7 +356,7 @@ def test_the_weekly_digest_also_queues_one_brief_per_user_per_week(
     client: TestClient, account: tuple[dict[str, str], uuid.UUID], jobs: Jobs
 ) -> None:
     _, user_id = account
-    client.portal.call(weekly_digest, {})  # type: ignore[union-attr]
+    client.portal.call(weekly_digest, {})
     year, week, _ = datetime.now(UTC).isocalendar()
     assert (
         "brief_user",

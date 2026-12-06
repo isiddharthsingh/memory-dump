@@ -1,6 +1,3 @@
-"""Rules the code has to keep that no type checker sees, checked here instead
-of written down: each failure says what to do."""
-
 import ast
 import re
 from pathlib import Path
@@ -20,7 +17,6 @@ def _name(node: ast.expr) -> str:
 
 
 def _functions(tree: ast.Module) -> dict[ast.AST, str]:
-    """Each node of `tree` mapped to the top-level function or class it is in."""
     owner: dict[ast.AST, str] = {}
     for top in tree.body:
         name = getattr(top, "name", "")
@@ -45,8 +41,6 @@ def test_raw_text_is_built_with_sections() -> None:
                 and owner.get(node) not in ("sections", "_text_for_embed")
             ):
                 joined.append(f"{path}:{node.lineno}")
-            # An extractor's raw_text= is sections(...), never a bare value
-            # (the shared text, a URL) the reader can't find a section in.
             if path.startswith("app/extractors/") and isinstance(node, ast.Call):
                 joined += [
                     f"{path}:{k.value.lineno}"
@@ -81,7 +75,6 @@ PARAGRAPHS = "first line\n\n\nsecond line  \n\nthird line"
 def _well_formed(raw_text: str | None) -> None:
     assert raw_text
     for section in raw_text.split("\n\n"):
-        # The label the app's reader takes (ReaderContent in apps/ios/MemoryDump/Format.swift).
         assert re.match(r"[A-Za-z][A-Za-z ]+?:", section.strip()), (raw_text, section)
 
 
@@ -118,14 +111,11 @@ def test_a_post_on_x_keeps_its_note_in_paragraphs_one_section() -> None:
 
 
 def test_pages_are_fetched_through_public_client() -> None:
-    # The only clients that never fetch a link a user picked: public_client
-    # itself, APNs, and the model providers' adapters.
     allowed = {"app/extractors/webpage.py", "app/notifications.py", "app/ai/wire.py"}
     made = []
     for path, tree in _modules():
         if path in allowed:
             continue
-        # `import httpx as h` makes h.AsyncClient the same client.
         names = {"httpx"} | {
             alias.asname
             for node in ast.walk(tree)
@@ -198,7 +188,6 @@ def test_the_request_refuses_what_the_models_refuse() -> None:
         clients._request({"messages": prefill}, "ask", "low", route)
     with pytest.raises(ValueError, match="prefill"):
         clients._request({"messages": iter(prefill)}, "ask", "low", route)
-    # Messages given as an iterator still reach the provider, all of them.
     sent = clients._request({"messages": iter(prefill[:1])}, "ask", "low", route)
     assert sent["messages"] == prefill[:1]
 
@@ -209,7 +198,6 @@ def test_every_worker_function_is_a_job() -> None:
 
     async def probe(ctx: dict[str, Any]) -> None: ...
 
-    # Every function @job returns runs the same code: its wrapper's.
     run = jobs.job(probe).__code__
     # Sets two gauges a minute: nothing to log, count or retry.
     exempt = {"observe_queue"}
@@ -314,7 +302,6 @@ def test_every_source_has_an_extractor_and_a_filter() -> None:
     from app.ai.retrieval import SOURCES
     from app.extractors import base
 
-    # Every source detect_source can answer, read from its code.
     tree = ast.parse(Path(base.__file__).read_text())
     detect = next(
         n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "detect_source"

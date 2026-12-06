@@ -1,7 +1,3 @@
-"""Prometheus metrics. The API serves them at /metrics (all of its uvicorn
-worker processes together, through PROMETHEUS_MULTIPROC_DIR); the arq worker
-serves its own on WORKER_METRICS_PORT."""
-
 from __future__ import annotations
 
 import os

@@ -1,6 +1,3 @@
-"""Reminders on saves, the how-to progress count, and what the map's places say
-about where they came from."""
-
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -64,7 +61,6 @@ def test_a_reminder_is_set_and_cleared_without_running_anything_again(
     auth, user_id = account
     held = _item(db, user_id, "Try this pasta")
     other = _item(db, user_id, "Not held")
-    # As if saved long ago, so the change shows in updated_at.
     with db.begin() as conn:
         conn.execute(
             update(Item.__table__)
@@ -78,9 +74,7 @@ def test_a_reminder_is_set_and_cleared_without_running_anything_again(
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert datetime.fromisoformat(body["remind_at"]) == datetime.fromisoformat(at)
-    # Nothing is analysed again: still ready, and the details are the item's.
     assert body["status"] == "ready" and body["title"] == "Try this pasta"
-    # updated_at moves, so /items/changes carries it to the other devices.
     assert _updated_at(db, held) > before
     changes = client.get(
         "/v1/items/changes",
@@ -93,7 +87,6 @@ def test_a_reminder_is_set_and_cleared_without_running_anything_again(
     def listed(**params: Any) -> list[str]:
         resp = client.get("/v1/items", params=params, headers=auth)
         assert resp.status_code == 200, resp.text
-        # Filtered, so not the Library's count.
         assert "X-Item-Count" not in resp.headers
         return [i["id"] for i in resp.json()]
 
@@ -103,7 +96,6 @@ def test_a_reminder_is_set_and_cleared_without_running_anything_again(
         "remind_at"
     ]
 
-    # Null clears it, and so does leaving `at` out (the app's encoder drops a nil).
     assert (
         client.put(f"/v1/items/{held}/reminder", json={"at": None}, headers=auth).json()[
             "remind_at"

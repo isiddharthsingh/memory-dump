@@ -3,13 +3,6 @@
 Revision ID: 0006_supertokens
 Revises: 0005_chats
 Create Date: 2026-10-29
-
-Every existing user is imported into the SuperTokens core with its Argon2 hash
-and its current id as the external user id, so people keep their password and
-their library and only have to sign in once more. The import has to happen here,
-before the columns that hold the hashes are dropped, so this migration needs the
-core running (docker compose starts it before the api). Re-running after a
-failure skips users the core already has.
 """
 
 from collections.abc import Sequence
@@ -75,13 +68,10 @@ def upgrade() -> None:
     op.drop_column("users", "email")
     op.drop_column("users", "password_hash")
     op.drop_column("users", "last_login_at")
-    # Ids now come from SuperTokens.
     op.alter_column("users", "id", server_default=None)
 
 
 def downgrade() -> None:
-    # The password hashes now live only in SuperTokens, so the old login can't
-    # be rebuilt from this database.
     op.alter_column("users", "id", server_default=sa.text("gen_random_uuid()"))
     op.add_column("users", sa.Column("last_login_at", sa.DateTime(timezone=True)))
     op.add_column("users", sa.Column("password_hash", sa.Text(), nullable=False, server_default=""))

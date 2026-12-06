@@ -1,10 +1,3 @@
-"""APNs push notifications.
-
-Sends straight to Apple Push Notification service over HTTP/2, signed with a
-token-based (.p8) provider key. That needs a paid Apple Developer account;
-when APNS_KEY_PATH is unset, pushes are skipped.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -37,7 +30,6 @@ _provider_token_cache: tuple[str, float] | None = None
 
 
 def _provider_token(settings: Settings, now: float | None = None) -> str:
-    """ES256 JWT that authenticates this server to APNs, reused for 50 minutes."""
     global _provider_token_cache
     now = time.time() if now is None else now
     if _provider_token_cache is None or now - _provider_token_cache[1] >= PROVIDER_TOKEN_TTL_S:
@@ -64,7 +56,6 @@ async def deliver(
     headers: dict[str, str],
     payload: dict[str, Any],
 ) -> tuple[int, list[str]]:
-    """POST one notification to each target. Returns (sent, dead tokens)."""
     sent = 0
     dead: list[str] = []
     for t in targets:
@@ -101,7 +92,6 @@ async def send_to_user(
     body: str,
     data: dict[str, Any] | None = None,
 ) -> int:
-    """Fan a single notification out to every device registered to `user_id`."""
     settings = get_settings()
     if not settings.apns_key_path:
         return 0

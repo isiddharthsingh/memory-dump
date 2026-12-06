@@ -1,13 +1,3 @@
-"""Ingest jobs: a saved link (`ingest_item`) or an uploaded file
-(`ingest_file`), from extraction to embedded chunks, then wiki synthesis.
-
-A job is queued for one generation of its item (Item.ingest_generation). It
-claims the item only while that generation is current and the item is still
-pending or processing, and saves under the item's row lock only if it still
-is. So a job overtaken by an edited note or a retry writes nothing, and two
-runs of one job never interleave their chunks.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -54,9 +44,6 @@ class _Claim:
 
 
 async def _claim(item_id: uuid.UUID, generation: int | None) -> _Claim | None:
-    """Marks the item processing, unless it is gone, already settled, or a
-    newer request moved its generation on. Jobs queued by an older API carry
-    no generation and take the current one."""
     stmt = (
         update(Item)
         .where(Item.id == item_id, Item.status.in_(("pending", "processing")))
@@ -110,23 +97,17 @@ def _text_for_embed(analysis: Analysis, raw_text: str | None) -> str:
 
 
 def _embed_context(title: str | None, summary: str | None) -> str | None:
-    """What the item is, embedded in front of each chunk after the first
-    (`embed_chunks`). Built from the saved title and summary, so
-    app/workers/reembed.py builds the same from the row."""
     lines = [f"Title: {title}" if title else None, f"Summary: {summary}" if summary else None]
     return "\n".join(line for line in lines if line) or None
 
 
 def _with_on_screen(raw_text: str | None, on_screen: str | None) -> str | None:
-    """A video's raw text with the text its frames show, as its own section."""
     if not on_screen:
         return raw_text
     return sections(Spliced(raw_text), ("On screen:\n", on_screen))
 
 
 def _with_pdf_text(pdf_text: str | None, raw_text: str | None) -> str | None:
-    """A linked PDF's text as the reader's Body section, before the
-    extractor's own sections (the user's note)."""
     return sections(("Body:\n", pdf_text), Spliced(raw_text))
 
 
@@ -141,7 +122,6 @@ async def _save(
     embeddings: list[list[float]],
     file_key: str | None = None,
 ) -> bool:
-    """Writes the result, unless the claim's generation is no longer current."""
     async with get_sessionmaker()() as session:
         item = (
             await session.execute(select(Item).where(Item.id == claim.item_id).with_for_update())
@@ -151,8 +131,6 @@ async def _save(
         item.title = title
         item.summary = analysis.summary
         item.raw_text = raw_text
-        # A kept copy of the picture outlives a later read that found none, or
-        # only a link that expires (Instagram refused it, say).
         stored = thumbnails.path(item.id)
         if item.thumbnail_url == stored and (
             thumbnail_url is None or thumbnails.expires(thumbnail_url)
@@ -172,7 +150,6 @@ async def _save(
         item.file_key = file_key
         item.wiki_status = "pending"
 
-        # Replace any previous chunks (idempotent re-ingest).
         await session.execute(delete(ItemChunk).where(ItemChunk.item_id == claim.item_id))
         session.add_all(
             ItemChunk(item_id=claim.item_id, user_id=claim.user_id, ord=i, text=text, embedding=vec)
@@ -184,7 +161,6 @@ async def _save(
 
 
 async def _set_status(claim: _Claim, status: str, error: str) -> bool:
-    """Sets the status while the claim's generation is current."""
     async with get_sessionmaker()() as session:
         updated = await session.scalar(
             update(Item)
@@ -197,18 +173,11 @@ async def _set_status(claim: _Claim, status: str, error: str) -> bool:
 
 
 def _reason(exc: Exception) -> str:
-    """What a failed item says of its failure, which the app reads: the
-    error's name and its text. For a failure on the user's own key the text
-    is the sentence written for them, never the provider's answer, which can
-    repeat part of the key."""
     said = user_message(exc) if isinstance(exc, ProviderError) else str(exc)
     return f"{type(exc).__name__}: {said}"
 
 
 async def _failed(ctx: dict[str, Any], claim: _Claim, exc: Exception) -> str:
-    """Retries a transient failure later (raising Retry); marks the item
-    failed on anything else, or on the last try. "superseded" when a newer
-    generation owns the item by now: that job carries on, this one stops."""
     if is_transient(exc) and not last_try(ctx, exc):
         log.warning("ingest: transient error on try %s: %r", ctx.get("job_try", 1), exc)
         if not await _set_status(claim, "pending", f"retrying: {type(exc).__name__}"):
@@ -217,7 +186,6 @@ async def _failed(ctx: dict[str, Any], claim: _Claim, exc: Exception) -> str:
     if is_transient(exc):
         log.error("ingest: gave up after %s tries: %r", ctx.get("job_try", 1), exc)
     elif isinstance(exc, AccountRefusal):
-        # The month's limit, or the user's consent, doing what it is for.
         log.warning("ingest: not done: %s", type(exc).__name__)
     else:
         log.exception("ingest failed")
@@ -247,26 +215,12 @@ async def _synthesize_next(ctx: dict[str, Any], claim: _Claim) -> None:
 
 @job
 async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None = None) -> str:
-    """Full ingest pipeline for a single Item.
-
-    1. Claim it (processing).
-    2. Extract content via per-source extractor, within EXTRACT_TIMEOUT_S.
-    3. Analyze with Claude → title, summary, tags, lexical anchors. A link
-       to a PDF is read the way an upload is, and gets its thumbnail.
-    4. Chunk + embed combined text with Voyage.
-    5. Persist; mark ready. Transient failures retry, others mark failed.
-    6. Enqueue wiki-synthesis follow-up.
-    """
     claim = await _claim(uuid.UUID(item_id), generation)
     if claim is None:
         log.info("ingest: item %s is gone, settled or superseded", item_id)
         return "skipped"
 
     try:
-        # Voyage embeds the save last. Where it would refuse (no consent to the
-        # AI services, the month's allowance used up, a Voyage key of the
-        # user's that can't be read), say so before the page is fetched (by
-        # FxTwitter or Jina, sometimes) and the analysis paid for.
         await routing.voyage()
         extractor = get_extractor(claim.source)
         async with asyncio.timeout(get_settings().extract_timeout_s):
@@ -287,8 +241,6 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         if content.pdf is not None:
             thumbnail_url = await save_thumbnail(claim.item_id, content.pdf, "application/pdf")
         elif thumbnail_url and thumbnails.expires(thumbnail_url):
-            # Its link stops working within days: keep a copy, from the bytes
-            # the extractor read when it has them.
             data = _decoded(content.extra.get("image_b64"))
             thumbnail_url = await keep_picture(claim.item_id, thumbnail_url, data) or thumbnail_url
     except Exception as exc:
@@ -317,15 +269,6 @@ async def ingest_file(
     mime_type: str | None = None,
     generation: int | None = None,
 ) -> str:
-    """Vision-based ingest for an uploaded PDF or image.
-
-    Mirrors `ingest_item` (claim, retries, wiki kickoff) but bypasses the URL
-    extractor: the vision provider returns both the analysis and the extracted
-    text in one call. A thumbnail goes beside the file (app/thumbnails.py).
-    Once the item is saved the file is kept as its `file_key`; once it has
-    failed for good, both are deleted. `file_path` and `mime_type` come from
-    jobs an older API queued; newer ones find the upload on the item.
-    """
     claim = await _claim(uuid.UUID(item_id), generation)
     if claim is None:
         log.info("ingest_file: item %s is gone, settled or superseded", item_id)
@@ -336,7 +279,6 @@ async def ingest_file(
     mime = claim.upload_mime or mime_type or ""
 
     try:
-        # As in ingest_item: nothing is read or paid for a save Voyage would refuse.
         await routing.voyage()
         if claim.upload_key:
             data = await storage.get_storage().read(claim.upload_key)
@@ -358,7 +300,6 @@ async def ingest_file(
         thumbnail_url = await save_thumbnail(claim.item_id, data, mime)
     except Exception as exc:
         outcome = await _failed(ctx, claim, exc)
-        # A superseded job leaves the file to the newer one.
         if outcome == "failed":
             await _discard_upload(claim, file_path)
         return outcome
@@ -374,7 +315,6 @@ async def ingest_file(
         file_key=claim.upload_key,
     )
     if not saved:
-        # The newer job for this item reads the same upload.
         return "superseded"
     if file_path:
         # An older API's upload lives outside storage, so it isn't kept.
@@ -384,8 +324,6 @@ async def ingest_file(
 
 
 async def save_thumbnail(item_id: uuid.UUID, data: bytes, mime: str) -> str | None:
-    """Stores the file's thumbnail and returns its URL, or None when the
-    file can't be drawn."""
     jpeg = await thumbnails.draw(data, mime)
     if jpeg is None:
         return None
@@ -398,7 +336,6 @@ async def save_thumbnail(item_id: uuid.UUID, data: bytes, mime: str) -> str | No
 
 
 def _decoded(picture: str | None) -> bytes | None:
-    """An extractor's base64 picture, or None (then the link is fetched)."""
     try:
         return base64.b64decode(picture) if picture else None
     except ValueError:
@@ -406,10 +343,6 @@ def _decoded(picture: str | None) -> bytes | None:
 
 
 async def keep_picture(item_id: uuid.UUID, url: str, data: bytes | None = None) -> str | None:
-    """Stores a copy of a picture whose link expires (`thumbnails.expires`) as
-    the item's thumbnail and returns its URL: `data`, or what `url` answers.
-    None when it can't be fetched, drawn or stored; a picture isn't worth
-    failing a save over, and its link still works for a few days."""
     try:
         if data is None:
             async with webpage.public_client(

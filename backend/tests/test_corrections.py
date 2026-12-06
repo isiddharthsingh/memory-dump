@@ -1,7 +1,3 @@
-"""Corrections: what the user says a wiki page gets wrong, the rewrite that
-follows, and every later patch agreeing with them. Claude and Voyage are
-stubbed."""
-
 import uuid
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -94,7 +90,6 @@ def test_a_correction_is_kept_on_the_page_and_queues_its_rewrite(
     assert jobs == [
         ("correct_page", str(user_id), str(page_id), {"_job_id": f"correct:{correction['id']}"})
     ]
-    # The page says so wherever it is read.
     assert client.get("/v1/wiki/ramen", headers=auth).json()["corrections"] == [correction]
 
     assert (
@@ -127,7 +122,6 @@ def test_a_correction_is_kept_when_its_rewrite_cant_be_queued(
 
     monkeypatch.setattr(wiki_api, "enqueue", enqueue)
     resp = client.post("/v1/wiki/ramen/corrections", json={"text": "It closed."}, headers=auth)
-    # Not an error: the user would send it again, and the page keeps it anyway.
     assert resp.status_code == 200
     assert [c["text"] for c in _saved(db, page_id).corrections] == ["It closed."]
 
@@ -174,7 +168,6 @@ def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_
     async def correct(**kwargs: Any) -> str:
         drafted_from.append(kwargs)
         if len(drafted_from) == 1:
-            # Synthesis patches the page while Claude drafts this rewrite.
             with db.begin() as conn:
                 conn.execute(
                     update(TopicPage.__table__)
@@ -184,7 +177,7 @@ def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_
         return kwargs["body"] + " Corrected, see [[tokyo]]."
 
     monkeypatch.setattr(synthesize_ai, "correct_page", correct)
-    outcome = client.portal.call(correct_page, {}, str(user_id), str(page_id))  # type: ignore[union-attr]
+    outcome = client.portal.call(correct_page, {}, str(user_id), str(page_id))
     assert outcome == "rewritten"
     assert [d["body"] for d in drafted_from] == [
         f"Ichiran is open [item:{X}].",
@@ -221,9 +214,8 @@ def test_a_page_without_a_rewrite_stays_as_it_is(
         return None
 
     monkeypatch.setattr(synthesize_ai, "correct_page", refused)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert run(correct_page, {}, str(user_id), str(page_id)) == "kept"
-    # Nothing to agree with, someone else's page, a page that's gone.
     assert run(correct_page, {}, str(user_id), str(plain)) == "nothing"
     assert run(correct_page, {}, str(uuid.uuid4()), str(page_id)) == "gone"
     assert run(correct_page, {}, str(user_id), str(uuid.uuid4())) == "gone"
@@ -264,7 +256,6 @@ async def test_every_patch_of_a_page_reads_its_corrections(monkeypatch: pytest.M
         "- It closed in 2025.\n- It was in Shibuya.\n\n" in with_corrections
     )
     assert "corrections" not in without
-    # They ride with the page, so the item's cached block is the same either way.
     assert item_blocks[0] == item_blocks[1]
     assert "corrections" in calls[0]["system"]
 
@@ -302,8 +293,7 @@ def test_synthesis_patches_a_page_with_its_corrections(
 
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch)
-    outcome = client.portal.call(synthesize_topics, {}, str(item_id))  # type: ignore[union-attr]
+    outcome = client.portal.call(synthesize_topics, {}, str(item_id))
     assert outcome == "ok:ramen"
     assert [p["corrections"] for p in patched] == [["It closed."]]
-    # The patch leaves the corrections on the page.
     assert _saved(db, page_id).corrections == [correction]

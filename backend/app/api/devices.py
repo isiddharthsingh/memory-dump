@@ -25,9 +25,6 @@ async def register_device(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict[str, str]:
-    # push_token is unique globally — same physical device can only
-    # belong to one user at a time. On conflict (e.g. user A logged out and
-    # user B logged in on the same phone) we transfer ownership.
     stmt = (
         insert(Device)
         .values(
@@ -57,9 +54,6 @@ async def unregister_device(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> None:
-    """Stops pushes to this phone for this account: the app calls it as it
-    signs out, so the next person to use the phone isn't sent this account's
-    titles. Answers 204 whether or not the token was registered."""
     await session.execute(
         delete(Device).where(Device.user_id == current_user.id, Device.push_token == push_token)
     )

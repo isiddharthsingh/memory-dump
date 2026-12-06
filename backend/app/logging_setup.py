@@ -1,8 +1,3 @@
-"""One log format for everything the process writes: the app's own loggers
-(stdlib `logging`), structlog, uvicorn and arq. JSON lines by default
-(LOG_FORMAT=console for reading in a terminal), each carrying the request id,
-job, user and item bound in structlog's context vars."""
-
 from __future__ import annotations
 
 import logging
@@ -57,7 +52,6 @@ def configure_logging() -> None:
 
 
 def adopt(logger: logging.Logger) -> None:
-    """Sends a logger that set up its own handler through ours instead."""
     logger.handlers = []
     logger.propagate = True
 

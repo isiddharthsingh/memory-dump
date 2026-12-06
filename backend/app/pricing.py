@@ -1,11 +1,3 @@
-"""What a call cost, in USD, from its tokens and the provider's list price.
-
-The month's free allowance and a user's own spend limit are both counted in
-these dollars (app/ai/routing.py), so every model the app can call has a
-price here: one it doesn't know is priced like the dearest, never as free.
-OpenRouter says what it billed for each call, and that wins over the table.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -17,16 +9,11 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Price:
-    """USD per million tokens. A cache read costs `cache_read`; writing a
-    5-minute cache entry costs 1.25 times the input rate."""
-
     input: float
     output: float = 0.0
     cache_read: float | None = None
 
 
-# List prices checked 2026-11-19 against OpenRouter's public model list, which
-# carries each provider's own price, and Voyage's pricing page.
 _ANTHROPIC = {
     "claude-fable-5-2": Price(8, 40, 0.20),
     "claude-fable-5-1": Price(10, 50, 0.25),
@@ -58,7 +45,6 @@ _GEMINI = {
     "gemini-3.5-flash-lite": Price(0.30, 2.50, 0.03),
     "gemini-3.1-pro-preview": Price(2, 12, 0.20),
 }
-# What a call costs when OpenRouter's answer doesn't say.
 _OPENROUTER = {
     "anthropic/claude-opus-5.5": Price(4, 20, 0.20),
     "anthropic/claude-sonnet-5.5": Price(2, 10, 0.10),
@@ -68,7 +54,6 @@ _OPENROUTER = {
     "google/gemini-3.8-flash": Price(0.825, 4.125, 0.0825),
     "google/gemini-3.5-flash-lite": Price(0.30, 2.50, 0.03),
 }
-# Embedding and reranking are priced per token read; there is no output.
 _VOYAGE = {
     "voyage-3-large": Price(0.18),
     "voyage-3.5": Price(0.06),
@@ -84,7 +69,6 @@ _TABLES = {
     "openrouter": _OPENROUTER,
     "voyage": _VOYAGE,
 }
-# A model no table knows costs what the dearest one does.
 _UNKNOWN = {"voyage": Price(0.18)}
 _DEAREST = Price(10, 50, 1)
 # Bedrock's in-region endpoint charges a tenth more than Anthropic's list.
@@ -95,8 +79,6 @@ _warned: set[tuple[str, str]] = set()
 
 
 def price(provider: str, model: str) -> Price:
-    """The model's price: its own row, or the row its id starts with, so a
-    dated snapshot ("claude-haiku-4-5-20251001") is priced like its family."""
     table = _TABLES.get(provider, {})
     name = model.split("anthropic.", 1)[-1] if provider == "bedrock" else model
     found = table.get(name)
@@ -129,8 +111,6 @@ def cost(
     cache_write_tokens: int = 0,
     billed: float | None = None,
 ) -> Decimal:
-    """What the call cost: `billed` when the provider said, else its tokens
-    at the list price."""
     if billed is not None:
         return Decimal(str(billed))
     p = price(provider, model)

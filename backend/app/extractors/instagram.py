@@ -9,23 +9,9 @@ from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
 
 class InstagramExtractor:
-    """A reel, or any post with a video, is read by app/extractors/reel.py:
-    its caption, frames taken through it and a transcript of what is said, so
-    the analysis sees the video and not just its cover.
-
-    Anything else (a photo, or a video Instagram won't hand over) is read
-    from the post's page, as Instagram has no clean unauth API:
-    1. Fetch the URL and pull og:image / og:title / og:description metadata.
-    2. If we got an og:image, download it as base64 so the analyzer can
-       send it to Claude vision and produce a textual description.
-    3. Combine the share-text (often contains the caption when sharing
-       from the IG app) with the vision description and metadata.
-    """
-
     source = "instagram"
 
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
-        # Two thirds of the extraction's time, leaving the rest for the post's page.
         found = await reel.fetch(url, get_settings().extract_timeout_s * 2 / 3)
         if found is None:
             return await self._from_page(url, share_text)
@@ -90,8 +76,6 @@ class InstagramExtractor:
 
 
 async def page_picture(url: str) -> tuple[str, bytes] | None:
-    """The picture a post's page shows now, its link and its bytes: for a
-    save whose own link to it has expired (app/workers/keep_pictures.py)."""
     content = await InstagramExtractor()._from_page(url, None)
     picture = content.extra.get("image_b64")
     if not content.thumbnail_url or not picture:
@@ -100,8 +84,6 @@ async def page_picture(url: str) -> tuple[str, bytes] | None:
 
 
 def _from_reel(found: reel.Reel, share_text: str | None) -> ExtractedContent:
-    """Sections in the `Key:` layout the app's reader parses; the frames go to
-    the analysis, which sees the video through them."""
     handle = f"@{found.handle}" if found.handle else None
     by = found.author or handle
     author = f"{found.author} ({handle})" if found.author and handle else by

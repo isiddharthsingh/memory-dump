@@ -1,6 +1,3 @@
-"""This Week: the weekly page app/workers/brief.py writes about the user's
-saves."""
-
 from __future__ import annotations
 
 from typing import Annotated
@@ -25,8 +22,6 @@ async def latest_brief(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> Response:
-    """The caller's newest brief, with every item it names that still exists;
-    404 before the first is written."""
     brief = await session.scalar(
         select(Brief)
         .where(Brief.user_id == current_user.id)
@@ -46,8 +41,6 @@ async def latest_brief(
             )
         ).scalars()
     )
-    # A save deleted since the brief was written is taken out here too, what
-    # its sentences said with it, before forget_item has got to the brief.
     alive = {item.id for item in items}
     gone = {str(item_id).lower() for item_id in named if item_id not in alive}
     if gone:

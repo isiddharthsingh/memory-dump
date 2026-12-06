@@ -11,27 +11,17 @@ from app.db.models import User
 from app.db.session import get_session
 from app.deps import get_current_user
 
-# Each search embeds the query and reranks with Voyage.
 _search_rate_limit = rate_limit("search", "rate_limit_search_per_hour")
 
 router = APIRouter(prefix="/search", tags=["search"], dependencies=[Depends(_search_rate_limit)])
 
-# Rerank score a semantic-only match needs to be listed. With rerank-2.5 on a
-# real library, the closest chunks to nonsense or off-topic queries scored
-# 0.30–0.48, and on-topic queries' top chunks 0.50–0.93.
 _MIN_SCORE = 0.5
 
 
-# Item chunks are embedded as labeled blocks ("Title: …", "Tags: …", see
-# workers/ingest.py). The title is already shown next to the snippet and the
-# anchor lists are for retrieval only, so drop those blocks and strip the
-# remaining labels.
 _LABEL_RE = re.compile(
     r"^(Title|Tags|People|Handles|Brands|URL|Channel|Summary|Body|Transcript|Description|User note):\s*"
 )
 _DROP_LABELS = {"Title", "Tags", "People", "Handles", "Brands", "URL", "Channel"}
-# Wiki chunks are markdown: headings repeat the title, and the citation /
-# wikilink tokens and emphasis markers are syntax, not text.
 _HEADING_RE = re.compile(r"(?m)^#{1,6}\s.*$")
 _ITEM_MARKER_RE = re.compile(r"\s*\[item:[^\]]+\]")
 _WIKILINK_RE = re.compile(r"\[\[([^\]]+)\]\]")

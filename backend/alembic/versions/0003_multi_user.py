@@ -3,10 +3,6 @@
 Revision ID: 0003_multi_user
 Revises: 0002_devices
 Create Date: 2026-05-24
-
-Fresh-start migration: drops any existing items, item_chunks, topic_pages,
-topic_page_chunks, and devices before adding the NOT NULL user_id column.
-Bring your own backfill if you ever want to keep data through this point.
 """
 
 from collections.abc import Sequence
@@ -23,7 +19,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # CITEXT for case-insensitive email comparisons.
     op.execute('CREATE EXTENSION IF NOT EXISTS "citext"')
 
     op.create_table(
@@ -73,10 +68,6 @@ def upgrade() -> None:
     )
     op.create_index("ix_refresh_tokens_user_id", "refresh_tokens", ["user_id"])
 
-    # Fresh-start wipe: all existing rows must go before we add NOT NULL
-    # user_id (we have no way to attribute them to a user). The dependent
-    # tables are listed first so CASCADE isn't needed, but TRUNCATE ...
-    # CASCADE catches any FKs we might have missed.
     op.execute(
         "TRUNCATE topic_page_chunks, topic_pages, item_chunks, items, devices RESTART IDENTITY CASCADE"
     )
@@ -114,7 +105,6 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_topic_pages_user_id", "topic_pages", ["user_id"])
-    # Replace the global slug-unique constraint with (user_id, slug).
     op.drop_constraint("topic_pages_slug_key", "topic_pages", type_="unique")
     op.create_unique_constraint("uq_topic_pages_user_slug", "topic_pages", ["user_id", "slug"])
 

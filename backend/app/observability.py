@@ -1,7 +1,3 @@
-"""What wraps every request: its id, its access log line and metrics
-(`RequestContext`), a cap on its body (`BodyLimit`), and the oldest app build
-served (`MinAppBuild`). Plus Sentry, for the API and the worker."""
-
 from __future__ import annotations
 
 import re
@@ -38,19 +34,12 @@ def init_sentry(component: str) -> None:
         server_name=component,
         integrations=integrations,
         send_default_pii=False,
-        # Neither a frame's variables nor a request's body: either can hold a
-        # user's own API key (PUT /ai/keys, routing.Route) or what they saved.
         include_local_variables=False,
         max_request_body_size="never",
     )
 
 
 class RequestContext:
-    """Gives each request an id (the client's X-Request-ID when it sent a
-    sane one), binds it to every log line written while answering, returns
-    it in X-Request-ID, and logs and counts the request by route template
-    (never the raw path, whose ids would make every request its own series)."""
-
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
@@ -137,12 +126,6 @@ def _too_large(limit: int) -> JSONResponse:
 
 
 class MinAppBuild:
-    """Answers 426 to app builds older than MIN_APP_BUILD, which the app
-    shows as "update the app". Builds send X-App-Build; builds from before
-    the /v1 prefix send nothing and only call unversioned routes, so with a
-    minimum set those are refused too. Health, metrics, docs and SuperTokens'
-    /auth routes stay open."""
-
     OPEN = (
         "/healthz",
         "/livez",

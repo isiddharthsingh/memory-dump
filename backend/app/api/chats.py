@@ -1,6 +1,3 @@
-"""Ask history. The app saves the whole chat after each question and answer;
-History lists summaries and opens one chat at a time."""
-
 import uuid
 from typing import Annotated
 
@@ -27,7 +24,6 @@ async def list_chats(
         uuid.UUID | None, Query(description="Id of the last chat of the previous page")
     ] = None,
 ) -> list[ChatSummary]:
-    # Only the questions, so History doesn't download every answer.
     questions = func.jsonb_path_query_array(
         Chat.turns, literal_column("'$[*].question'"), type_=JSONB
     )
@@ -70,15 +66,12 @@ async def save_chat(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ChatSummary:
-    """Saves the whole chat. With `version`, only over that version: another
-    device's save in between gets 409, and the app merges and saves again."""
     values = insert(Chat).values(
         id=chat_id,
         user_id=current_user.id,
         turns=[t.model_dump(mode="json") for t in body.turns],
         version=1,
     )
-    # Never overwrite another user's chat that happens to have this id.
     only = Chat.user_id == current_user.id
     if body.version is not None:
         only = only & (Chat.version == body.version)

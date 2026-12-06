@@ -1,16 +1,3 @@
-"""Where uploaded files are kept, with their thumbnails (app/thumbnails.py).
-
-STORAGE_BACKEND=local keeps them under UPLOADS_DIR, a volume the api and worker
-containers must share, so both run on one host. STORAGE_BACKEND=s3 keeps them
-in an S3-compatible bucket (the compose stack's SeaweedFS, S3, R2, MinIO), so
-they needn't. Every key starts with its item's id. The worker keeps an image or
-PDF once it has the text out of it, and deletes it when processing fails; the
-API deletes an item's files with the item. Whatever is left behind (an upload
-whose row never landed, the files of a deleted account, a delete that couldn't
-reach storage) the reconciler sweeps once it is ABANDONED_AFTER_S old and its
-item is gone, so the bucket must hold nothing else.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -25,7 +12,6 @@ import anyio
 
 from app.config import get_settings
 
-# A file is saved before its item's row is committed: give it this long.
 ABANDONED_AFTER_S = 3600
 
 
@@ -44,8 +30,6 @@ class LocalStorage:
         self.root = anyio.Path(root)
 
     def _path(self, key: str) -> anyio.Path:
-        # Keys are generated from item ids, never from client input; this keeps
-        # a bad one from leaving the directory anyway.
         if "/" in key or key.startswith("."):
             raise ValueError(f"bad storage key: {key!r}")
         return self.root / key
@@ -57,7 +41,6 @@ class LocalStorage:
                 await f.write(chunk)
 
     async def read(self, key: str) -> bytes:
-        """Raises FileNotFoundError when there's no such file."""
         return await self._path(key).read_bytes()
 
     async def delete(self, key: str) -> None:
@@ -73,14 +56,11 @@ class LocalStorage:
 
 
 class S3Storage:
-    """boto3 is synchronous, so each call runs in a thread."""
-
     def __init__(self, bucket: str, client: Any) -> None:
         self.bucket = bucket
         self.client = client
 
     async def save(self, key: str, chunks: AsyncIterator[bytes]) -> None:
-        # Spooled to disk past 8 MB, then sent as a multipart upload when big.
         with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as buf:
             async for chunk in chunks:
                 await asyncio.to_thread(buf.write, chunk)
@@ -88,8 +68,6 @@ class S3Storage:
             await asyncio.to_thread(self.client.upload_fileobj, buf, self.bucket, key)
 
     async def read(self, key: str) -> bytes:
-        """Raises FileNotFoundError when there's no such object."""
-
         def get() -> bytes:
             try:
                 obj = self.client.get_object(Bucket=self.bucket, Key=key)

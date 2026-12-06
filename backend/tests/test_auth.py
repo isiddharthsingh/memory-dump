@@ -1,11 +1,3 @@
-"""Auth-flow integration tests.
-
-These hit the real Postgres, Redis and SuperTokens core via TestClient; run
-them with `docker compose exec api pytest tests/test_auth.py`. Each test uses a
-fresh random email so collisions across runs are impossible. Requests send
-`st-auth-mode: header` like the app, so tokens come back in response headers.
-"""
-
 from collections.abc import Iterator
 
 import pytest
@@ -166,7 +158,6 @@ def test_profile_edit_refuses_a_bad_name_or_phone(client: TestClient, body: dict
     resp = client.patch("/auth/me", json=body, headers=_bearer(access))
     assert resp.status_code == 422, resp.text
     assert isinstance(resp.json()["detail"], str)
-    # Neither field changed, the good one beside a bad one included.
     me = _me(client, access)
     assert (me["display_name"], me["phone"]) == ("Tester", "+14155550132")
     client.delete("/auth/me", headers=_bearer(access))

@@ -1,8 +1,3 @@
-"""Hybrid retrieval: BM25 (tsvector) + dense (pgvector) → RRF → Voyage rerank.
-
-Returns ranked Item + (optionally) topic-page chunks for the Ask pipeline.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +16,6 @@ log = logging.getLogger(__name__)
 
 CandidateKind = Literal["item", "topic_page"]
 
-# The values of `items.source`.
 SOURCES = ("youtube", "twitter", "instagram", "reddit", "web", "pdf", "image")
 
 
@@ -29,40 +23,29 @@ SOURCES = ("youtube", "twitter", "instagram", "reddit", "web", "pdf", "image")
 class Candidate:
     kind: CandidateKind
     chunk_id: uuid.UUID
-    parent_id: uuid.UUID  # item.id or topic_page.id
+    parent_id: uuid.UUID
     ord: int
     text: str
     title: str | None
-    url: str | None  # for items
-    slug: str | None  # for topic pages
+    url: str | None
+    slug: str | None
     score: float = 0.0
-    source: str | None = None  # for items
-    # When the item was saved, or the page last updated.
+    source: str | None = None
     at: datetime | None = None
 
 
 @dataclass(frozen=True)
 class Scope:
-    """Searches only these items' and pages' chunks (an Ask about one item or
-    one wiki page and its sources)."""
-
     item_ids: tuple[uuid.UUID, ...] = ()
     page_ids: tuple[uuid.UUID, ...] = ()
 
     @property
     def one_item(self) -> bool:
-        """An Ask about one item: it wants that item's best passages, however
-        many, so its searches don't cap the passages per item."""
         return not self.page_ids and len(self.item_ids) == 1
 
 
 @dataclass(frozen=True)
 class Filters:
-    """Which saved items a question is about: their source, their kind
-    (app/ai/analyze.py KINDS) and the days they were saved (days in `tz`, the
-    user's time zone, both ends included). Wiki pages aren't saved items, so
-    a search with any filter leaves them out."""
-
     source: str | None = None
     since: date | None = None
     until: date | None = None
@@ -74,9 +57,6 @@ class Filters:
 
 
 def _restrictions(scope: Scope | None, filters: Filters | None) -> tuple[str, str, dict[str, Any]]:
-    """SQL conditions on item chunks (`ic`, joined to `i`) and page chunks
-    (`tc`), and their parameters. Built per search, not as `:x IS NULL OR …`,
-    so Postgres plans each combination with what it actually filters on."""
     items: list[str] = []
     pages: list[str] = []
     params: dict[str, Any] = {}
@@ -124,11 +104,6 @@ def _candidate(row: Any) -> Candidate:
 
 
 def _rrf_merge(rankings: list[list[tuple[str, str]]], k: int = 60) -> dict[tuple[str, str], float]:
-    """Reciprocal Rank Fusion over multiple ranked lists.
-
-    Each ranking is a list of (kind, chunk_id_str). Returns
-    {(kind, chunk_id_str): rrf_score}.
-    """
     out: dict[tuple[str, str], float] = {}
     for ranking in rankings:
         for rank, key in enumerate(ranking):
@@ -219,10 +194,6 @@ async def _lexical_search(
     scope: Scope | None = None,
     filters: Filters | None = None,
 ) -> list[Candidate]:
-    # A chunk matches when its own text does (the chunk's `fts` column) or when
-    # its item or page as a whole does (`fts_doc`: title, tags, the lexical
-    # anchors). Both are stored tsvectors with GIN indexes, so each branch of
-    # the UNION is an index lookup instead of parsing every chunk per query.
     item_where, page_where, params = _restrictions(scope, filters)
     sql = text(
         f"""
@@ -288,16 +259,12 @@ async def _lexical_search(
 
 
 def _rerank_text(c: Candidate) -> str:
-    """What the reranker reads: the chunk under its item's or page's title, so
-    a passage deep in a long transcript still says what it belongs to. An
-    item's first chunk already starts with it."""
     if not c.title or c.text.startswith("Title:"):
         return c.text
     return f"{c.title}\n\n{c.text}"
 
 
 def _cap(chunks: list[Candidate], per_parent: int | None) -> list[Candidate]:
-    """At most `per_parent` chunks of any one item or page, best first."""
     if per_parent is None:
         return chunks
     taken: dict[tuple[str, uuid.UUID], int] = {}
@@ -323,20 +290,6 @@ async def hybrid_search(
     filters: Filters | None = None,
     per_parent: int | None = None,
 ) -> list[Candidate]:
-    """Run dense + lexical, fuse with RRF, optionally rerank, return top-N.
-
-    All hits are scoped to `user_id` — items + topic-page chunks owned by
-    other users are never considered. `scope` narrows them to some items and
-    pages, `filters` to items by source and date, and `per_parent` keeps at
-    most that many chunks of one item or page, so a long transcript can't
-    fill every slot.
-
-    With `min_score`, a chunk found only by the dense search is dropped
-    unless its rerank score reaches it: nearest neighbours exist even for a
-    query that matches nothing. Keyword matches are kept whatever their score.
-    """
-    # The keyword search doesn't need the embedding, so it runs while Voyage
-    # embeds the query.
     embedded, lexical = await asyncio.gather(
         embed_query(query),
         _lexical_search(session, query, candidate_limit, user_id, scope, filters),
@@ -346,14 +299,11 @@ async def hybrid_search(
         raise lexical
     qv: list[float] | None = None
     if isinstance(embedded, BaseException):
-        # Without the query's embedding, keyword search still answers.
         log.warning("query embedding failed, searching by keyword only", exc_info=embedded)
     else:
         qv = embedded
 
     dense = await _dense_search(session, qv, candidate_limit, user_id, scope, filters) if qv else []
-    # Done with the database: don't hold a pooled connection (or the SET
-    # LOCALs above) while Voyage reranks and Claude answers.
     await session.commit()
 
     by_key: dict[tuple[str, str], Candidate] = {}
@@ -382,8 +332,6 @@ async def hybrid_search(
     keyword = {(c.kind, str(c.chunk_id)) for c in lexical}
     try:
         rerank_input = [_rerank_text(c) for c in fused_candidates]
-        # With a cap, every candidate's score is wanted: the ones past
-        # `final_limit` fill the places of chunks the cap drops.
         top_k = len(fused_candidates) if per_parent is not None else final_limit
         rerank_result = await rerank(query, rerank_input, top_k=top_k)
         reranked = []
@@ -397,8 +345,6 @@ async def hybrid_search(
             ]
         return _cap(reranked, per_parent)[:final_limit]
     except Exception:
-        # Reranker is optional — fall back to RRF order. With no rerank scores
-        # to judge dense-only chunks by, `min_score` keeps keyword matches only.
         if min_score is not None:
             fused_candidates = [c for c in fused_candidates if (c.kind, str(c.chunk_id)) in keyword]
         return _cap(fused_candidates, per_parent)[:final_limit]

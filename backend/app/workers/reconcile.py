@@ -1,15 +1,3 @@
-"""Puts back what the queue lost, every 5 minutes (`requeue_stuck`), deletes
-stored files whose item is gone, hourly (`sweep_files`), and reports the
-queue's depth every minute (`observe_queue`).
-
-The API commits an item and then queues its job, so a crash in between, or
-Redis losing a queued job (a restart between AOF syncs, a flush), leaves an
-item that nothing will process. Ingest and synthesis jobs have ids made of the
-item and its generation (app/queue.py), and arq refuses a job whose id is
-still queued, deferred, running or holding its result, so queueing one again
-only ever adds what's missing.
-"""
-
 from __future__ import annotations
 
 import logging
@@ -30,11 +18,7 @@ from app.workers.jobs import JOB_TIMEOUT_S, job
 
 log = logging.getLogger(__name__)
 
-# A pending item untouched this long may have lost its job. Jobs deferred
-# for longer still exist, and queueing them again is refused.
 PENDING_AFTER = timedelta(minutes=10)
-# A job "processing" this long was cancelled at JOB_TIMEOUT_S, or its worker
-# died and nothing ran it again.
 PROCESSING_AFTER = timedelta(seconds=JOB_TIMEOUT_S + 300)
 WIKI_PENDING_AFTER = timedelta(minutes=30)
 # An upload queued by an API from before uploads were kept by key: its path
@@ -134,9 +118,6 @@ async def requeue_stuck(ctx: dict[str, Any]) -> str:
 
 @job
 async def sweep_files(ctx: dict[str, Any]) -> str:
-    """Deletes the stored files whose item is gone (app/storage.py says how
-    they get left behind). It lists every stored file, so it runs hourly
-    rather than with `requeue_stuck`."""
     return f"swept:{await _sweep_files()}"
 
 
@@ -158,7 +139,6 @@ async def _sweep_files() -> int:
 
 
 def _owner(key: str) -> uuid.UUID | None:
-    """The item a stored file belongs to: the id its key starts with."""
     try:
         return uuid.UUID(key.partition(".")[0])
     except ValueError:

@@ -18,7 +18,6 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    # Null for every existing account: consent is asked for, never assumed.
     op.add_column("users", sa.Column("ai_consent_at", sa.DateTime(timezone=True)))
 
 

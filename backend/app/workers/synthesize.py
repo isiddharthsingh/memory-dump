@@ -30,16 +30,13 @@ from app.workers.jobs import job, last_try, later
 
 log = logging.getLogger(__name__)
 
-# `[item:<id>]` and `[wiki:<slug>]` in an Ask answer, as the app reads them.
 _ANSWER_MARKER_RE = re.compile(r"\s*\[(item|wiki):([^\]]+)\]")
 
-# Times a job drafts a page again because another job changed it meanwhile.
 MAX_ROUNDS = 3
 
 
 class WikiBusy(Exception):
-    """The user's wiki stayed locked for 30 s, or kept changing under a draft.
-    The job runs again later."""
+    pass
 
 
 class _NotDeletedYet(Exception):
@@ -51,12 +48,6 @@ class _PageChanged(Exception):
 
 
 async def lock_wiki(session: AsyncSession, user_id: uuid.UUID) -> None:
-    """Holds the user's wiki until the transaction ends. Every writer of a
-    user's pages (synthesis, forget_item, compaction) writes under it, and only
-    from what it reads under it: the Claude calls come first, outside any
-    transaction, and the page's `version` is checked again here. So the lock
-    is held for a few queries, never for a Claude call. Waits up to 30 s, then
-    raises WikiBusy."""
     await session.execute(text("SET LOCAL lock_timeout = '30s'"))
     try:
         await session.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"wiki:{user_id}"))))
@@ -78,14 +69,12 @@ async def read_pages(user_id: uuid.UUID, slugs: list[str]) -> dict[str, TopicPag
 
 
 def correction_texts(page: TopicPage) -> list[str]:
-    """What the user said the page gets wrong, oldest first."""
     return [c["text"] for c in page.corrections or []]
 
 
 async def replace_chunks(
     session: AsyncSession, page: TopicPage, chunks_with_emb: list[tuple[str, list[float]]]
 ) -> None:
-    """Swaps a page's search chunks for freshly embedded ones."""
     await session.execute(delete(TopicPageChunk).where(TopicPageChunk.topic_page_id == page.id))
     for i, (chunk, vec) in enumerate(chunks_with_emb):
         session.add(
@@ -96,14 +85,11 @@ async def replace_chunks(
 
 
 def retry_or_give_up(ctx: dict[str, Any], exc: Exception, what: str) -> None:
-    """Raises Retry for a busy wiki or a transient failure, unless this is
-    the last try; then the caller records that it gave up."""
     busy = isinstance(exc, WikiBusy | _NotDeletedYet)
     if (busy or is_transient(exc)) and not last_try(ctx):
         log.warning("%s: retrying later: %r", what, exc)
         raise later(ctx, 15 if busy else 60, exc) from exc
     if isinstance(exc, AccountRefusal):
-        # The month's limit, or the user's consent, doing what it is for.
         log.warning("%s: not done: %s", what, type(exc).__name__)
         return
     log.error("%s: giving up: %r", what, exc, exc_info=exc)
@@ -111,8 +97,6 @@ def retry_or_give_up(ctx: dict[str, Any], exc: Exception, what: str) -> None:
 
 @dataclass(frozen=True)
 class _Source:
-    """What a page patch needs of an item."""
-
     item_id: uuid.UUID
     title: str
     summary: str | None
@@ -125,38 +109,21 @@ class _Snapshot(_Source):
     topics: list[str]
     tags: list[str]
     existing_slugs: list[str]
-    # Slugs other items hold that have no page yet.
     held_slugs: list[str]
 
 
-# What a draft was written from: the page's version (None for no page) and
-# the other item that held its slug (None when none did).
 _Basis = tuple[int | None, uuid.UUID | None]
 
 
 @dataclass(frozen=True)
 class _Draft:
     basis: _Basis
-    # None for a slug this item only holds: no page and no other item to join.
     page: PatchedPage | None
     chunks: list[tuple[str, list[float]]]
 
 
 @job
 async def synthesize_topics(ctx: dict[str, Any], item_id: str) -> str:
-    """Fold a freshly-ingested item into AI-maintained topic pages.
-
-    All page reads/writes are scoped to `item.user_id` so wiki synthesis
-    only ever touches the owner's pages. Claude drafts each page from a copy
-    read without any lock; the drafts are written together in one short
-    transaction under the wiki lock, and only if none of the pages or holds
-    changed since. A page that did is drafted again on top of the new copy. A
-    failed try writes nothing, so a retry starts clean.
-
-    A slug with no page doesn't get one for a single item: the item holds it
-    (`items.held_topics`), and the page is written once a second item
-    proposes the same slug, from both items, earlier one first.
-    """
     item_uuid = uuid.UUID(item_id)
     try:
         return await _synthesize(item_uuid)
@@ -188,8 +155,6 @@ async def _synthesize(item_id: uuid.UUID) -> str:
     for _ in range(MAX_ROUNDS):
         pages = await read_pages(snap.user_id, proposed.slugs)
         holders = await _read_holders(snap, proposed.slugs)
-        # Link targets: pages, and the slugs this item is about to give pages.
-        # One list for all of them, so the item's prompt block caches.
         related = list(
             dict.fromkeys(
                 [*snap.existing_slugs, *(s for s in proposed.slugs if s in pages or s in holders)]
@@ -215,16 +180,11 @@ async def _draft(
     basis: _Basis,
     related: list[str],
 ) -> _Draft:
-    # A stub (a link's `_pending_` page) has no sources yet, so it counts as
-    # no page: one item alone only holds its slug.
     if (page is None or not page.source_item_ids) and holder is None:
         return _Draft(basis, None, [])
     body, title = (page.body_md, page.title) if page else ("", None)
     corrections = correction_texts(page) if page else []
-    # The patched page is embedded last: not paid for when Voyage would refuse it.
     await routing.voyage()
-    # The item that held the slug goes in first, so the page takes the items
-    # in the order they were saved; this item's patch always runs.
     for source in (holder, snap):
         if source is None:
             continue
@@ -272,7 +232,6 @@ async def _snapshot(item_id: uuid.UUID) -> _Snapshot | None:
 async def _held(
     session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID
 ) -> dict[uuid.UUID, list[str]]:
-    """The slugs each of the user's other ready items holds, earliest item first."""
     rows = await session.execute(
         select(Item.id, Item.held_topics)
         .where(
@@ -287,7 +246,6 @@ async def _held(
 
 
 def _holders(held: dict[uuid.UUID, list[str]]) -> dict[str, uuid.UUID]:
-    """Each held slug and the earliest item holding it."""
     holders: dict[str, uuid.UUID] = {}
     for item_id, slugs in held.items():
         for slug in slugs:
@@ -296,7 +254,6 @@ def _holders(held: dict[uuid.UUID, list[str]]) -> dict[str, uuid.UUID]:
 
 
 async def _read_holders(snap: _Snapshot, slugs: list[str]) -> dict[str, _Source]:
-    """The other item holding each of `slugs`, for those another item holds."""
     async with get_sessionmaker()() as session:
         holders = {
             slug: id_
@@ -313,13 +270,8 @@ async def _read_holders(snap: _Snapshot, slugs: list[str]) -> dict[str, _Source]
 
 
 async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Draft]) -> str | None:
-    """Writes every draft and the item's holds, or nothing: "deleted" when the
-    item went while Claude wrote, None when a page or a hold changed since its
-    draft."""
     async with get_sessionmaker()() as session:
         await lock_wiki(session, snap.user_id)
-        # A delete after this check is cleaned up by forget_item, which waits
-        # for the lock.
         if await session.scalar(select(Item.id).where(Item.id == snap.item_id)) is None:
             log.info("synthesize: item %s was deleted", snap.item_id)
             return "deleted"
@@ -383,8 +335,6 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
 
             await replace_chunks(session, page, drafts[slug].chunks)
 
-            # Create stubs for any wikilink targets that don't exist yet, so
-            # links resolve cleanly in the UI.
             for backlink_slug in patched.backlinks:
                 if backlink_slug in written or backlink_slug in existing:
                     continue
@@ -403,7 +353,6 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
                 )
                 existing.add(backlink_slug)
 
-        # The earlier items whose slugs now have pages stop holding them.
         for holder, taken in joined.items():
             await session.execute(
                 update(Item)
@@ -424,7 +373,6 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
 
 
 def _wiki_status_stmt(item_id: uuid.UUID, status: str) -> Any:
-    # Keeps updated_at: the item itself didn't change for the app.
     return (
         update(Item)
         .where(Item.id == item_id)
@@ -440,18 +388,6 @@ async def _set_wiki_status(item_id: uuid.UUID, status: str) -> None:
 
 @job
 async def forget_item(ctx: dict[str, Any], user_id: str, item_id: str) -> str:
-    """Removes a deleted item from its owner's wiki, Ask history and briefs.
-
-    Pages only it supported go at once, with the source cards that cite them,
-    and the item leaves every This Week brief that names it.
-    Then Claude rewrites each page that cites it or links to a page that's
-    gone, drafting from a copy outside any transaction and writing under the
-    wiki lock if the page hasn't changed since, and stub pages nothing links
-    to any more are deleted. Safe to run again: every step looks at what is
-    still there, so a retry picks up where the last try stopped. When it gives
-    up, the nightly compact_user finds the item still cited and queues it
-    again.
-    """
     try:
         return await _forget(uuid.UUID(user_id), uuid.UUID(item_id))
     except Exception as exc:
@@ -465,7 +401,6 @@ async def _forget(user_id: uuid.UUID, item_id: uuid.UUID) -> str:
     structlog.contextvars.bind_contextvars(item_id=str(item_id), user_id=str(user_id))
 
     async with Session() as session:
-        # The API queues this before it deletes, so wait for the delete to land.
         if await session.get(Item, item_id) is not None:
             raise _NotDeletedYet(str(item_id))
         await lock_wiki(session, user_id)
@@ -503,7 +438,6 @@ async def _forget(user_id: uuid.UUID, item_id: uuid.UUID) -> str:
             .scalars()
             .all()
         )
-        # Stubs (pages no item filled in) that no page links to any more.
         linked = {s for p in pages for s in WIKILINK_RE.findall(p.body_md) if s != p.slug}
         stubs = [p.slug for p in pages if not p.source_item_ids and p.slug not in linked]
         if stubs:
@@ -525,9 +459,6 @@ async def _forget(user_id: uuid.UUID, item_id: uuid.UUID) -> str:
 
 
 async def _forget_in_page(user_id: uuid.UUID, item_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
-    """Rewrites one page without the item. Returns its slug once written,
-    None when there was nothing to do; raises _PageChanged when the page
-    changed under the draft."""
     Session = get_sessionmaker()
     async with Session() as session:
         page = await session.get(TopicPage, page_id)
@@ -563,8 +494,6 @@ async def _forget_in_page(user_id: uuid.UUID, item_id: uuid.UUID, page_id: uuid.
 
 
 def _needs_forgetting(body: str, cite: str, alive: set[str]) -> set[str] | None:
-    """The links to deleted pages in a page that has those or cites the item,
-    or None when there's nothing on it to forget."""
     gone = set(WIKILINK_RE.findall(body)) - alive
     return gone if gone or cite in body.lower() else None
 
@@ -572,8 +501,6 @@ def _needs_forgetting(body: str, cite: str, alive: set[str]) -> set[str] | None:
 async def _drop_pages_of(
     session: AsyncSession, user_id: uuid.UUID, item_id: uuid.UUID
 ) -> list[str]:
-    """Deletes the pages only this item supported and takes it off the other
-    pages' sources. Returns the deleted slugs."""
     query = (
         select(TopicPage)
         .where(TopicPage.user_id == user_id)
@@ -592,9 +519,6 @@ async def _drop_pages_of(
 async def _scrub_chats(
     session: AsyncSession, user_id: uuid.UUID, items: set[str], slugs: set[str]
 ) -> None:
-    """Takes deleted items and wiki pages out of saved Ask answers: their
-    source cards and their `[item:…]` / `[wiki:…]` markers. A chat keeps its
-    place in History, since `updated_at` doesn't change."""
     turns_text = Chat.turns.cast(Text)
     mentions = [turns_text.contains(ref, autoescape=True) for ref in items | slugs]
     query = select(Chat).where(Chat.user_id == user_id).where(or_(*mentions)).with_for_update()

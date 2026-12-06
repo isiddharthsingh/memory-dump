@@ -1,6 +1,3 @@
-"""The circuit breaker app/ai/clients.py keeps for each of the server's
-providers."""
-
 from __future__ import annotations
 
 import logging
@@ -12,10 +9,6 @@ log = logging.getLogger(__name__)
 
 
 class Breaker:
-    """Stops calling a provider for COOLDOWN_S after THRESHOLD transient
-    failures in a row. After the cooldown calls go through again; the next
-    failure opens it at once, the next success closes it."""
-
     THRESHOLD = 5
     COOLDOWN_S = 30.0
 

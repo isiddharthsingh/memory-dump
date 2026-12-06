@@ -1,12 +1,3 @@
-"""The providers a user can bring their own key for, and each one's models.
-
-The app calls a model for three jobs, each set by one of the server's own
-models (app/config.py): reading a save ("analysis", the fast cheap one),
-writing the wiki ("synthesis"), and answering ("ask", the best one). A
-provider lists the models offered for those jobs and which one each job uses
-until the user picks another. Every model here has a price in app/pricing.py.
-"""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -26,12 +17,10 @@ class Model:
 class Provider:
     id: str
     name: str
-    # What a key looks like, and where to make one.
     placeholder: str
     help: str
     models: tuple[Model, ...]
     defaults: dict[Role, str]
-    # Its key belongs to an AWS region.
     region: bool = False
 
 
@@ -122,9 +111,6 @@ PROVIDERS: dict[str, Provider] = {
 
 DEFAULT_REGION = "us-east-1"
 
-# Voyage embeds and reranks for every account, whichever provider's models it
-# uses, so its key is saved beside a provider's and never takes its place:
-# it has no models to pick and is never the provider in use.
 VOYAGE = Provider(
     id="voyage",
     name="Voyage",
@@ -141,8 +127,6 @@ def name(provider: str) -> str:
 
 
 def chosen(provider: str, picked: dict[str, dict[str, str]] | None) -> dict[Role, str]:
-    """The model each job uses on `provider`: the user's pick while the
-    provider still offers it, else the default."""
     known = PROVIDERS[provider]
     offered = {m.id for m in known.models}
     mine = (picked or {}).get(provider) or {}

@@ -1,6 +1,3 @@
-"""Ask follow-ups, query planning and scoped questions. Claude and Voyage are
-stubbed; the scoped searches run against Postgres."""
-
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
@@ -51,8 +48,6 @@ VEC = [0.1] * EMBED_DIM
 
 @pytest.fixture
 def voyage(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every chunk is as near the query as any other; rerank keeps the order."""
-
     async def embed(query: str) -> list[float]:
         return VEC
 
@@ -66,8 +61,6 @@ def voyage(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class Claude:
-    """Stands in for the planner and the answer, recording what each got."""
-
     def __init__(self, plan: dict[str, Any] | Exception) -> None:
         self.plan = plan
         self.planned: list[dict[str, Any]] = []
@@ -154,14 +147,11 @@ def _search(client: TestClient, user_id: uuid.UUID, **kwargs: Any) -> list[Candi
         async with get_sessionmaker()() as session:
             return await hybrid_search(session, "spice", user_id, final_limit=20, **kwargs)
 
-    return client.portal.call(run)  # type: ignore[union-attr]
+    return client.portal.call(run)
 
 
 def _cited(context: str) -> set[str]:
     return {m.group(2) for m in ask_module.CITATION_RE.finditer(context)}
-
-
-# Follow-ups
 
 
 def test_a_follow_up_sends_the_earlier_turns_as_messages(
@@ -174,7 +164,6 @@ def test_a_follow_up_sends_the_earlier_turns_as_messages(
     auth, user_id = account
     _item(db, user_id)
     history = [{"question": f"Question {n}?", "answer": f"Answer {n}."} for n in range(8)]
-    # A turn that failed has no answer to follow up on.
     history.append({"question": "Did this fail?", "answer": ""})
     resp = client.post(
         "/v1/ask/stream",
@@ -185,7 +174,6 @@ def test_a_follow_up_sends_the_earlier_turns_as_messages(
     assert "event: done" in resp.text
 
     sent = claude.asked[-1]
-    # The last six answered turns, oldest first, then the question with its context.
     expected: list[dict[str, str]] = []
     for n in range(2, 8):
         expected += [
@@ -195,11 +183,9 @@ def test_a_follow_up_sends_the_earlier_turns_as_messages(
     assert sent["messages"][:-1] == expected
     assert sent["messages"][-1]["role"] == "user"
     assert "Question: What did the second one say?" in claude.context
-    # The planner saw the conversation too.
     planned = claude.planned[-1]["messages"][0]["content"]
     assert "Question 7?" in planned and "Question 1?" not in planned
     assert planned.endswith("Latest question: What did the second one say?")
-    # The system prompt is too short to cache; effort is stated.
     assert sent["system"] == ask_module.ASK_SYSTEM
     assert sent["effort"] == "medium"
 
@@ -220,16 +206,12 @@ def test_history_is_optional_and_the_answer_says_today(
     assert claude.context.startswith(f"Today is {today} (UTC).")
 
 
-# Query planning
-
-
 class Searches(list[dict[str, Any]]):
     pass
 
 
 @pytest.fixture
 def searches(monkeypatch: pytest.MonkeyPatch) -> Searches:
-    """Records each search Ask makes; one with filters finds nothing."""
     calls = Searches()
     hit = Candidate(
         kind="item",
@@ -264,7 +246,7 @@ async def test_retrieval_searches_the_planned_query_and_drops_filters_that_find_
     monkeypatch.setattr(ask_module, "claude_json", fake.claude_json)
     history = [Turn("What did I save about wearables?", "Subvocal's glasses [item:x].")]
     chunks = await ask_module.retrieve(
-        None,  # type: ignore[arg-type]
+        None,
         "how much did they raise?",
         uuid.uuid4(),
         history=history,
@@ -275,12 +257,10 @@ async def test_retrieval_searches_the_planned_query_and_drops_filters_that_find_
     assert planned["job"] == "analysis"
     assert planned["effort"] == "low"
     assert "Today is 2026-10-30 (UTC)." in planned["messages"][0]["content"]
-    # Citation markers mean nothing to a search.
     assert "[item:x]" not in planned["messages"][0]["content"]
     assert [(s["query"], s["filters"]) for s in searches] == [
         (
             "Subvocal glasses funding",
-            # The dates came back the wrong way round.
             Filters(source="twitter", since=date(2026, 10, 28), until=date(2026, 10, 29)),
         ),
         ("Subvocal glasses funding", None),
@@ -302,11 +282,8 @@ async def test_without_a_usable_plan_the_question_is_searched_as_asked(
 ) -> None:
     fake = Claude(plan=plan)
     monkeypatch.setattr(ask_module, "claude_json", fake.claude_json)
-    await ask_module.retrieve(None, "Zig allocators?", uuid.uuid4())  # type: ignore[arg-type]
+    await ask_module.retrieve(None, "Zig allocators?", uuid.uuid4())
     assert [(s["query"], s["filters"]) for s in searches] == [("Zig allocators?", None)]
-
-
-# Scoped questions
 
 
 def test_an_item_scope_searches_only_that_item(
@@ -324,13 +301,11 @@ def test_an_item_scope_searches_only_that_item(
     found = _search(client, user_id, scope=Scope(item_ids=(asked,)))
     assert {c.parent_id for c in found} == {asked}
     assert len(found) == 4
-    # Unscoped, the same search finds the rest.
     assert len({c.parent_id for c in _search(client, user_id)}) == 3
 
     resp = client.post("/v1/ask", json={"question": "spice?", "item": str(asked)}, headers=auth)
     assert resp.status_code == 200
     assert _cited(claude.context) == {str(asked)}
-    # One item's passages aren't capped: all four fit.
     assert claude.context.count(f"[item:{asked}]") == 4
 
 
@@ -369,7 +344,6 @@ def test_filters_keep_items_by_source_and_save_day_and_leave_pages_out(
     assert parents(Filters(since=date(2026, 10, 30), until=date(2026, 10, 30))) == {article}
     assert parents(Filters(until=date(2026, 10, 29))) == {tweet}
     assert parents(Filters(source="youtube")) == set()
-    # Days are the user's: in New York both were saved on the evening of the 29th.
     new_york = ZoneInfo("America/New_York")
     october_29 = Filters(since=date(2026, 10, 29), until=date(2026, 10, 29), tz=new_york)
     assert parents(october_29) == {tweet, article}
@@ -394,7 +368,6 @@ def test_today_and_save_days_are_the_apps_time_zone(
     today = datetime.now(ZoneInfo("America/New_York")).date().isoformat()
     assert f"Today is {today} (America/New_York)." in claude.planned[-1]["messages"][0]["content"]
     assert claude.context.startswith(f"Today is {today} (America/New_York).")
-    # 02:00 UTC on the 30th is the evening of the 29th in New York.
     assert "saved 2026-10-29" in claude.context
 
 
@@ -445,9 +418,6 @@ def test_an_item_and_a_topic_together_are_a_422(
         assert client.post(path, json=body, headers=auth).status_code == 422
 
 
-# What the answer sees
-
-
 def _chunk(parent: uuid.UUID, n: int, title: str = "A title") -> Candidate:
     return Candidate(
         kind="item",
@@ -489,16 +459,13 @@ async def test_context_holds_at_most_two_chunks_of_one_item(
         async def commit(self) -> None:
             pass
 
-    hits = await hybrid_search(Session(), "q", uuid.uuid4(), final_limit=6, per_parent=2)  # type: ignore[arg-type]
+    hits = await hybrid_search(Session(), "q", uuid.uuid4(), final_limit=6, per_parent=2)
     assert [h.parent_id for h in hits] == [long, long, short, other]
-    # The reranker reads each chunk under its title, and scores them all so
-    # the ones past the cap can fill in.
     documents, top_k = reranked[0]
     assert documents[0] == "A title\n\nchunk 0"
     assert top_k == len(chunks)
 
-    # /search keeps every chunk of one item.
-    hits = await hybrid_search(Session(), "q", uuid.uuid4(), final_limit=6)  # type: ignore[arg-type]
+    hits = await hybrid_search(Session(), "q", uuid.uuid4(), final_limit=6)
     assert [h.parent_id for h in hits] == [long] * 5 + [short]
 
 

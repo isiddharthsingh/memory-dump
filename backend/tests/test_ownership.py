@@ -1,10 +1,3 @@
-"""Per-user data isolation.
-
-Two users each save items; neither can list, fetch, retry, delete, search,
-or ask their way into the other's data. Run via
-`docker compose exec api pytest tests/test_ownership.py`.
-"""
-
 import uuid
 from collections.abc import Iterator
 
@@ -69,8 +62,6 @@ def test_retry_404s_across_users(client: TestClient, two_users: tuple[dict, dict
 
 
 def test_retry_rejects_file_uploads(client: TestClient, two_users: tuple[dict, dict]) -> None:
-    # The worker deletes an upload once it's processed (or fails), so a
-    # retry would re-run the URL pipeline on a `file://` placeholder.
     a, _ = two_users
     png = bytes.fromhex(
         "89504e470d0a1a0a0000000d4948445200000001000000010806000000"

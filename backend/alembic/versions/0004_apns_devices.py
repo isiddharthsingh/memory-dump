@@ -3,9 +3,6 @@
 Revision ID: 0004_apns_devices
 Revises: 0003_multi_user
 Create Date: 2026-10-29
-
-Every existing row holds an Expo push token, which APNs cannot use, so the
-rows are deleted. The native app registers its APNs token on next launch.
 """
 
 from collections.abc import Sequence

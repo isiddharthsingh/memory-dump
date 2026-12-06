@@ -1,13 +1,3 @@
-"""The library as an Obsidian vault: one Markdown note per saved item and per
-wiki page.
-
-Pages keep their `[[slug]]` links, which Obsidian resolves by file name, so
-each page's file is its slug. An `[item:<id>]` citation becomes a numbered
-link to the item's note, numbered in the order the page first cites each
-item, as the app shows them. Frontmatter values are written as JSON, which is
-YAML, so no title or tag can break it.
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,8 +16,6 @@ _CITATION_RE = re.compile(r"[ \t]*\[item:([0-9a-fA-F-]{36})\]")
 
 
 def item_name(item_id: uuid.UUID, title: str | None) -> str:
-    """An item note's file name, without `.md`: its title as a slug, and the
-    start of its id so two items with one title stay apart."""
     return f"{slugify(title or '', max_length=60) or 'item'}-{str(item_id)[:8]}"
 
 
@@ -57,7 +45,6 @@ def _details(details: dict[str, Any]) -> list[str]:
 
 
 def item_note(item: Item, tz: tzinfo) -> tuple[str, str]:
-    """The item's path in the vault and its note."""
     title = item.title or item.url
     uploaded = item.url.startswith("file://")
     fields: dict[str, Any] = {
@@ -88,9 +75,6 @@ def item_note(item: Item, tz: tzinfo) -> tuple[str, str]:
 def page_note(
     page: TopicPage, items: Mapping[uuid.UUID, str | None], tz: tzinfo
 ) -> tuple[str, str]:
-    """The page's path in the vault and its note. `items` holds the title of
-    every item of the user's that is exported; a citation of any other item
-    (one deleted since) is dropped."""
     order: list[uuid.UUID] = []
 
     def cite(match: re.Match[str]) -> str:

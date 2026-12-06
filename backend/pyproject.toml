@@ -17,12 +17,10 @@ dependencies = [
     "arq>=0.26",
     "redis>=5.2",
     "httpx[http2]>=0.27",
-    # Its network backend checks linked pages' addresses (app/extractors/webpage.py).
     "httpcore>=1.0",
     "anthropic>=2.3",
     "voyageai>=0.3",
     "yt-dlp>=2024.12.13",
-    # Transcripts of Instagram reels (app/extractors/reel.py).
     "faster-whisper>=1.2",
     "youtube-transcript-api>=0.6.3",
     "trafilatura>=1.12",
@@ -31,15 +29,11 @@ dependencies = [
     "tenacity>=9.0",
     "structlog>=24.4",
     "supertokens-python>=0.31.4,<0.32",
-    # APNs provider tokens (app/notifications.py).
     "pyjwt[crypto]>=2.10",
-    # Uploads in an S3-compatible bucket (app/storage.py).
     "boto3>=1.35",
-    # Thumbnails of uploaded images and PDFs (app/thumbnails.py).
     "pillow>=11",
     "pypdfium2>=4.30",
     "prometheus-client>=0.21",
-    # 3.x drops options init_sentry passes (app/observability.py).
     "sentry-sdk>=2.19,<3",
 ]
 
@@ -64,7 +58,6 @@ select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "T20", "TID251"]
 ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
-# The one place that makes model clients: caps, breaker, spend, routing, usage.
 "app/ai/clients.py" = ["TID251"]
 "tests/**" = ["T20"]
 "evals/**" = ["T20"]
@@ -95,7 +88,6 @@ ignore = ["E501"]
 testpaths = ["tests"]
 addopts = "-ra"
 asyncio_mode = "auto"
-# Every async fixture here is per test, and gets that test's event loop.
 asyncio_default_fixture_loop_scope = "function"
 filterwarnings = [
     # trafilatura loads urllib3's optional SOCKS support for its own

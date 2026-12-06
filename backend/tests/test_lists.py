@@ -1,5 +1,3 @@
-"""Smart Lists: saved filters that fill themselves as the user saves."""
-
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -39,7 +37,6 @@ _START = datetime(2026, 11, 1, tzinfo=UTC)
 
 
 def _item(db: Any, user_id: uuid.UUID, title: str, n: int, **values: Any) -> str:
-    """An item saved `n` hours after _START, so their order is known."""
     item_id = uuid.uuid4()
     with db.begin() as conn:
         conn.execute(
@@ -64,10 +61,9 @@ def test_a_word_matches_the_text_or_a_tag(
 ) -> None:
     auth, user_id = account
     titled = _item(db, user_id, "Claude Code tips for big repos", 1)
-    # Stemmed like search: "hooks" finds "hook".
     summary = _item(db, user_id, "A video", 2, summary="How a Claude Code hook runs")
     tagged = _item(db, user_id, "Untitled", 3, tags=["system-design", "claude-code"])
-    _item(db, user_id, "Code that Claude wrote", 4)  # Not the phrase.
+    _item(db, user_id, "Code that Claude wrote", 4)
     _item(db, user_id, "Claude Code, still saving", 5, status="pending")
     by_person = _item(db, user_id, "An interview", 6, people=["Boris Cherny"])
 
@@ -77,21 +73,15 @@ def test_a_word_matches_the_text_or_a_tag(
         body = resp.json()
         return body["count"], [i["id"] for i in body["items"]]
 
-    # Newest first, three at most; the count is all of them.
     assert preview(words=["claude code"]) == (3, [tagged, summary, titled])
     assert preview(words=["Hooks"]) == (1, [summary])
-    # A tag is a slug: "System Design" is "system-design", and part of one counts.
     assert preview(words=["System Design"]) == (1, [tagged])
     assert preview(words=["design"]) == (1, [tagged])
-    # Whole parts of a slug only: "sign" is inside "design", but isn't one.
     assert preview(words=["sign"]) == (0, [])
     assert preview(words=["cherny"]) == (1, [by_person])
-    # Any word.
     assert preview(words=["cherny", "hooks"]) == (2, [by_person, summary])
     assert preview(words=["volcano"]) == (0, [])
-    # A word that is only stop words finds nothing rather than everything.
     assert preview(words=["the"]) == (0, [])
-    # No words: every ready item.
     assert preview()[0] == 5
 
 
@@ -146,20 +136,17 @@ def test_sources_kinds_and_done_narrow_a_list(
         assert "X-Item-Count" not in resp.headers
         return [i["id"] for i in resp.json()]
 
-    # The Library pages through a list like any filter, newest first.
     assert listed(list=ramen["id"]) == [video, reel]
     assert listed(list=ramen["id"], limit=1) == [video]
     assert listed(list=ramen["id"], before=video) == [reel]
     assert listed(list=ramen["id"], source="youtube") == [video]
     assert been not in listed(list=ramen["id"])
 
-    # It fills itself: a new save that matches is in it.
     newer = _item(db, user_id, "Ramen near work", 9, source="twitter")
     assert listed(list=ramen["id"])[0] == newer
     [mine] = client.get("/v1/lists", headers=auth).json()
     assert mine["count"] == 3
 
-    # Changed: now only Instagram places, done or not.
     changed = client.put(
         f"/v1/lists/{ramen['id']}",
         json={"name": "Places", **_filter(sources=["instagram"], kinds=["place"])},
@@ -221,7 +208,6 @@ def test_someone_elses_list_is_not_found(
         assert client.delete(f"/v1/lists/{lid}", headers=auth).status_code == 404
         resp = client.get("/v1/items", params={"list": lid}, headers=auth)
         assert resp.status_code == 404 and resp.json()["detail"] == "List not found"
-        # Their list counts their items only, and mine mine.
         preview = client.post("/v1/lists/preview", json=_filter(words=["ramen"]), headers=auth)
         assert [i["id"] for i in preview.json()["items"]] == [mine]
         assert client.get("/v1/lists", headers=stranger).json()[0]["count"] == 1

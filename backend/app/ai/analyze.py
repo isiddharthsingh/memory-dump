@@ -6,15 +6,10 @@ from typing import Any
 from app.ai.clients import claude_json
 from app.extractors.base import ExtractedContent, flatten
 
-# What a save is for. The Library lists items by it, and each kind has its
-# own details: a place's addresses, a recipe's ingredients and steps, a
-# product's price.
 KINDS = ("place", "recipe", "product", "media", "howto", "other")
 MAX_PLACES = 10
 MAX_STEPS = 12
 
-# The lines of a "Fill in" list that ask for the kind and its details, shared
-# by every prompt that analyses a save.
 KIND_RULES = """\
 - kind: what the user most likely saved it for, one of "place" (a restaurant, \
 café, bar, shop, hotel, sight, trail or anywhere else to go), "recipe" (a \
@@ -64,9 +59,8 @@ Fill in:
 Extract only what the item states. Do not invent.
 """
 
-MAX_TEXT_CHARS = 24_000  # ~6k tokens; leaves headroom for system + image
+MAX_TEXT_CHARS = 24_000
 
-# Asked only when there are frames, so other saves keep the system prompt's keys.
 FRAMES_NOTE = """The {count} images above are frames taken evenly through the \
 video. Also fill in "on_screen": the text the frames show that the \
 transcript doesn't say (names, @handles, titles, numbers, code, labels of \
@@ -111,7 +105,6 @@ def _object(properties: dict[str, Any]) -> dict[str, Any]:
 
 
 def schema(**extra: dict[str, Any]) -> dict[str, Any]:
-    """The JSON schema an analysis comes back in, plus `extra` string fields."""
     return _object(_FIELDS | extra)
 
 
@@ -124,9 +117,7 @@ class Analysis:
     handles: list[str]
     brands_products: list[str]
     topics: list[str]
-    # Text a video's frames show, kept with its raw text so search finds it.
     on_screen: str | None = None
-    # One of KINDS, and that kind's details (None when it has none).
     kind: str | None = None
     details: dict[str, Any] | None = None
 
@@ -142,9 +133,6 @@ def _truncate(text: str | None, limit: int = MAX_TEXT_CHARS) -> str:
 
 
 def read_kind(data: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
-    """The kind Claude chose and the details that kind keeps; whatever it
-    filled in for another kind is dropped."""
-
     def strs(key: str) -> list[str]:
         return [x.strip() for x in data.get(key) or [] if isinstance(x, str) and x.strip()]
 
@@ -153,7 +141,6 @@ def read_kind(data: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
         kind = "other"
     details: dict[str, Any] = {}
     if kind == "place":
-        # Each place once: the app tells a save's places apart by name and address.
         places = dict.fromkeys(
             (p["name"].strip(), str(p.get("address") or "").strip())
             for p in data.get("places") or []
@@ -173,8 +160,6 @@ def read_kind(data: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
 
 
 def parse(data: dict[str, Any], fallback_title: str | None) -> Analysis:
-    """An Analysis from the fields Claude filled in."""
-
     def strs(key: str) -> list[str]:
         return [x.strip() for x in data.get(key) or [] if x.strip()]
 
@@ -195,8 +180,6 @@ def parse(data: dict[str, Any], fallback_title: str | None) -> Analysis:
 async def classify(
     *, title: str | None, summary: str | None, raw_text: str | None, url: str, source: str
 ) -> tuple[str, dict[str, Any] | None]:
-    """The kind and details of an item analysed before kinds were kept, from
-    what is saved of it (app/workers/classify.py)."""
     prompt = (
         f"URL: {url}\n"
         f"Source: {source}\n"
@@ -255,8 +238,6 @@ async def analyze(
     user_blocks.append({"type": "text", "text": prompt})
 
     extra = {"on_screen": {"type": "string"}} if content.frames else {}
-    # A schema guarantees the fields: an answer missing them used to save the
-    # item without its summary, tags and the anchors proper-noun search needs.
     data = await claude_json(
         purpose="analyze",
         schema=schema(**extra),

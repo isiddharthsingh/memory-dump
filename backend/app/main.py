@@ -50,7 +50,6 @@ log = logging.getLogger(__name__)
 init_sentry("api")
 init_supertokens(get_settings())
 
-# The largest JSON body the app sends is a long saved chat.
 MAX_BODY_BYTES = 10 * 1024 * 1024
 
 
@@ -87,14 +86,11 @@ app.add_middleware(RequestContext)
 @app.get("/livez", tags=["meta"])
 @app.get("/healthz", tags=["meta"])
 async def livez() -> dict[str, str]:
-    """The process answers. Says nothing about what it depends on."""
     return {"status": "ok"}
 
 
 @app.get("/readyz", tags=["meta"])
 async def readyz() -> JSONResponse:
-    """Postgres and Redis answer within 2 s each; 503 naming the ones that
-    don't, so a load balancer stops sending requests here meanwhile."""
     failing = []
     try:
         async with asyncio.timeout(2), get_sessionmaker()() as session:
@@ -122,8 +118,6 @@ async def metrics(request: Request) -> Response:
 
 
 async def _upstream_failed(request: Request, exc: Exception) -> Response:
-    """Claude or Voyage failed under a request: 503 with Retry-After when
-    trying again later can work, 502 when it can't. Never their error text."""
     if is_transient(exc):
         wait = math.ceil(retry_after(exc) or 30)
         log.warning("upstream unavailable: %r", exc)
@@ -135,22 +129,14 @@ async def _upstream_failed(request: Request, exc: Exception) -> Response:
 
 
 async def _limit_reached(request: Request, exc: Exception) -> Response:
-    """The month's free allowance, or the user's own limit, is used up. The
-    sentence says which, and what to do about it."""
     return JSONResponse({"detail": user_message(exc)}, status_code=402)
 
 
 async def _consent_required(request: Request, exc: Exception) -> Response:
-    """The user hasn't agreed to their content going to the AI services, so
-    the request would need a call it may not make. The app asks first."""
     return JSONResponse({"detail": user_message(exc)}, status_code=403)
 
 
 async def _own_key_failed(request: Request, exc: Exception) -> Response:
-    """The provider of the user's own key failed under a request. One a
-    later try can get past is answered like any provider's; the rest are the
-    user's to fix (a key it turned down, no credit, a model their account
-    can't use): a 424 whose sentence says which, and no error for us."""
     assert isinstance(exc, ProviderError)
     if is_transient(exc):
         return await _upstream_failed(request, exc)

@@ -1,6 +1,3 @@
-"""The shared Redis client for rate limits, caches and provider slots. The job
-queue has its own connection (app/queue.py)."""
-
 from __future__ import annotations
 
 import asyncio
@@ -18,9 +15,6 @@ _client: tuple[asyncio.AbstractEventLoop, Redis] | None = None
 
 
 def redis() -> Redis:
-    """One client per event loop: the API and the worker each run one, the
-    tests start several. Short socket timeouts, since every caller here would
-    rather go on without Redis than wait for it."""
     global _client
     loop = asyncio.get_running_loop()
     if _client is None or _client[0] is not loop:
@@ -45,12 +39,10 @@ async def close() -> None:
 
 
 def tags_key(user_id: uuid.UUID) -> str:
-    """The user's tag counts (GET /items/tags)."""
     return f"tags:{user_id}"
 
 
 async def drop(key: str) -> None:
-    """Deletes a cached value. Best effort: one that outlives this expires."""
     try:
         await redis().delete(key)
     except RedisError:

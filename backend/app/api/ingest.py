@@ -21,15 +21,9 @@ _ingest_rate_limit = rate_limit("ingest", "rate_limit_ingest_per_hour")
 
 router = APIRouter(prefix="/ingest", tags=["ingest"], dependencies=[Depends(_ingest_rate_limit)])
 
-# The largest file anyone can upload: 5 MB, kept in storage for good. Bigger
-# uploads get a 413 before anything is stored (BodyLimit in app/main.py refuses
-# a body much over it before it's read). The app checks it first too
-# (ShareQueue.maxFileBytes).
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 _CHUNK = 1024 * 1024
 
-# What we accept. Extensions are derived from the mime type for the stored
-# file's name only; the worker reads the mime from the row.
 _PDF_MIME = "application/pdf"
 _IMAGE_MIMES = {
     "image/jpeg",
@@ -57,8 +51,6 @@ async def ingest(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> IngestResponse:
     url = canonical_url(str(body.url))
-    # A URL is saved once per user: sharing it again, whatever the share
-    # parameters, returns the saved item, and retries it if it failed.
     item = await _saved(session, current_user.id, url)
     if item is None:
         item = Item(
@@ -72,14 +64,12 @@ async def ingest(
         try:
             await session.commit()
         except IntegrityError:
-            # A concurrent share saved it between the lookup and the insert.
             await session.rollback()
             item = await _saved(session, current_user.id, url)
             if item is None:
                 raise
             return IngestResponse(item=ItemSummary.model_validate(item))
     elif item.status == "failed":
-        # Conditional, so of two concurrent re-shares only one re-queues it.
         reset = await session.execute(
             update(Item)
             .where(Item.id == item.id, Item.status == "failed")
@@ -95,7 +85,6 @@ async def ingest(
         return IngestResponse(item=ItemSummary.model_validate(item))
     await session.refresh(item)
 
-    # If this fails after the commit, the reconciler queues the job instead.
     await enqueue_ingest(item.id, item.ingest_generation)
 
     return IngestResponse(item=ItemSummary.model_validate(item))
@@ -114,14 +103,6 @@ async def ingest_file(
     share_text: Annotated[str | None, Form(max_length=20_000)] = None,
     idempotency_key: Annotated[str | None, Header(max_length=200)] = None,
 ) -> IngestResponse:
-    """Accept a PDF or image, queue it for vision-based analysis.
-
-    The bytes go to upload storage (app/storage.py) in chunks, never whole in
-    memory; the worker reads and analyzes them, then keeps the file with a
-    thumbnail (deleting both if it fails). A client that sends the same
-    Idempotency-Key again (a resend after a timeout) gets the item the first
-    request saved instead of a second one.
-    """
     if idempotency_key:
         existing = await _by_key(session, current_user.id, idempotency_key)
         if existing is not None:
@@ -141,9 +122,6 @@ async def ingest_file(
     source = "pdf" if mime == _PDF_MIME else "image"
     ext = _MIME_TO_EXT.get(mime, "bin")
     original_name = Path(file.filename or f"upload.{ext}").name
-    # url is required and unique per user, so the `file://` placeholder
-    # carries the item id: two different files can share a name. The title
-    # holds the filename until analysis replaces it.
     item_id = uuid.uuid4()
     upload_key = f"{item_id}.{ext}"
 
@@ -151,8 +129,6 @@ async def ingest_file(
         while chunk := await file.read(_CHUNK):
             yield chunk
 
-    # Stored before the row exists, so a queued item always has its file. A
-    # row that never lands leaves a file the storage sweep deletes.
     await get_storage().save(upload_key, chunks())
     item = Item(
         id=item_id,
@@ -170,7 +146,6 @@ async def ingest_file(
     try:
         await session.commit()
     except IntegrityError:
-        # The same key arrived twice at once; the other request saved it.
         await session.rollback()
         await get_storage().delete(upload_key)
         existing = await _by_key(session, current_user.id, idempotency_key or "")

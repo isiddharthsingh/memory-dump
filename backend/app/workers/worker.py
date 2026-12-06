@@ -1,13 +1,3 @@
-"""arq worker entry point.
-
-Run with:
-    arq app.workers.worker.WorkerSettings
-
-Health: arq rewrites its health-check key every `health_check_interval`
-seconds, and `arq --check app.workers.worker.WorkerSettings` exits non-zero
-once it has gone stale (the compose healthcheck runs that).
-"""
-
 import logging
 from typing import Any
 
@@ -41,7 +31,6 @@ async def startup(ctx: dict[str, Any]) -> None:
 
 class WorkerSettings:
     redis_settings = RedisSettings.from_dsn(_settings.redis_url)
-    # JSON, like the API's pool (app/queue.py): never pickle.
     job_serializer = queue.job_serializer
     job_deserializer = queue.job_deserializer
     functions = [
@@ -57,9 +46,7 @@ class WorkerSettings:
         func(brief_user, keep_result=DIGEST_KEEP_RESULT_S),
     ]
     cron_jobs = [
-        # Nightly at 03:14 UTC.
         cron(compact_topics, hour={3}, minute={14}, run_at_startup=False),
-        # Sundays 16:00 UTC (around lunch on the US west coast).
         cron(
             weekly_digest,
             weekday={6},
@@ -67,16 +54,13 @@ class WorkerSettings:
             minute={0},
             run_at_startup=False,
         ),
-        # Every 5 minutes, and once as the worker starts.
         cron(requeue_stuck, minute=set(range(0, 60, 5)), run_at_startup=True),
-        # Hourly.
         cron(sweep_files, minute={37}, run_at_startup=False),
         cron(observe_queue, run_at_startup=True),
     ]
     on_startup = startup
     keep_result_forever = False
     max_jobs = 4
-    # Each job gives up by itself on its last try (app/workers/jobs.py).
     max_tries = MAX_TRIES
     job_timeout = JOB_TIMEOUT_S
     health_check_interval = 30

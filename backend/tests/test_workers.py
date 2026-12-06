@@ -1,11 +1,3 @@
-"""Jobs against Postgres, with extraction, Claude and Voyage stubbed: ingest
-fencing and giving up, kept uploads and their thumbnails, the reconciler and
-its storage sweep, synthesis drafting a page again, nightly compaction, the
-digest fan-out, and the search queries.
-
-Run via `docker compose exec api pytest tests/test_workers.py`.
-"""
-
 import io
 import uuid
 from collections.abc import AsyncIterator, Iterator
@@ -100,7 +92,6 @@ def test_an_ingest_overtaken_by_a_newer_request_writes_nothing(
     item_id = _item(db, user_id)
 
     async def extract(url: str, share_text: str | None = None) -> ExtractedContent:
-        # The note is edited while the page is fetched: generation 1 is queued.
         with db.begin() as conn:
             conn.execute(
                 update(Item.__table__).where(Item.id == item_id).values(ingest_generation=1)
@@ -117,13 +108,12 @@ def test_an_ingest_overtaken_by_a_newer_request_writes_nothing(
     monkeypatch.setattr(ingest_worker, "analyze", analyze)
     monkeypatch.setattr(ingest_worker, "embed_chunks", embed_chunks)
 
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "superseded"
     row = _row(db, item_id)
     assert (row.status, row.title, row.ingest_generation) == ("processing", None, 1)
     with db.connect() as conn:
         assert conn.scalar(select(func.count()).where(ItemChunk.item_id == item_id)) == 0
-    # Run again, generation 0 isn't even claimed.
     assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "skipped"
 
 
@@ -140,14 +130,12 @@ def test_a_site_failure_retries_then_fails_on_the_last_try(
         raise httpx.ConnectError("site is down")
 
     monkeypatch.setattr(ingest_worker, "get_extractor", lambda _: _Extractor(extract))
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     with pytest.raises(Retry):
         run(ingest_item, {"job_try": 1}, str(item_id), 0)
     row = _row(db, item_id)
     assert (row.status, row.error) == ("pending", "retrying: ConnectError")
 
-    # Sites get three tries; on the last the item fails instead of being
-    # dropped by arq with "pending" left on it.
     assert run(ingest_item, {"job_try": 3}, str(item_id), 0) == "failed"
     row = _row(db, item_id)
     assert row.status == "failed"
@@ -176,7 +164,7 @@ def test_text_on_a_videos_frames_is_saved_with_it_and_found_by_search(
     monkeypatch.setattr(ingest_worker, "analyze", analyze)
     monkeypatch.setattr(ingest_worker, "embed_chunks", embed_chunks)
 
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "ready"
     assert _row(db, item_id).raw_text == (
         "Transcript:\nSomebody used proofs.\n\nOn screen:\n@hargup PR #153"
@@ -212,7 +200,7 @@ def test_the_reconciler_puts_back_lost_jobs_and_fails_stuck_ones(
             )
         )
 
-    client.portal.call(requeue_stuck, {})  # type: ignore[union-attr]
+    client.portal.call(requeue_stuck, {})
     assert ("ingest_item", str(lost), {"generation": 2, "_job_id": f"ingest:{lost}:2"}) in jobs
     assert (
         "synthesize_topics",
@@ -274,7 +262,6 @@ def test_synthesis_drafts_a_page_again_when_another_job_changed_it(
     async def patch_page(**kwargs: Any) -> PatchedPage:
         drafted_from.append(kwargs["existing_body"])
         if len(drafted_from) == 1:
-            # Another job writes the page while Claude drafts this one.
             with db.begin() as conn:
                 conn.execute(
                     update(TopicPage.__table__)
@@ -287,7 +274,7 @@ def test_synthesis_drafts_a_page_again_when_another_job_changed_it(
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
-    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust"  # type: ignore[union-attr]
+    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust"
     assert drafted_from == ["Old.", "Changed."]
     page = client.get("/v1/wiki/rust", headers=auth).json()
     assert page["body_md"] == f"Changed. New [item:{item_id}]."
@@ -317,7 +304,7 @@ def test_compaction_merges_duplicates_and_queues_forgotten_items(
         return {"merges": [{"keep": "rust-async", "absorb": ["async-rust"]}]}
 
     monkeypatch.setattr(compact_worker, "claude_json", claude_json)
-    result = client.portal.call(compact_user, {}, str(user_id))  # type: ignore[union-attr]
+    result = client.portal.call(compact_user, {}, str(user_id))
     assert result == "forgets:1,merged:1"
     assert jobs == [("forget_item", str(user_id), str(gone), {"_job_id": f"forget:{gone}"})]
     slugs = {p["slug"] for p in client.get("/v1/wiki", headers=auth).json()}
@@ -334,7 +321,7 @@ def test_the_weekly_digest_queues_one_job_per_user_per_week(
     client: TestClient, account: tuple[dict[str, str], uuid.UUID], jobs: Jobs
 ) -> None:
     _, user_id = account
-    client.portal.call(weekly_digest, {})  # type: ignore[union-attr]
+    client.portal.call(weekly_digest, {})
     year, week, _ = datetime.now(UTC).isocalendar()
     assert (
         "digest_user",
@@ -368,7 +355,7 @@ def test_keyword_and_vector_search_find_the_users_chunks(
             dense = await retrieval._dense_search(session, [0.1] * EMBED_DIM, 10, user_id)
             return by_chunk, by_item, nothing, dense
 
-    by_chunk, by_item, nothing, dense = client.portal.call(search)  # type: ignore[union-attr]
+    by_chunk, by_item, nothing, dense = client.portal.call(search)
     assert [c.parent_id for c in by_chunk] == [item_id]
     assert [c.parent_id for c in by_item] == [item_id]
     assert nothing == []
@@ -379,10 +366,9 @@ def test_a_users_digest_counts_the_weeks_saves(
     client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
 ) -> None:
     _, user_id = account
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert run(digest_user, {}, str(user_id)) == "nothing"
     _item(db, user_id, status="ready", title="Saved this week")
-    # No devices registered, so nothing is sent, but the week's saves are found.
     assert run(digest_user, {}, str(user_id)) == "devices:0"
 
 
@@ -401,7 +387,6 @@ def test_a_superseded_upload_job_leaves_the_file_to_the_newer_one(
 
     class Vision:
         async def analyze_pdf(self, data: bytes, filename: str) -> None:
-            # The note is edited meanwhile, queueing generation 1.
             with db.begin() as conn:
                 conn.execute(
                     update(Item.__table__).where(Item.id == item_id).values(ingest_generation=1)
@@ -409,7 +394,7 @@ def test_a_superseded_upload_job_leaves_the_file_to_the_newer_one(
             raise ValueError("not a PDF Claude can read")
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     run(get_storage().save, key, chunks())
     try:
         assert run(ingest_file, {"job_try": 1}, str(item_id), None, None, 0) == "superseded"
@@ -453,7 +438,7 @@ def test_an_upload_is_kept_with_a_thumbnail_only_its_owner_sees_until_deleted(
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
     monkeypatch.setattr(ingest_worker, "embed_chunks", embed_chunks)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     store = get_storage()
     run(store.save, key, chunks())
     try:
@@ -501,7 +486,7 @@ def test_the_sweep_deletes_only_files_whose_item_is_gone(
             deleted.append(key)
 
     monkeypatch.setattr(reconcile, "get_storage", Store)
-    assert client.portal.call(reconcile._sweep_files) == 3  # type: ignore[union-attr]
+    assert client.portal.call(reconcile._sweep_files) == 3
     assert sorted(deleted) == sorted([f"{gone}.pdf", thumbnails.key(gone), "x"])
 
 
@@ -538,7 +523,7 @@ def test_an_upload_it_cant_draw_is_kept_and_a_failed_one_is_deleted(
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
     monkeypatch.setattr(ingest_worker, "embed_chunks", embed_chunks)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     store = get_storage()
     keys = [f"{undrawable}.png", f"{failing}.png", thumbnails.key(failing)]
     for key in keys:

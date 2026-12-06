@@ -4,12 +4,6 @@ chat versions, token usage
 Revision ID: 0007_scale
 Revises: 0006_supertokens
 Create Date: 2026-10-30
-
-Adding the generated `fts` columns rewrites item_chunks and topic_page_chunks,
-which locks them for the length of the copy: run it while nothing is ingesting.
-Before the (item_id, ord) and (topic_page_id, ord) unique constraints go on,
-duplicate chunks that overlapping ingest runs could leave are deleted, keeping
-one per position.
 """
 
 from collections.abc import Sequence
@@ -37,11 +31,8 @@ def upgrade() -> None:
     op.create_unique_constraint(
         "uq_items_user_idempotency_key", "items", ["user_id", "idempotency_key"]
     )
-    # Library pages (keyset on created_at, id) and /items/changes.
     op.create_index("ix_items_user_created", "items", ["user_id", "created_at", "id"])
     op.create_index("ix_items_user_updated", "items", ["user_id", "updated_at"])
-    # What the reconciler looks for every few minutes; small, since nearly
-    # every item is settled.
     op.create_index(
         "ix_items_unsettled",
         "items",

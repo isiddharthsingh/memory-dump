@@ -1,7 +1,3 @@
-"""Consent to the AI services (App Review 5.1.2(i)): until the user agrees,
-nothing of theirs goes to a model, to Voyage, or to the services that fetch a
-link for us; and they can withdraw it. Plus the profile's optional phone."""
-
 from __future__ import annotations
 
 import uuid
@@ -37,7 +33,6 @@ def db() -> Iterator[Any]:
 
 @pytest.fixture
 def newcomer(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
-    """An account that hasn't agreed yet, as every new one starts."""
     headers = signup(client, consent=False)
     yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
     client.delete("/auth/me", headers=headers)
@@ -53,7 +48,6 @@ def test_consent_starts_unset_and_can_be_given_and_withdrawn(
     assert given.status_code == 200, given.text
     at = given.json()["ai_consent_at"]
     assert at is not None
-    # Agreeing again keeps the first time.
     assert client.put("/v1/auth/me/ai-consent", headers=headers).json()["ai_consent_at"] == at
     assert client.get("/v1/auth/me", headers=headers).json()["ai_consent_at"] == at
 
@@ -86,8 +80,6 @@ def test_without_consent_ask_and_retry_refuse_before_anything_starts(
         assert resp.status_code == 403, resp.text
         assert resp.json()["detail"] == str(ConsentRequired())
     assert jobs == []
-    # A save is still taken, as with the spend limit: the share extension
-    # drops a share on any 4xx. It fails with the reason, and nothing more.
     saved = client.post("/v1/ingest", json={"url": "https://example.com/b"}, headers=headers)
     assert saved.status_code == 202, saved.text
 
@@ -95,8 +87,6 @@ def test_without_consent_ask_and_retry_refuse_before_anything_starts(
 def test_without_consent_a_note_edit_or_correction_changes_nothing(
     client: TestClient, db: Any, newcomer: tuple[dict[str, str], uuid.UUID], jobs: Any
 ) -> None:
-    # Both would queue AI work that fails without consent: a note edit would
-    # take a ready item down with it, a correction would never be applied.
     headers, user_id = newcomer
     item_id = uuid.uuid4()
     with db.begin() as conn:
@@ -154,10 +144,9 @@ def test_without_consent_a_save_fails_before_its_link_is_fetched(
     def never(*_: Any, **__: Any) -> Any:
         raise AssertionError("worked on without consent")
 
-    # Not even fetched: FxTwitter and Jina are third parties too.
     monkeypatch.setattr(ingest, "get_extractor", never)
     monkeypatch.setattr(ingest, "analyze", never)
-    outcome = client.portal.call(ingest.ingest_item, {"job_try": 1}, str(item_id))  # type: ignore[union-attr]
+    outcome = client.portal.call(ingest.ingest_item, {"job_try": 1}, str(item_id))
     assert outcome == "failed"
     with db.connect() as conn:
         error = conn.execute(select(Item.error).where(Item.id == item_id)).scalar_one()
@@ -171,7 +160,6 @@ def test_without_consent_search_answers_from_keywords_alone(
     sent: list[str] = []
 
     def voyage(*_: Any, **__: Any) -> Any:
-        # Search would swallow this and fall back, so it's counted instead.
         sent.append("voyage")
         raise AssertionError("sent to Voyage without consent")
 
@@ -196,12 +184,10 @@ def test_every_model_and_voyage_call_is_refused_without_consent(
                 await routing.resolve()
             with pytest.raises(ConsentRequired):
                 await routing.voyage()
-            # The server's own work on their rows isn't asked (EXEMPT_JOBS).
             with structlog.contextvars.bound_contextvars(job="forget_item"):
                 assert await routing.resolve() == routing.PLATFORM
 
-    # On the app's own loop, where its database pool lives.
-    client.portal.call(routes)  # type: ignore[union-attr]
+    client.portal.call(routes)
 
 
 def test_the_refusal_reads_as_a_reason_the_app_shows() -> None:
@@ -218,7 +204,6 @@ def test_the_phone_is_optional_and_can_be_removed(client: TestClient) -> None:
         added = client.patch("/v1/auth/me", json={"phone": "+1 415 555 0100"}, headers=headers)
         assert added.status_code == 200, added.text
         assert added.json()["phone"] == "+14155550100"
-        # Null leaves it; empty takes it away.
         kept = client.patch("/v1/auth/me", json={"phone": None, "name": "Sam"}, headers=headers)
         assert kept.json()["phone"] == "+14155550100"
         removed = client.patch("/v1/auth/me", json={"phone": ""}, headers=headers)
@@ -237,7 +222,6 @@ def test_the_legal_pages_are_public_and_name_who_to_contact(
 ) -> None:
     monkeypatch.setattr(get_settings(), "operator_name", "Sam <Example>")
     monkeypatch.setattr(get_settings(), "support_email", "help@example.com")
-    # Open to every build, like the health checks: a browser sends none.
     monkeypatch.setattr(get_settings(), "min_app_build", 99)
     resp = client.get(path)
     assert resp.status_code == 200, resp.text
@@ -245,7 +229,6 @@ def test_the_legal_pages_are_public_and_name_who_to_contact(
     assert "mailto:help@example.com" in resp.text
     if path != "/support":
         assert "Sam &lt;Example&gt;" in resp.text
-    # Not under /v1: these are pages, not the API.
     assert client.get(f"/v1{path}").status_code == 404
 
 

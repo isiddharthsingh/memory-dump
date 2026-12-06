@@ -1,8 +1,3 @@
-"""Smart Lists: filters the user saves and names, shown in the Library. A list
-holds no items; the ones that match it are found each time, so it fills itself
-as the user saves. `matching` is the one definition of a match, for the lists'
-counts, the preview and `GET /items?list=`."""
-
 from __future__ import annotations
 
 import uuid
@@ -40,14 +35,9 @@ _FTS_DOC: ColumnClause[Any] = literal_column("items.fts_doc")
 
 
 def _word(word: str) -> ColumnElement[bool]:
-    """The item says the word (or phrase), stemmed as search stems it, or one
-    of its tags holds it as whole parts of the slug: tags are slugs, so
-    "System Design" finds `system-design`, and "design" finds it too, but
-    "sign" doesn't, nor "ai" `email`."""
     said = _FTS_DOC.op("@@")(func.phraseto_tsquery(literal_column("'english'::regconfig"), word))
     tag = func.unnest(Item.tags, type_=Text).column_valued("tag")
     slug = "-".join(word.lower().split())
-    # A hyphen at each end of both, so a match starts and ends at a part's edge.
     parts = func.concat("-", func.replace(func.lower(tag), " ", "-"), "-")
     tagged = exists().where(parts.contains(f"-{slug}-", autoescape=True))
     return or_(said, tagged)
@@ -56,9 +46,6 @@ def _word(word: str) -> ColumnElement[bool]:
 def matching(
     words: Sequence[str], sources: Sequence[str], kinds: Sequence[str], done: bool | None
 ) -> ColumnElement[bool]:
-    """Whether a ready item matches the filter: any of the words, one of the
-    sources and one of the kinds, each only when given, and done or not done
-    when `done` says. Scope it to the user's items yourself."""
     conditions: list[ColumnElement[bool]] = [Item.status == "ready"]
     if words:
         conditions.append(or_(*(_word(w) for w in words)))
@@ -76,7 +63,6 @@ def list_matching(smart_list: SmartList) -> ColumnElement[bool]:
 
 
 async def owned_list(session: AsyncSession, list_id: uuid.UUID, user: User) -> SmartList:
-    """The user's list, or 404, which says nothing of other users' lists."""
     smart_list = await session.get(SmartList, list_id)
     if smart_list is None or smart_list.user_id != user.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="List not found")
@@ -86,7 +72,6 @@ async def owned_list(session: AsyncSession, list_id: uuid.UUID, user: User) -> S
 async def _counts(
     session: AsyncSession, user_id: uuid.UUID, lists: Sequence[SmartList]
 ) -> list[int]:
-    """How many of the user's items match each list, in one pass over them."""
     if not lists:
         return []
     row = (
@@ -118,7 +103,6 @@ async def get_lists(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> list[SmartListOut]:
-    """The user's lists, oldest first, each with how many items match it now."""
     lists = (
         (
             await session.execute(
@@ -140,8 +124,6 @@ async def create_list(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> SmartListOut:
-    # The user's row is held while counting, so two creates at once can't
-    # both take the last place.
     await session.execute(select(User.id).where(User.id == current_user.id).with_for_update())
     held = await session.scalar(select(func.count()).where(SmartList.user_id == current_user.id))
     if (held or 0) >= MAX_LISTS:
@@ -163,8 +145,6 @@ async def preview_list(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> ListPreview:
-    """What a list with this filter would hold: how many items, and the
-    newest three."""
     where = and_(
         Item.user_id == current_user.id,
         matching(body.words, body.sources, body.kinds, body.done),

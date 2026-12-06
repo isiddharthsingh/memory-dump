@@ -1,19 +1,3 @@
-"""Gives the items saved before saves kept a copy of their picture one: those
-whose picture's link expires (`thumbnails.expires`, Instagram's CDN), which
-stop showing a picture days after they were saved.
-
-    docker compose exec worker python -m app.workers.keep_pictures [--user <id>]
-
-A link that still works is copied as it is. One that has expired is replaced
-by the picture the post's page shows now, PAGE_PAUSE_S apart, since Instagram
-turns away a quick run of page reads (and may refuse some anyway). Only ready
-items of accounts that agreed to the AI services, as in reembed and classify;
-no model or Voyage call is made. An item is pointed at its copy only if its
-thumbnail didn't change meanwhile, so an ingest that ran meanwhile wins. It
-logs the counts and exits 1 if any picture couldn't be kept; running it again
-tries only those.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -46,9 +30,7 @@ class Counts:
 
 
 async def keep_pictures(user_id: uuid.UUID | None = None) -> Counts:
-    """Every ready item whose picture's link expires, or only `user_id`'s."""
     consented = select(User.id).where(User.ai_consent_at.is_not(None))
-    # Narrowed in SQL to links naming an expiring host; `expires` decides.
     wanted = [
         Item.status == "ready",
         or_(*(Item.thumbnail_url.contains(host) for host in thumbnails.EXPIRING_HOSTS)),
@@ -104,8 +86,6 @@ async def keep_pictures(user_id: uuid.UUID | None = None) -> Counts:
 
 
 async def _point_at(item_id: uuid.UUID, link: str, path: str) -> bool:
-    """Points the item at its copy, unless its thumbnail changed meanwhile.
-    Moves `updated_at`, so other devices' offline copies follow."""
     async with get_sessionmaker()() as session:
         moved = await session.scalar(
             update(Item)

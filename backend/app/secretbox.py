@@ -1,10 +1,3 @@
-"""Encrypts what users entrust the server with: their own provider keys.
-
-A key is sealed with KEYS_SECRET before it is written to Postgres and opened
-only when a call is about to be made with it, so a database dump alone gives
-none of them away. With no KEYS_SECRET the server takes no keys at all.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -14,13 +7,11 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from app.config import get_settings
 
-# Shorter than this, the secret could be guessed.
 MIN_SECRET_CHARS = 32
 
 
 class Unreadable(Exception):
-    """A sealed value this server's KEYS_SECRET doesn't open: the secret was
-    changed since, or the value is damaged."""
+    pass
 
 
 def available() -> bool:

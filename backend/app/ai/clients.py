@@ -1,35 +1,3 @@
-"""One Claude client and one Voyage client per process, and the only way calls
-reach them: `claude`, `claude_stream`, `voyage_embed`, `voyage_rerank`.
-
-A call is first given its route (app/ai/routing.py): the server's key, while
-the user's free allowance for the month lasts, or the key the user saved for
-a provider of their own. On their own key the same request goes to that
-provider's model for the job: through the Anthropic SDK for Anthropic and
-Amazon Bedrock, through an adapter that speaks the provider's API for OpenAI,
-OpenRouter and Gemini (app/ai/wire.py). The answer reads the same either way.
-
-Each call on the server's keys
-- fails fast with `ProviderUnavailable` while the provider's circuit is open,
-  after `_Breaker.THRESHOLD` transient failures in a row in this process;
-- holds a slot of the provider's cap on calls in flight, shared through Redis
-  by every API and worker process (ANTHROPIC_MAX_CONCURRENCY,
-  VOYAGE_MAX_CONCURRENCY), so a burst of jobs and questions stays inside the
-  account's rate limits; jobs get at most JOB_SHARE of the slots, so a long
-  queue never leaves a question waiting;
-- records the tokens it spent and what they cost (app/usage.py).
-
-A call on a user's own key takes none of those slots and doesn't move the
-circuit, which guard the server's accounts; a user has OWN_CONCURRENCY of
-their own, and a failure there is a `ProviderError`. Voyage calls go the same
-two ways: on the server's key, or on the Voyage key the user saved.
-
-Claude calls go through the beta Messages endpoint so models that have one get
-Anthropic's server-side fallback on a refusal (`fallbacks: "default"`); a
-refusal that stands raises `Refused`. `effort` sets how much the model thinks
-(the 5.5 models think by default, and thinking counts toward `max_tokens`), and
-`claude_json` asks for output that matches a JSON schema.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -61,16 +29,12 @@ from app.metrics import PROVIDER_CALLS
 
 log = logging.getLogger(__name__)
 
-# Voyage takes up to 1000 texts and 120k tokens a request; chunks are about
-# 500 tokens (app/ai/embed.py), so 128 of them stay well inside both.
 EMBED_BATCH = 128
 
 _clients: dict[str, tuple[asyncio.AbstractEventLoop, Any]] = {}
 
 
 def _per_loop[T](name: str, make: Callable[[], T]) -> T:
-    """One client per event loop, like app.kv: their connection pools belong
-    to the loop that opened them."""
     loop = asyncio.get_running_loop()
     cached = _clients.get(name)
     if cached is None or cached[0] is not loop:
@@ -100,8 +64,6 @@ def voyage_client() -> voyageai.AsyncClient:
 
 
 def _voyage(route: Route, timeout_s: float | None = None) -> voyageai.AsyncClient:
-    """The Voyage client a route's call is made with: the server's, or one
-    made for this call that knows only the user's key."""
     if not route.own:
         return voyage_client()
     if not route.key:
@@ -113,9 +75,6 @@ def _voyage(route: Route, timeout_s: float | None = None) -> voyageai.AsyncClien
 
 _breakers = {"anthropic": _Breaker("anthropic"), "voyage": _Breaker("voyage")}
 
-# Takes a slot when fewer than ARGV[1] are held. A slot is a member of a
-# sorted set scored by when its lease ends, so one whose holder died frees
-# itself.
 _ACQUIRE = """
 local t = redis.call('TIME')
 local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
@@ -127,25 +86,15 @@ if redis.call('ZCARD', KEYS[1]) < tonumber(ARGV[1]) then
 end
 return 0
 """
-# Longer than any call takes.
 _LEASE_MS = 15 * 60 * 1000
-# How long a call waits for a slot before giving up as unavailable.
 SLOT_WAIT_S = 30.0
-# Jobs may hold this share of a provider's slots at most; the rest stay free
-# for requests someone is waiting on (Ask, Search), however long the queue.
 JOB_SHARE = 0.75
-# Calls one user may have in flight on their own key, so a burst of saves
-# stays inside a new account's rate limits.
 OWN_CONCURRENCY = 4
-# The providers reached through an adapter instead of the Anthropic SDK.
 _ADAPTERS: dict[str, Any] = {"openai": openai_chat, "openrouter": openai_chat, "gemini": gemini}
-# How long checking a key a user is saving may take.
 KEY_CHECK_TIMEOUT_S = 20.0
 
 
 def _cap(limit: int) -> int:
-    """The slots this call may count up to: all of them for a request, the
-    jobs' share inside a job (app/workers/jobs.py binds `job`)."""
     if limit <= 0 or "job" not in structlog.contextvars.get_contextvars():
         return limit
     return max(1, int(limit * JOB_SHARE))
@@ -201,8 +150,6 @@ async def _calling(provider: str) -> AsyncIterator[None]:
 
 @contextmanager
 def _as_provider_errors(provider: str) -> Iterator[None]:
-    """The Anthropic and Voyage SDKs' failures on a user's key as the
-    adapters raise them."""
     try:
         yield
     except anthropic.APIStatusError as exc:
@@ -210,15 +157,12 @@ def _as_provider_errors(provider: str) -> Iterator[None]:
     except anthropic.APIConnectionError as exc:
         raise wire.ProviderError(provider, None, repr(exc)) from exc
     except voyage_error.VoyageError as exc:
-        # No status when it never answered: no connection, a timeout.
         raise wire.ProviderError(provider, exc.http_status, str(exc)) from exc
 
 
 @asynccontextmanager
 async def _calling_own(route: Route) -> AsyncIterator[None]:
     label = f"{route.provider}-own"
-    # Like the server's slots, a share stays free for the user's requests:
-    # their own saves in flight never keep their question waiting.
     async with _slot(f"own:{route.user_id}", _cap(OWN_CONCURRENCY)):
         try:
             with _as_provider_errors(route.provider):
@@ -234,9 +178,6 @@ def _call(route: Route) -> AbstractAsyncContextManager[None]:
 
 
 def _sdk(route: Route, timeout_s: float | None) -> Any:
-    """The Anthropic SDK client a route's call is made with: the server's, or
-    one made for this call that knows only the user's key. Those share one
-    pool of connections, so a call on a user's key opens none of its own."""
     if not route.own:
         client = anthropic_client()
         return client if timeout_s is None else client.with_options(timeout=timeout_s)
@@ -245,8 +186,6 @@ def _sdk(route: Route, timeout_s: float | None) -> Any:
         raise ValueError("a call on a user's own key needs the key")
     pool = _per_loop("own-pool", anthropic.DefaultAsyncHttpxClient)
     if route.provider == "bedrock":
-        # Bedrock's Messages endpoint in the key's region: the same API, the
-        # Bedrock key as its bearer token.
         return anthropic.AsyncAnthropicBedrockMantle(
             api_key=route.key,
             aws_region=route.region or catalog.DEFAULT_REGION,
@@ -264,8 +203,6 @@ def _timeout(timeout_s: float | None) -> float:
 
 
 async def check_key(provider: str, key: str, region: str | None = None) -> None:
-    """Asks the provider for something only a working key gets. Raises
-    `ProviderError` when it doesn't, or when the provider can't be asked."""
     if provider in _ADAPTERS:
         await _ADAPTERS[provider].check_key(provider, key)
         return
@@ -289,8 +226,6 @@ async def check_key(provider: str, key: str, region: str | None = None) -> None:
 
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
-# What a call is for, which picks its model: reading a save, writing the
-# wiki, answering.
 Job = catalog.Role
 
 # Models whose refusals the API retries on the model Anthropic picks for the
@@ -308,15 +243,10 @@ _REFUSED_PARAMS = frozenset({"temperature", "top_p", "top_k"})
 
 
 def _request(params: dict[str, Any], job: Job, effort: Effort, route: Route) -> dict[str, Any]:
-    """The request as it is sent: on the model that does `job` for whoever's
-    key the route is, the user's pick on their own key and the server's
-    (CLAUDE_ANALYSIS_MODEL, …) on its own. A `model` already in `params`
-    names another of the server's, for a test."""
     if refused := _REFUSED_PARAMS & params.keys():
         raise ValueError(f"don't send {', '.join(sorted(refused))}: the models think instead")
     messages = params.get("messages")
     if messages is not None and not isinstance(messages, list):
-        # Read once here, so an iterator still reaches the provider whole.
         messages = params["messages"] = list(messages)
     last = messages[-1] if messages else None
     role = last.get("role") if isinstance(last, Mapping) else getattr(last, "role", None)
@@ -335,9 +265,6 @@ def _request(params: dict[str, Any], job: Job, effort: Effort, route: Route) -> 
 
 
 async def _settle(purpose: str, route: Route, asked: str, message: BetaMessage | Message) -> None:
-    """Records the tokens, then raises `Refused` when the answer is a refusal.
-    An own key's tokens go under the model that was asked for, the id its
-    price is listed by; providers answer with a dated name of their own."""
     model = asked if route.own else message.model
     await usage.record_claude(purpose, model, message.usage, provider=route.provider, own=route.own)
     if message.stop_reason == "refusal":
@@ -347,20 +274,12 @@ async def _settle(purpose: str, route: Route, asked: str, message: BetaMessage |
 
 
 def strict_schema(schema: dict[str, Any], at: str = "schema") -> None:
-    """Raises ValueError unless `schema` is an object, as an answer's must
-    be, and every object in it is closed (`additionalProperties: false`) and
-    requires all of its properties: every provider's structured output takes
-    that, and it keeps an answer from leaving a field out."""
     if schema.get("type") != "object":
         raise ValueError(f"{at}: the answer's schema must be an object")
     _strict(schema, at)
 
 
 def _strict(schema: dict[str, Any], at: str) -> None:
-    """Raises ValueError unless every object in `schema` is closed
-    (`additionalProperties: false`) and requires all of its properties, which
-    every provider's structured output takes and which keeps an answer from
-    leaving a field out. A `true` or `false` schema has no object to close."""
     kind = schema.get("type")
     if kind == "object" or (isinstance(kind, list) and "object" in kind) or "properties" in schema:
         props = schema.get("properties") or {}
@@ -399,8 +318,6 @@ async def claude(
     timeout_s: float | None = None,
     **params: Any,
 ) -> BetaMessage | Message:
-    """One Messages API call. `purpose` labels its tokens (analyze, ask, ...);
-    `job` picks its model; `timeout_s` replaces ANTHROPIC_TIMEOUT_S for it."""
     route = await routing.resolve()
     params = _request(params, job, effort, route)
     message: BetaMessage | Message
@@ -425,9 +342,6 @@ async def claude_json(
     timeout_s: float | None = None,
     **params: Any,
 ) -> dict[str, Any]:
-    """A call whose answer is JSON matching `schema` (structured outputs), parsed.
-    Raises ValueError when the answer was cut off at `max_tokens`. Streamed, so
-    a long answer (a PDF's whole text) isn't cut off by the HTTP timeout."""
     strict_schema(schema)
     params["output_config"] = {
         **(params.get("output_config") or {}),
@@ -452,8 +366,6 @@ async def claude_stream(
     timeout_s: float | None = None,
     **params: Any,
 ) -> AsyncIterator[BetaAsyncMessageStream | wire.Stream]:
-    """A streamed Messages API call, holding its slot until the stream ends.
-    A refusal raises `Refused` when the stream closes."""
     route = await routing.resolve()
     params = _request(params, job, effort, route)
     message: BetaMessage | Message
@@ -481,14 +393,6 @@ _settling: set[asyncio.Task[None]] = set()
 
 
 def _abandoned(purpose: str, route: Route, asked: str, stream: Any) -> None:
-    """Records what a stream had spent when it was left before its end: the
-    app's Stop, a dropped connection, a failure halfway. Otherwise an answer
-    cancelled before its last word would be free against the month's
-    allowance. The prompt's tokens are known from the first event; the
-    answer's are only counted in the last, so they are estimated from the
-    text so far, at four characters a token. Written by a task of its own,
-    because the one that leaves the stream is usually being cancelled. An
-    adapter's stream counts nothing until its end and is left out."""
     try:
         snapshot = stream.current_message_snapshot
         spent = snapshot.usage
@@ -504,7 +408,6 @@ def _abandoned(purpose: str, route: Route, asked: str, stream: Any) -> None:
         )
         model = asked if route.own else snapshot.model
     except Exception:
-        # Left before anything arrived: nothing is known to have been spent.
         return
     task = asyncio.get_running_loop().create_task(
         usage.record_claude(purpose, model, tokens, provider=route.provider, own=route.own)

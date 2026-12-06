@@ -54,23 +54,13 @@ Rules:
 - Prefer the user's own framing/words where helpful.
 """
 
-# Earlier turns a follow-up sends along, to Claude and to the planner, each
-# question and answer cut to TURN_CHARS.
 HISTORY_TURNS = 6
 TURN_CHARS = 4_000
-# Chunks in an answer's context, at most PER_SOURCE of them from one item or
-# page, so the context holds at least three sources.
 CONTEXT_CHUNKS = 6
 PER_SOURCE = 2
-# The answer thinks first, and thinking counts toward max_tokens. Room for a
-# list of every item the lookups found, each with its citation.
 ANSWER_MAX_TOKENS = 16_000
-# Times one answer may go back to the library (app/ai/ask_tools.py) before it
-# has to answer from what it has.
 MAX_LOOKUP_ROUNDS = 5
-# A planner slower than this is skipped: the question is searched as asked.
 PLAN_TIMEOUT_S = 10.0
-# What the app shows while Claude reads the first passages, then each round's lookups.
 READING = "Reading what turned up"
 THINKING = "Thinking it over"
 
@@ -112,7 +102,7 @@ PLAN_SCHEMA: dict[str, Any] = {
 
 @dataclass
 class Citation:
-    kind: str  # "item" | "topic_page"
+    kind: str
     id: uuid.UUID
     title: str | None
     url: str | None
@@ -127,8 +117,6 @@ class AskResult:
 
 @dataclass(frozen=True)
 class Turn:
-    """An earlier question in the chat and its answer."""
-
     question: str
     answer: str
 
@@ -143,9 +131,6 @@ CITATION_RE = re.compile(r"\[(item|wiki):([A-Za-z0-9_\-]+)\]")
 
 
 def zone(name: str | None) -> tzinfo:
-    """The user's time zone from its IANA name, as the app sends it; UTC when
-    there is none or it's unknown. Days ("today", "saved yesterday") are the
-    user's, not the server's."""
     if name:
         try:
             return ZoneInfo(name)
@@ -155,10 +140,6 @@ def zone(name: str | None) -> tzinfo:
 
 
 def _recent(history: Sequence[Turn]) -> list[Turn]:
-    """The last turns that have an answer (one that failed has nothing to
-    follow up on, and Claude takes no empty messages), each cut to
-    TURN_CHARS: the app sends answers whole, and a long chat would otherwise
-    make every question cost as much as all of it."""
     answered = [t for t in history if t.question.strip() and t.answer.strip()]
     return [
         Turn(question=t.question[:TURN_CHARS], answer=t.answer[:TURN_CHARS])
@@ -173,9 +154,6 @@ async def resolve_scope(
     item: uuid.UUID | None = None,
     topic: str | None = None,
 ) -> Scope | None:
-    """What an Ask about `item`, or about the wiki page `topic` and its
-    sources, searches. Raises LookupError when the user has no such item or
-    page, so the endpoint can answer 404 before anything streams."""
     if item is None and topic is None:
         return None
     if item is not None:
@@ -195,10 +173,7 @@ async def resolve_scope(
         ).first()
         if page is None:
             raise LookupError("Topic page not found")
-        # Retrieval only ever reads the user's own chunks, so a cited item
-        # that is gone (or never was theirs) just finds nothing.
         scope = Scope(item_ids=tuple(page.source_item_ids or ()), page_ids=(page.id,))
-    # Planning and answering come next: hold no connection while they run.
     await session.commit()
     return scope
 
@@ -224,13 +199,8 @@ def _read_plan(out: dict[str, Any], question: str, tz: tzinfo) -> Plan:
 
 
 async def plan_query(question: str, history: Sequence[Turn], today: date, tz: tzinfo = UTC) -> Plan:
-    """The question as a search query that stands on its own (a follow-up
-    like "what did the second one say?" finds nothing by itself), and what it
-    says about the source and save date of the items it wants, as days in
-    `tz`. When planning fails, the question is searched as asked."""
     lines = [f"Today is {today.isoformat()} ({tz})."]
     if history:
-        # The citation markers mean nothing to a search.
         convo = "\n\n".join(
             f"User: {t.question}\nAssistant: {CITATION_RE.sub('', t.answer)}" for t in history
         )
@@ -263,9 +233,6 @@ async def retrieve(
     today: date | None = None,
     tz: tzinfo = UTC,
 ) -> list[Candidate]:
-    """The context for an answer: the planned query's best chunks, searched
-    with the plan's filters, and without them when they leave nothing.
-    `history` is what `_recent` kept of the chat."""
     plan = await plan_query(question, history, today or datetime.now(tz).date(), tz)
     one_item = scope is not None and scope.one_item
 
@@ -310,11 +277,6 @@ async def _collect_citations(
     chunks: list[Candidate],
     user_id: uuid.UUID,
 ) -> list[Citation]:
-    """Pull citations referenced in the answer, plus the top chunks as fallback.
-
-    All item/topic-page lookups are scoped to `user_id` so a hallucinated
-    or stale citation can never reveal another user's content.
-    """
     cited_item_ids: set[uuid.UUID] = set()
     cited_slugs: set[str] = set()
     for m in CITATION_RE.finditer(answer):
@@ -328,7 +290,6 @@ async def _collect_citations(
             cited_slugs.add(ref)
 
     if not cited_item_ids and not cited_slugs:
-        # No explicit citations — return top 3 chunks as suggested sources.
         seen: set[tuple[str, uuid.UUID]] = set()
         result: list[Citation] = []
         for c in chunks[:3]:
@@ -400,13 +361,6 @@ async def ask_stream(
     scope: Scope | None = None,
     tz: tzinfo = UTC,
 ) -> AsyncIterator[StreamToken | StreamStep | StreamDone]:
-    """Streams the answer's text as it arrives, a step for each lookup it
-    makes on the way, then its citations.
-
-    Claude gets the planned search's passages and may look further (TOOLS) up
-    to MAX_LOOKUP_ROUNDS times; the lookups of the last round come back with
-    a note to answer now, and a turn that asks for more after that ends the
-    answer where it is."""
     today = datetime.now(tz).date()
     history = _recent(history)
     chunks = await retrieve(
@@ -421,8 +375,6 @@ async def ask_stream(
     toolbox = Toolbox(session=session, user_id=user_id, scope=scope, tz=tz)
     messages = _messages(question, history, chunks, today, tz)
     pieces: list[str] = []
-    # The app says it is searching until the first step. What follows can
-    # take several times as long, so each wait on Claude gets a step too.
     yield StreamStep(text=READING)
     for round_ in range(MAX_LOOKUP_ROUNDS + 1):
         async with claude_stream(
@@ -450,7 +402,6 @@ async def ask_stream(
         if message.stop_reason != "tool_use" or not calls or round_ == MAX_LOOKUP_ROUNDS:
             break
         if wrote:
-            # Whatever it said before looking further stays apart from the answer.
             pieces.append("\n\n")
             yield StreamToken(text="\n\n")
         results: list[dict[str, Any]] = []
@@ -469,7 +420,6 @@ async def ask_stream(
 
     answer = "".join(pieces).strip()
     if not answer:
-        # Nothing was answered, so nothing found is its source.
         yield StreamToken(
             text="I couldn't finish looking that up. Try asking about a smaller part of it."
         )
@@ -488,7 +438,6 @@ async def ask(
     scope: Scope | None = None,
     tz: tzinfo = UTC,
 ) -> AskResult:
-    """The whole answer at once: `ask_stream`, read to its end."""
     pieces: list[str] = []
     citations: list[Citation] = []
     async for event in ask_stream(session, question, user_id, history=history, scope=scope, tz=tz):

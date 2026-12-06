@@ -1,18 +1,3 @@
-"""Embeds every saved item's and wiki page's chunks again, the way ingest and
-synthesis embed them now. Run it after changing how chunks are embedded (the
-model, the chunking, the context in front of each chunk):
-
-    docker compose exec worker python -m app.workers.reembed [--user <id>]
-
-Only Voyage is called: titles, summaries, text and pages stay as they are. An
-item's chunks are rebuilt from its row as ingest builds them, and replaced
-under its row lock only if it is still ready at the generation it was read at,
-so an ingest that ran meanwhile wins. A page's are replaced under its owner's
-wiki lock only if its version didn't move. Stub pages have no chunks and get
-none. So it can run beside the worker, and running it again only embeds
-everything again.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -49,8 +34,6 @@ class Counts:
 
 
 def _item_input(item: Item) -> tuple[str, str | None]:
-    """The text ingest chunked for the item, and the context it embedded in
-    front of each chunk after the first."""
     analysis = Analysis(
         title=item.title,
         summary=item.summary,
@@ -64,8 +47,6 @@ def _item_input(item: Item) -> tuple[str, str | None]:
 
 
 async def reembed_item(item_id: uuid.UUID) -> bool:
-    """Replaces the item's chunks with fresh embeddings. False when it isn't
-    ready, or a newer ingest moved its generation on while it was embedded."""
     Session = get_sessionmaker()
     async with Session() as session:
         item = await session.get(Item, item_id)
@@ -94,8 +75,6 @@ async def reembed_item(item_id: uuid.UUID) -> bool:
 
 
 async def reembed_page(page_id: uuid.UUID) -> bool:
-    """Replaces the page's chunks with fresh embeddings. False when it's gone,
-    or another writer changed it while it was embedded."""
     Session = get_sessionmaker()
     async with Session() as session:
         page = await session.get(TopicPage, page_id)
@@ -117,15 +96,12 @@ async def reembed_page(page_id: uuid.UUID) -> bool:
 
 
 async def reembed(user_id: uuid.UUID | None = None) -> Counts:
-    """Every ready item and every page with chunks, or only `user_id`'s."""
-    # Only accounts that agreed to their content going to the AI services.
     consented = select(User.id).where(User.ai_consent_at.is_not(None))
     items = (
         select(Item.id)
         .where(Item.status == "ready", Item.user_id.in_(consented))
         .order_by(Item.created_at)
     )
-    # Stubs (`_pending_` pages nothing filled in yet) are never embedded.
     pages = (
         select(TopicPage.id)
         .where(
@@ -134,7 +110,6 @@ async def reembed(user_id: uuid.UUID | None = None) -> Counts:
         )
         .order_by(TopicPage.updated_at)
     )
-    # Accounts with saves that are left out for want of consent.
     left_out = select(func.count(func.distinct(Item.user_id))).where(
         Item.status == "ready", Item.user_id.not_in(consented)
     )
@@ -148,8 +123,6 @@ async def reembed(user_id: uuid.UUID | None = None) -> Counts:
         waiting = (await session.execute(left_out)).scalar_one()
         await session.commit()
     if waiting:
-        # Nothing re-embeds them when they agree later: their chunks keep the
-        # vectors they had until this runs again for them (--user <id>).
         log.warning(
             "reembed: %d account(s) left out, not agreed to the AI services; "
             "run again with --user <id> once one agrees",
@@ -157,8 +130,6 @@ async def reembed(user_id: uuid.UUID | None = None) -> Counts:
         )
 
     counts = Counts()
-    # Background work: it takes the jobs' share of Voyage's slots
-    # (app/ai/clients.py), leaving the rest to Search and Ask.
     structlog.contextvars.bind_contextvars(job="reembed")
     for item_id in item_ids:
         try:

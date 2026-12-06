@@ -20,11 +20,8 @@ log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/wiki", tags=["wiki"])
 
-# A correction has Claude rewrite the page, so it counts against the same
-# hourly cap as saving.
 _ingest_rate_limit = rate_limit("ingest", "rate_limit_ingest_per_hour")
 
-# Every patch of the page reads them all, so a page keeps this many at most.
 MAX_CORRECTIONS = 20
 
 
@@ -79,14 +76,8 @@ async def add_correction(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> TopicPage:
-    """Keeps what the user says the page gets wrong and queues its rewrite
-    (`correct_page`). The page keeps the correction, so whatever is saved
-    later is worked into it without undoing it."""
-    # The rewrite would give up without consent to the AI services, and
-    # nothing queues it again once the account agrees: 403 before keeping it.
     if current_user.ai_consent_at is None:
         raise ConsentRequired()
-    # The row lock keeps two corrections sent at once from losing one.
     page = await _owned_page(session, slug, current_user, for_update=True)
     kept = list(page.corrections or [])
     if len(kept) >= MAX_CORRECTIONS:
@@ -106,8 +97,6 @@ async def add_correction(
             _job_id=correct_job_id(correction["id"]),
         )
     except Exception:
-        # The correction is kept either way, and binds the page's next patch.
-        # An error here would have the user send it a second time.
         log.warning("couldn't queue the rewrite of %s", slug, exc_info=True)
     return page
 
@@ -119,8 +108,6 @@ async def remove_correction(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> TopicPage:
-    """Stops holding the page to a correction. What it already changed on the
-    page stays until a later save changes it."""
     page = await _owned_page(session, slug, current_user, for_update=True)
     kept = [c for c in page.corrections or [] if c["id"] != str(correction_id)]
     if len(kept) == len(page.corrections or []):

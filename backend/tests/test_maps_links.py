@@ -1,8 +1,3 @@
-"""A shared Google Maps link saves the place it points to. Google answers a
-browser with a script page that says nothing, and a link-preview client or a
-crawler with a redirect to an address that names the place, and a page about
-it."""
-
 from collections.abc import Callable
 
 import httpx
@@ -25,9 +20,6 @@ ARTICLE = (
     + "Words worth keeping. " * 20
     + "</p></article></body></html>"
 )
-# What Google sends when it has nothing to say about the place: its own name,
-# its own description and a map of somewhere else. To a browser, in the
-# link's language, and to a crawler.
 GENERIC = [
     ("Google Maps", "Find local businesses, view maps and get driving directions in Google Maps."),
     ("Google マップ", "Google マップで地図を検索。乗換案内、路線図、ドライブルートも。"),
@@ -40,7 +32,6 @@ def _page(title: str, image: str, description: str = "") -> str:
         f'<html><head><title>{title}</title><meta property="og:title" content="{title}">'
         f'<meta property="og:image" content="{image}">'
         f'<meta property="og:description" content="{description}"></head>'
-        # Every Maps page's only text. It is not about the place.
         "<body><p>When you have eliminated the JavaScript, whatever remains must be an empty"
         " page.</p><p>Enable JavaScript to see Google Maps.</p></body></html>"
     )
@@ -54,10 +45,6 @@ ABOUT = _page("Punjabi Rasoi · Somerset, New Jersey", PHOTO, "★★★★★ �
 
 
 class Google:
-    """Google Maps as it answers: the short link is a script page for a
-    browser and a redirect for anything else. `blocks` are the clients it
-    turns away. Keeps who asked for what."""
-
     def __init__(self, page: str, blocks: tuple[str, ...] = ()) -> None:
         self.page = page
         self.blocks = blocks
@@ -106,11 +93,9 @@ def test_the_place_is_read_from_the_address_a_maps_link_leads_to() -> None:
         place_text("https://www.google.com/maps/search/?api=1&query=Ichiran%20Shibuya")
         == "Ichiran Shibuya"
     )
-    # A point, a view or a route names no place.
     assert place_text("https://www.google.com/maps?q=40.7223,-73.9874") is None
     assert place_text("https://www.google.com/maps/@40.7223,-73.9874,15z") is None
     assert place_text("https://www.google.com/maps/dir/Newark/Somerset") is None
-    # The short link itself says nothing, and neither does another site.
     assert place_text(SHORT) is None
     assert place_text("https://example.com/maps?q=Punjabi+Rasoi") is None
 
@@ -129,7 +114,6 @@ async def test_a_short_maps_link_saves_the_place_it_points_to(
         "User note:\nDinner with\nfamily"
     )
     assert content.thumbnail_url == PHOTO
-    # Asked once, as a link preview: a browser would get the script page.
     assert google.asked == [(LINK_PREVIEW, "maps.app.goo.gl"), (LINK_PREVIEW, "www.google.com")]
 
 
@@ -139,7 +123,6 @@ async def test_a_maps_page_about_nothing_still_saves_the_place(
 ) -> None:
     serve(Google(_page(title, STATIC_MAP, description)))
     content = await WebpageExtractor().extract(SHORT)
-    # Only what the address says: none of the page's words or its map.
     assert content.title == TEXT
     assert content.raw_text == f"Title: {TEXT}\n\nPlace: {TEXT}"
     assert content.thumbnail_url is None
@@ -159,7 +142,6 @@ async def test_a_maps_link_is_asked_as_a_crawler_when_the_preview_is_turned_away
     serve(google)
     content = await WebpageExtractor().extract(SHORT)
     assert content.raw_text is not None and f"Place: {TEXT}" in content.raw_text
-    # Never as a browser: its script page would be saved as the item.
     assert [agent for agent, _ in google.asked] == [LINK_PREVIEW, GOOGLEBOT, GOOGLEBOT]
 
 
@@ -173,7 +155,6 @@ async def test_a_maps_link_google_fails_on_is_tried_again_later(
         return httpx.Response(503)
 
     serve(failing)
-    # Raised, so the job retries it, instead of saving a browser's empty page.
     with pytest.raises(httpx.HTTPStatusError):
         await WebpageExtractor().extract(SHORT)
     assert asked == [LINK_PREVIEW]
@@ -182,7 +163,6 @@ async def test_a_maps_link_google_fails_on_is_tried_again_later(
 async def test_a_maps_link_that_names_no_place_is_saved_from_its_page(
     serve: Callable[[Handler], None],
 ) -> None:
-    # A place by its id: the address has no name, the page a preview gets does.
     google = Google(
         _page("Punjabi Rasoi · 1483 NJ-27, Somerset, NJ 08873", PHOTO, "★★★★★ · Indian restaurant")
     )
@@ -211,7 +191,6 @@ async def test_a_link_that_leads_to_maps_saves_the_place(
     serve(shortener)
     content = await WebpageExtractor().extract("https://bit.ly/3xAmPlE")
     assert content.raw_text == f"Title: {TEXT}\n\nPlace: {TEXT}"
-    # Any other link is asked as a browser first, as before.
     assert asked == [SAFARI, SAFARI]
 
     asked.clear()

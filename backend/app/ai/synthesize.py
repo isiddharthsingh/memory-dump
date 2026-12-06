@@ -1,15 +1,3 @@
-"""Wiki synthesis layer (Karpathy LLM-wiki pattern).
-
-For each newly-ingested item:
-1. Ask Claude Haiku to propose 1-4 topic slugs the item belongs to, given
-   the slugs that have pages and the slugs other items are waiting on.
-2. For each slug, patch (or create) the topic page with Claude Sonnet,
-   preserving existing content and adding [[wikilinks]] + [item:UUID]
-   citations. The worker (app/workers/synthesize.py) decides which slugs get
-   a page: a new one only once two items support it.
-3. Re-chunk and re-embed the patched body for retrieval.
-"""
-
 from __future__ import annotations
 
 import re
@@ -121,9 +109,7 @@ class PatchedPage:
 
 WIKILINK_RE = re.compile(r"\[\[([a-z0-9][a-z0-9\-]*)\]\]")
 CITATION_RE = re.compile(r"\[item:([0-9a-fA-F-]{36})\]")
-# The citations that close a claim, and the punctuation after them.
 _CITES_RE = re.compile(r"(?:\s*\[item:[0-9a-fA-F-]{36}\])+[.,;:!?)]*")
-# A line's indent plus its list or quote marker, kept when its text changes.
 _LINE_PREFIX_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+|>\s*)?")
 _HEADING_RE = re.compile(r"^(#{1,6})\s")
 
@@ -156,7 +142,6 @@ _ACRONYMS = {
 
 
 def title_from_slug(slug: str) -> str:
-    """'llm-scaling' -> 'LLM Scaling' (str.title() would give 'Llm Scaling')."""
     return " ".join(_ACRONYMS.get(w, w.capitalize()) for w in slug.split("-") if w)
 
 
@@ -172,7 +157,6 @@ _SLUGS_SCHEMA: dict[str, Any] = {
     "required": ["slugs"],
     "additionalProperties": False,
 }
-# Brand-new slugs one item may bring, on top of existing and waiting ones.
 MAX_NEW_SLUGS = 2
 
 
@@ -211,7 +195,6 @@ async def propose_slugs(
         norm = _normalize_slug(s) if isinstance(s, str) else ""
         if not norm or norm in cleaned:
             continue
-        # The prompt asks for few new slugs; this makes it so.
         if norm not in known:
             if new >= MAX_NEW_SLUGS:
                 continue
@@ -234,12 +217,6 @@ async def patch_page(
     related_slugs: list[str],
     corrections: list[str] | None = None,
 ) -> PatchedPage:
-    """The page with the item worked in, still agreeing with the user's
-    `corrections` to it. `related_slugs` should be the same list for every
-    page one item patches: the item's block and that list come first, under a
-    cache breakpoint, so patching its second, third and fourth page reads
-    them from the prompt cache."""
-
     title = existing_title or title_from_slug(slug)
     body = existing_body or ""
     related_text = ", ".join(related_slugs[:80]) if related_slugs else "(none yet)"
@@ -277,11 +254,10 @@ async def patch_page(
         ],
     )
     if resp.stop_reason == "max_tokens":
-        # A page cut off mid-sentence would replace the whole page.
         raise ValueError(f"patch_page {slug}: the answer was cut off at max_tokens")
     new_body = _markdown(resp)
     if not new_body:
-        new_body = body  # don't lose the page if the model returns empty
+        new_body = body
 
     backlinks = sorted({m.group(1) for m in WIKILINK_RE.finditer(new_body)} - {slug})
 
@@ -294,17 +270,12 @@ async def patch_page(
 
 
 def _markdown(resp: Any) -> str:
-    """The answer's text, without the code fences the model sometimes wraps
-    a page in."""
     text = "".join(b.text for b in resp.content if b.type == "text").strip()
     text = re.sub(r"^```(?:markdown)?\s*", "", text)
     return re.sub(r"\s*```$", "", text).strip()
 
 
 async def _rewrite(purpose: str, system: str, user: str) -> str | None:
-    """A whole page rewritten by Claude, or None when the answer is empty,
-    cut off or refused, or the month's spend limit is reached, so a caller
-    never replaces a page with half of one."""
     try:
         resp = await claude(
             purpose=purpose,
@@ -327,9 +298,6 @@ def _corrections_block(corrections: list[str]) -> str:
 
 
 async def correct_page(*, slug: str, title: str, body: str, corrections: list[str]) -> str | None:
-    """The page rewritten to agree with the user's corrections, or None when
-    Claude's answer is empty, cut off or refused: the page stays as it is,
-    and the corrections still bind every later patch."""
     user = (
         f"Page slug: {slug}\n"
         f"Page title: {title}\n\n"
@@ -340,9 +308,6 @@ async def correct_page(*, slug: str, title: str, body: str, corrections: list[st
 
 
 async def remove_from_page(*, body: str, item_id: uuid.UUID, gone_slugs: list[str]) -> str | None:
-    """The page rewritten without a deleted item and without links to deleted
-    pages, or None when Claude's answer is empty, cut off or refused; the
-    caller's forget_in_body does the work then."""
     user = (
         f"Deleted item: [item:{item_id}]\n"
         f"Pages that no longer exist: {', '.join(gone_slugs) or '(none)'}\n\n"
@@ -352,9 +317,6 @@ async def remove_from_page(*, body: str, item_id: uuid.UUID, gone_slugs: list[st
 
 
 def forget_in_body(body: str, item_id: uuid.UUID, gone_slugs: set[str]) -> str:
-    """Takes out whatever a rewrite left of a deleted item: claims cited only
-    to it, its citations on shared claims, links to deleted pages, and the
-    headings this empties. Lines it doesn't touch stay as they are."""
     item = str(item_id).lower()
 
     def unlink(text: str, label: bool) -> str:
@@ -375,7 +337,6 @@ def forget_in_body(body: str, item_id: uuid.UUID, gone_slugs: set[str]) -> str:
         if text == rest and unlink(text, label=False) == text:
             lines.append(line)
             continue
-        # Nothing left but the item's claims or links to deleted pages.
         if not unlink(text, label=False).strip(" \t.,;:—–-"):
             continue
         lines.append(prefix + unlink(text, label=True).lstrip())
@@ -385,8 +346,6 @@ def forget_in_body(body: str, item_id: uuid.UUID, gone_slugs: set[str]) -> str:
 
 
 def _strip_claims(text: str, item: str) -> str:
-    """Drops each claim whose citations are only `item`, and `item`'s
-    citation from claims that other items support too."""
     out: list[str] = []
     start = 0
     for m in _CITES_RE.finditer(text):
@@ -400,7 +359,6 @@ def _strip_claims(text: str, item: str) -> str:
 
 
 def _drop_empty_headings(lines: list[str]) -> list[str]:
-    """Headings with no text before the next heading of their level or above."""
     kept: list[str] = []
     for i, line in enumerate(lines):
         heading = _HEADING_RE.match(line)
@@ -419,8 +377,6 @@ def _drop_empty_headings(lines: list[str]) -> list[str]:
 
 
 async def embed_page_chunks(body: str, title: str) -> list[tuple[str, list[float]]]:
-    """A page's chunks with their embeddings; chunks after the first are
-    embedded with the page's title in front, so they say what they're about."""
     chunks = chunk_text(body)
     if not chunks:
         return []

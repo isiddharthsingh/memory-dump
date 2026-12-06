@@ -1,15 +1,3 @@
-"""Retrieval eval: recall@6 of Ask's retrieval on questions about one user's
-library (evals/questions.json), overall, per kind and per question.
-
-    docker compose exec -T api python -m evals.retrieval <user id> [--raw]
-
-`--raw` searches with the question as typed, the way Ask did before it planned
-its queries. Voyage calls that fail for a while (rate limits) are retried
-instead of letting the search fall back to keywords or RRF order, which would
-measure the fallback; a question whose search fell back anyway is marked `!`.
-Query embeddings are cached in Redis, so a rerun mostly costs the reranks.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -31,9 +19,7 @@ from app.extractors.base import canonical_url
 K = 6
 QUESTIONS = Path(__file__).with_name("questions.json")
 
-# Calls that still failed after retrying, for the question being run.
 _failed: list[str] = []
-# The planner's query and filters, for the question being run.
 _plans: list[Any] = []
 
 
@@ -66,11 +52,11 @@ async def _search(question: str, user_id: uuid.UUID, today: date, raw: bool) -> 
             _plans.append(await plan_query(*args, **kwargs))
             return _plans[-1]
 
-        ask.plan_query = recording  # type: ignore[assignment]
+        ask.plan_query = recording
         try:
             return await ask.retrieve(session, question, user_id, today=today)
         finally:
-            ask.plan_query = plan_query  # type: ignore[assignment]
+            ask.plan_query = plan_query
 
 
 async def main() -> None:
@@ -81,7 +67,6 @@ async def main() -> None:
     args = parser.parse_args()
 
     data: dict[str, Any] = json.loads(QUESTIONS.read_text())
-    # The day the questions were written for, so "yesterday" still means it.
     today = date.fromisoformat(data["today"])
     retrieval.embed_query = _retrying("embed", retrieval.embed_query)
     retrieval.rerank = _retrying("rerank", retrieval.rerank)
@@ -93,7 +78,6 @@ async def main() -> None:
         _failed.clear()
         _plans.clear()
         hits = await _search(case["q"], args.user_id, today, args.raw)
-        # Links in the form items are saved under, however questions.json has them.
         expected = {canonical_url(url) for url in case["expect"]}
         found = [canonical_url(h.url) for h in hits if h.kind == "item" and h.url]
         recall = len(expected & set(found)) / len(expected)

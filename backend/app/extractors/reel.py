@@ -1,20 +1,3 @@
-"""Instagram reels, read in a child process: the video downloaded with yt-dlp,
-FRAMES frames taken evenly through it, and what is said in its first
-MAX_AUDIO_S transcribed by Whisper (WHISPER_MODEL, which the Dockerfile puts
-in the image).
-
-Anyone who can sign up picks the reels read here, so `fetch` reads each in a
-child process (`python -m app.extractors.reel <url> <folder>`) that may use at
-most MEMORY_CAP, gets none of the worker's environment (its keys), runs as a
-sandbox user of its own (app/sandbox.py), and is killed after the time it is
-given, with the ffmpeg it and yt-dlp start. The child writes what it has to
-reel.json in a folder of its own inside one the parent owns, its frames first
-and then its transcript, so a reel that takes too long to transcribe still
-gives its caption and frames. The parent takes from it only what a reel could
-hold (see `read`). yt-dlp runs only its Instagram extractor, which talks only
-to Instagram.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,17 +20,10 @@ from app import sandbox
 log = logging.getLogger(__name__)
 
 FRAMES = 8
-# Frames fit in a square this size: a phone's text stays legible, at ~700
-# image tokens a frame.
 FRAME_PX = 960
-# Only the start of a long video is transcribed, so it fits in the time given.
 MAX_AUDIO_S = 300
-# The smallest video stream is downloaded: a bigger one is a long video.
 MAX_BYTES = 50 << 20
-# The child's exit status for a post without a video, such as a photo.
 NO_VIDEO = 2
-# The most the parent takes from the child: a frame's JPEG (one at FRAME_PX is
-# ~100 KB), each text, and the whole file, room for all of them.
 MAX_FRAME_BYTES = 1 << 20
 MAX_TEXT = {
     "author": 1_000,
@@ -57,13 +33,8 @@ MAX_TEXT = {
     "transcript": 200_000,
 }
 MAX_FILE_BYTES = 16 << 20
-# Whisper base takes ~520 MB; yt-dlp and ffmpeg run under the same cap.
 MEMORY_CAP = 2 << 30
-# Multilingual and quick on a CPU (~16× real time); `small` hears better, in
-# three times the time and twice the memory.
 WHISPER_MODEL = "base"
-# All the child's environment: enough for Python to find this module and
-# Whisper its model.
 _CHILD_ENV = ("PATH", "PYTHONPATH", "LANG", "LC_ALL", "HF_HOME", "HF_HUB_OFFLINE")
 _FILE = "reel.json"
 
@@ -74,30 +45,21 @@ class Reel:
     handle: str | None
     caption: str | None
     thumbnail_url: str | None
-    # Base64 JPEGs, in order.
     frames: list[str]
     transcript: str | None
 
 
 async def fetch(url: str, timeout_s: float) -> Reel | None:
-    """The reel at `url`, or None when the post has no video or it can't be
-    read; what the child had by `timeout_s` when it takes longer (see above)."""
-    # A helper killed with the child may still be letting go of the folder.
     with tempfile.TemporaryDirectory(prefix="reel-", ignore_cleanup_errors=True) as root:
         try:
             async with sandbox.user() as user:
                 return await _run(url, Path(root), user, timeout_s)
         except OSError as exc:
-            # Out of space, processes or file descriptors, or no sandbox user
-            # free: the post's page is read instead.
             log.warning("reel: couldn't start reading it: %r", exc)
             return None
 
 
 async def _run(url: str, root: Path, user: dict[str, Any], timeout_s: float) -> Reel | None:
-    # The child's own folder, which only it may open, in one it can only pass
-    # through: it can't move the folder the parent reads from, or put a link
-    # in its place.
     folder = root / "out"
     os.mkdir(folder, 0o700)
     os.chmod(root, 0o711)
@@ -112,7 +74,6 @@ async def _run(url: str, root: Path, user: dict[str, Any], timeout_s: float) -> 
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
         env=child_env(),
-        # A group of its own, so the ffmpeg it starts can be killed with it.
         start_new_session=True,
         **user,
     )
@@ -123,14 +84,11 @@ async def _run(url: str, root: Path, user: dict[str, Any], timeout_s: float) -> 
             await child.wait()
         if child.returncode:
             reason = (errors or b"").decode(errors="replace").strip()[-500:]
-            # A photo has no video. Anything else (Instagram asking to sign
-            # in, Whisper failing) means reels are going unread.
             level = logging.INFO if child.returncode == NO_VIDEO else logging.WARNING
             log.log(level, "reel: %s", reason or f"exit {child.returncode}")
     except TimeoutError:
         log.warning("reel: reading it took over %ss", timeout_s)
     finally:
-        # Also when the job is cancelled: never leave one reading.
         if child.returncode is None:
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(child.pid, signal.SIGKILL)
@@ -143,11 +101,6 @@ def child_env() -> dict[str, str]:
 
 
 def read(folder: Path) -> Reel | None:
-    """What the child wrote to `folder`, or None when it wrote nothing whole.
-    The child reads what anyone can post, so one taken over by a decoder bug
-    gets no more past here than a reel could hold: a file, not a link or a
-    pipe, of at most MAX_FILE_BYTES; text within MAX_TEXT; an https cover; and
-    at most FRAMES frames, each a JPEG of at most MAX_FRAME_BYTES."""
     try:
         fd = os.open(folder / _FILE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         with os.fdopen(fd, "rb") as file:
@@ -188,8 +141,6 @@ def _is_jpeg(frame: object) -> bool:
 
 
 def describe(video: Path, info: dict[str, Any], folder: Path) -> None:
-    """Writes the reel to `folder`: its frames, then its transcript. Runs in
-    the child; call `fetch`."""
     reel = Reel(
         author=info.get("uploader"),
         handle=info.get("channel"),
@@ -205,7 +156,6 @@ def describe(video: Path, info: dict[str, Any], folder: Path) -> None:
 
 
 def _write(folder: Path, reel: Reel) -> None:
-    # Whole or not at all: the child may be killed while writing.
     part = folder / f"{_FILE}.part"
     part.write_text(json.dumps(asdict(reel)))
     part.replace(folder / _FILE)
@@ -218,7 +168,6 @@ def _download(url: str, folder: Path) -> tuple[Path, dict[str, Any]]:
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
-        # The smallest video with the best audio: frames are scaled down anyway.
         "format": "wv*+ba/w",
         "merge_output_format": "mp4",
         "outtmpl": str(folder / "video.%(ext)s"),
@@ -245,9 +194,6 @@ class _NoVideo(LookupError):
 
 
 def _frames(video: Path) -> list[str]:
-    """Up to FRAMES frames, evenly through the video. Ones ffmpeg can't take
-    are left out: the picture can end before the sound, whose length the
-    container gives."""
     probe = subprocess.run(
         [
             *("ffprobe", "-v", "error", "-show_entries", "format=duration"),
@@ -278,8 +224,6 @@ def _frames(video: Path) -> list[str]:
 
 
 def _transcript(video: Path) -> str | None:
-    """What is said in the first MAX_AUDIO_S, or None when nothing is: music,
-    silence, no sound at all."""
     import numpy as np
     from faster_whisper import WhisperModel  # type: ignore[import-untyped]
 
@@ -307,8 +251,6 @@ def _ffmpeg(*args: str) -> bytes:
 
 
 def _main() -> None:
-    """The child: `<url> <folder>`. Exits NO_VIDEO when the post has no video,
-    or 1 when it can't be read, with the reason on stderr."""
     sandbox.limit(MEMORY_CAP)
     url, folder = sys.argv[1], Path(sys.argv[2])
     try:

@@ -14,19 +14,6 @@ MAX_LISTING_TITLES = 25
 
 
 class RedditExtractor:
-    """Use Reddit's public JSON API by appending `.json` to the post URL.
-
-    Handles three URL shapes:
-      - Comment threads (`/r/<sub>/comments/<id>/...`) → title, selftext,
-        link URL, and top comments.
-      - Subreddit / user feeds (`/r/<sub>/`, `/u/<user>/`) → list of post
-        titles in the current view.
-      - `redd.it/<id>` short links → rewritten to the canonical comments URL.
-
-    No auth required for public content. On failure (private sub, deleted
-    post, rate limit) we fall back to a stub so the link is still saved.
-    """
-
     source = "reddit"
 
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
@@ -57,7 +44,6 @@ class RedditExtractor:
 async def _resolve_share_link(client: httpx.AsyncClient, url: str) -> str:
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
-    # Pattern: ["r", "<sub>", "s", "<id>"]
     if len(parts) >= 4 and parts[0] == "r" and parts[2] == "s":
         resp = await client.get(url)
         return str(resp.url)

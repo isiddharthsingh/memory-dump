@@ -103,7 +103,6 @@ class YouTubeExtractor:
             return None
 
         api = YouTubeTranscriptApi()
-        # Try English first, then fall back to whatever language is available.
         try:
             fetched = api.fetch(video_id, languages=["en", "en-US", "en-GB"])
         except Exception as exc:

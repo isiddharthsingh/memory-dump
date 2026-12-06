@@ -1,15 +1,3 @@
-"""Which failures a later try can get past, and what a client may see of one.
-
-Transient: a provider that is rate-limiting, overloaded, unreachable or slow; a
-site that timed out or answered 5xx; upload storage (SeaweedFS, S3) that is
-unreachable or answered 5xx; a provider this process has stopped calling for a
-moment (`ProviderUnavailable`). Jobs retry those
-(app/workers/jobs.py) and the API answers them with 503 and Retry-After.
-Anything else (a bad request, a 404, a page that isn't public) would only fail
-the same way again. So would a call past the month's spend limit
-(`SpendLimitReached`), until the month ends or the user changes something.
-"""
-
 from __future__ import annotations
 
 from datetime import date
@@ -38,9 +26,6 @@ _VOYAGE_TRANSIENT = (
 
 
 class ProviderUnavailable(Exception):
-    """Claude or Voyage can't take a call now: its circuit is open after
-    failures in a row, or every slot of its concurrency cap stayed taken."""
-
     def __init__(self, provider: str, retry_after: float) -> None:
         super().__init__(f"{provider} is unavailable, try again in {retry_after:.0f}s")
         self.provider = provider
@@ -48,10 +33,6 @@ class ProviderUnavailable(Exception):
 
 
 class Refused(Exception):
-    """The model declined the request (stop_reason "refusal"), and so did
-    the fallback model when there was one. Asking again gets the same answer.
-    `by` names whose model it was when it wasn't Claude."""
-
     def __init__(self, category: str | None, by: str = "Claude") -> None:
         super().__init__(f"{by} declined this ({category or 'no category given'})")
         self.category = category
@@ -59,29 +40,18 @@ class Refused(Exception):
 
 
 class AccountRefusal(Exception):
-    """Work this account may not have done now, for a reason that is the
-    user's to change. Its text is written for them; the app shows it as it
-    is. Not transient: retrying won't help until they act."""
+    pass
 
 
 class ConsentRequired(AccountRefusal):
-    """The user hasn't agreed (or no longer agrees) to their content going to
-    the AI services, so nothing of theirs is sent to one."""
-
     def __init__(self) -> None:
         super().__init__(
-            # Settings › Privacy › AI processing allows it (and withdraws it).
             "AI processing is off, so Memory Dump can't read this or answer. "
             "Allow AI processing in Settings, then try again."
         )
 
 
 class SpendLimitReached(AccountRefusal):
-    """The user's spend this month has reached its limit: the free allowance
-    on the server's keys, (`own`) the limit they set for their own keys, or
-    (`voyage`) what an account on its own model key may use of the server's
-    Voyage key. Its text is written for the user; the app shows it as it is."""
-
     def __init__(self, *, own: bool, limit: Decimal, resets: date, voyage: bool = False) -> None:
         amount, day = f"${limit:.2f}", f"{resets:%B} {resets.day}"
         if own:
@@ -127,13 +97,10 @@ def is_transient(exc: BaseException) -> bool:
 
 
 def from_site(exc: BaseException) -> bool:
-    """Whether the failure came from the site being saved rather than from
-    Claude or Voyage. Sites get fewer tries: a dead link mostly stays dead."""
     return isinstance(exc, httpx.HTTPError | TimeoutError)
 
 
 def retry_after(exc: BaseException) -> float | None:
-    """The seconds the provider or site asked us to wait, when it said."""
     if isinstance(exc, ProviderUnavailable | ProviderError):
         return exc.retry_after
     headers = getattr(getattr(exc, "response", None), "headers", None)
@@ -146,7 +113,6 @@ def retry_after(exc: BaseException) -> float | None:
 
 
 def user_message(exc: BaseException) -> str:
-    """What a client may see of a failure: nothing of its internals."""
     if isinstance(exc, AccountRefusal):
         return str(exc)
     if isinstance(exc, ProviderError):
@@ -159,8 +125,6 @@ def user_message(exc: BaseException) -> str:
 
 
 def _own_key_message(exc: ProviderError) -> str:
-    """A failure on the user's own key says whose it is, so they know to
-    look at their account with that provider and not at this app."""
     who = catalog.name(exc.provider)
     if exc.status_code in (401, 403):
         return f"{who} didn't accept your API key. Check it in Settings."

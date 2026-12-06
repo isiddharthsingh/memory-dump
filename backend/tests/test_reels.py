@@ -1,9 +1,3 @@
-"""Instagram reels: the child that reads one (frames, then the transcript), the
-parent that keeps what it had when it runs out of time, the extractor's
-sections, and the frames in the analysis call. Run via
-`docker compose exec api pytest tests/test_reels.py` (the child uses ffmpeg
-and the Whisper model in the image)."""
-
 import base64
 import contextlib
 import io
@@ -67,7 +61,6 @@ async def test_a_reel_becomes_sections_with_its_transcript_and_frames(
 
     monkeypatch.setattr(reel, "fetch", fetch)
     c = await InstagramExtractor().extract(URL, share_text="the lean one")
-    # Two thirds of the extraction's time, leaving the rest for the post's page.
     assert budgets == [get_settings().extract_timeout_s * 2 / 3]
     assert c.raw_text == (
         "Author: Arjay McCandless (@arjay_the_dev)\n\n"
@@ -81,7 +74,6 @@ async def test_a_reel_becomes_sections_with_its_transcript_and_frames(
     )
     assert c.thumbnail_url == "https://scontent.cdninstagram.com/cover.jpg"
     assert c.frames == [JPEG]
-    # The frames show the video; the cover would only repeat one of them.
     assert "image_b64" not in c.extra
 
 
@@ -130,8 +122,6 @@ async def test_a_posts_page_becomes_sections_free_of_blank_lines(
 
     monkeypatch.setattr(instagram, "public_client", client)
     c = await InstagramExtractor()._from_page(URL, "the lean one\n\nsaved for later")
-    # The reader splits sections at blank lines and takes only letters and
-    # spaces for a section's name.
     assert c.raw_text == (
         'Title: Arjay on Instagram: "Lean 4?\nCrazy."\n\n'
         'Description: 4,491 likes - "Lean 4?\nCrazy."\n\n'
@@ -141,7 +131,6 @@ async def test_a_posts_page_becomes_sections_free_of_blank_lines(
 
 
 def _video(path: Path, size: str, picture_s: int = 4) -> Path:
-    """Four seconds of a 440 Hz tone under `picture_s` of test pattern."""
     subprocess.run(
         [
             *("ffmpeg", "-v", "error", "-f", "lavfi", "-i"),
@@ -174,18 +163,16 @@ def test_the_child_writes_frames_and_a_transcript_beside_the_video(tmp_path: Pat
         "Lean 4 vs $12 server?",
         "https://scontent.cdninstagram.com/cover.jpg",
     )
-    # Frames fit in FRAME_PX either way up, and small ones aren't enlarged.
     assert len(got.frames) == reel.FRAMES
     assert _sizes(got.frames) == {(540, 960)}
     wide = tmp_path / "wide"
     wide.mkdir()
     reel.describe(_video(wide / "video.mp4", "1280x720"), {}, wide)
-    assert _sizes(reel.read(wide).frames) == {(960, 540)}  # type: ignore[union-attr]
+    assert _sizes(reel.read(wide).frames) == {(960, 540)}
     small = tmp_path / "small"
     small.mkdir()
     reel.describe(_video(small / "video.mp4", "320x240"), {}, small)
-    assert _sizes(reel.read(small).frames) == {(320, 240)}  # type: ignore[union-attr]
-    # A tone has no speech in it: no transcript rather than made-up words.
+    assert _sizes(reel.read(small).frames) == {(320, 240)}
     assert got.transcript is None
 
 
@@ -203,12 +190,9 @@ def test_the_parent_reads_only_a_whole_reel_of_the_right_shape(tmp_path: Path) -
     assert reel.read(tmp_path) is None
     file.write_text('{"frames": ["ZnJh')
     assert reel.read(tmp_path) is None
-    # The child reads what anyone can post, so what it writes is checked: at
-    # most FRAMES frames go on to Claude, each a JPEG of bounded size, text of
-    # bounded length, and nothing of the wrong type.
     whole = asdict(_reel(frames=[JPEG] * 20))
     file.write_text(json.dumps(whole))
-    assert len(reel.read(tmp_path).frames) == reel.FRAMES  # type: ignore[union-attr]
+    assert len(reel.read(tmp_path).frames) == reel.FRAMES
     huge = base64.b64encode(b"\xff\xd8" + bytes(reel.MAX_FRAME_BYTES)).decode("ascii")
     for wrong in (
         {"frames": [7]},
@@ -234,11 +218,9 @@ def test_the_parent_reads_neither_a_link_a_pipe_nor_too_much(tmp_path: Path) -> 
     file.symlink_to(elsewhere)
     assert reel.read(tmp_path) is None
     file.unlink()
-    # A pipe nobody writes to would block an ordinary read for good.
     os.mkfifo(file)
     assert reel.read(tmp_path) is None
     file.unlink()
-    # Whole and well formed, but bigger than any real reel's.
     file.write_text(json.dumps(asdict(_reel())) + " " * reel.MAX_FILE_BYTES)
     assert reel.read(tmp_path) is None
     # Nested too deep for the parser, which raises RecursionError.
@@ -257,7 +239,6 @@ async def test_a_folder_that_cant_be_set_up_falls_back_to_the_page(
 
 
 def _running() -> int:
-    """Children still running `python -m app.extractors.reel` (Linux: /proc)."""
     found = 0
     for proc in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
@@ -270,10 +251,7 @@ async def test_the_child_gets_no_secrets_and_is_killed_when_it_takes_too_long(
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret")
     assert "ANTHROPIC_API_KEY" not in reel.child_env()
-    # Only yt-dlp's Instagram extractor runs, so another site's link fails
-    # without being fetched.
     assert await reel.fetch("https://example.com/reel/abc/", timeout_s=30) is None
-    # Python alone takes longer than this to start: the child is killed.
     assert await reel.fetch(URL, timeout_s=0.01) is None
     assert _running() == 0
 
@@ -281,8 +259,6 @@ async def test_the_child_gets_no_secrets_and_is_killed_when_it_takes_too_long(
 async def test_a_child_out_of_time_still_gives_the_frames_it_wrote(
     child_script: Callable[[str], Path],
 ) -> None:
-    # It starts a helper (as yt-dlp starts ffmpeg), writes the frames, then
-    # transcribes forever.
     partial = json.dumps(asdict(reel.Reel(None, "a", "cap", None, [JPEG], None)))
     folder = child_script(
         'sleep 30 &\necho $! > "$(dirname "$0")/helper.pid"\n'
@@ -290,7 +266,6 @@ async def test_a_child_out_of_time_still_gives_the_frames_it_wrote(
     )
     got = await reel.fetch(URL, timeout_s=1)
     assert got == reel.Reel(None, "a", "cap", None, [JPEG], None)
-    # The helper went with it.
     assert not alive(int((folder / "helper.pid").read_text()))
 
 
@@ -312,8 +287,6 @@ async def test_the_child_runs_as_the_sandbox_user_in_a_folder_of_its_own(
     child_script: Callable[[str], Path], caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.INFO, logger=reel.__name__)
-    # It may write in its folder but not move it: that is in one it can't
-    # change. No other sandbox user may look inside it.
     child_script(
         'id -u >&2\nstat -c %a "$4" >&2\ntouch "$4/mine" || echo "cannot write" >&2\n'
         'mv "$4" "$4.moved" 2>/dev/null && echo moved >&2\nexit 1'
@@ -350,7 +323,6 @@ async def test_frames_go_to_claude_and_their_on_screen_text_comes_back(
     assert [b["source"]["data"] for b in blocks[:2]] == ["AAAA", "BBBB"]
     assert '"on_screen"' in blocks[-1]["text"]
     assert "on_screen" in sent["schema"]["required"]
-    # Kept as one section: no blank lines.
     assert got.on_screen == "@hargup PR #153\nlean-derive-hargup 280,000"
 
     sent.clear()

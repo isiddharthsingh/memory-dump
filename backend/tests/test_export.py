@@ -1,5 +1,3 @@
-"""The Obsidian export: the notes, and the zip the route sends."""
-
 import io
 import uuid
 import zipfile
@@ -37,7 +35,6 @@ def test_an_item_note_carries_what_is_saved_of_it() -> None:
         details={
             "places": [{"name": "Ichiran", "address": "Shibuya"}, {"name": "Afuri", "address": ""}]
         },
-        # 23:30 UTC is already the next day in Tokyo.
         created_at=datetime(2026, 10, 29, 23, 30, tzinfo=UTC),
         done_at=datetime(2026, 11, 1, 12, tzinfo=UTC),
     )
@@ -149,7 +146,6 @@ def test_the_export_is_a_zip_of_the_users_ready_items_and_written_pages(
 ) -> None:
     from app.api import export as export_api
 
-    # Two items a query, so the export pages through them.
     monkeypatch.setattr(export_api, "BATCH", 2)
     mine, stranger = signup(client), signup(client)
     try:

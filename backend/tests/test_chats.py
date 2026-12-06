@@ -1,8 +1,3 @@
-"""Ask history saved per user.
-
-Run via `docker compose exec api pytest tests/test_chats.py`.
-"""
-
 import uuid
 from collections.abc import Iterator
 
@@ -36,7 +31,6 @@ def test_save_list_open_and_delete(client: TestClient, two_users: tuple) -> None
     a, _ = two_users
     first, second = str(uuid.uuid4()), str(uuid.uuid4())
     citation = {"kind": "item", "id": str(uuid.uuid4()), "title": "How to Do Great Work"}
-    # The app leaves nil fields out entirely.
     untitled = {"kind": "topic_page", "id": str(uuid.uuid4()), "slug": "writing"}
     turn = _turn("What did I save?", answer="Two essays [item:x]", citations=[citation, untitled])
 
@@ -125,7 +119,6 @@ def test_a_save_over_a_newer_version_is_refused(client: TestClient, two_users: t
     opened = client.get(f"/v1/chats/{chat}", headers=a).json()
     assert opened["version"] == 2
     assert [t["question"] for t in opened["turns"]] == ["First", "From the phone"]
-    # Without a version the save always wins, as builds from before versions expect.
     overwrite = client.put(f"/v1/chats/{chat}", json={"turns": [_turn("Overwrite")]}, headers=a)
     assert overwrite.json()["version"] == 3
 

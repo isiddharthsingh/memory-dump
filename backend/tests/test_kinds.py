@@ -1,5 +1,3 @@
-"""Kinds: what a save is for, its details, the done mark and the places list."""
-
 import uuid
 from collections.abc import Iterator
 from typing import Any
@@ -60,7 +58,6 @@ def test_an_analysis_keeps_only_its_kinds_details() -> None:
             {"name": " Ichiran ", "address": "Shibuya, Tokyo"},
             {"name": "Katz's", "address": ""},
             {"name": "  ", "address": "nowhere"},
-            # Named twice: kept once.
             {"name": "Ichiran", "address": "Shibuya, Tokyo "},
         ],
         "ingredients": ["noodles"],
@@ -82,10 +79,8 @@ def test_an_analysis_keeps_only_its_kinds_details() -> None:
     )
     assert read_kind({**filled, "kind": "product"}) == ("product", {"price": "$12"})
     assert read_kind({**filled, "kind": "media"}) == ("media", None)
-    # A kind it doesn't know, or none, is "other".
     assert read_kind({"kind": "idea"}) == ("other", None)
     assert read_kind({}) == ("other", None)
-    # Every analysis is asked for the kind and its details.
     assert {"kind", "places", "ingredients", "steps", "price"} <= set(schema()["required"])
 
 
@@ -107,7 +102,6 @@ def test_the_library_lists_by_kind_and_by_done(
     assert marked.status_code == 200
     first = marked.json()["done_at"]
     assert first is not None
-    # Marking it again keeps the first time; nothing is analysed again.
     again = client.put(f"/v1/items/{place}/done", json={"done": True}, headers=auth).json()
     assert again["done_at"] == first and again["status"] == "ready"
     assert listed(done="true") == [place]
@@ -139,7 +133,6 @@ def test_the_map_gets_every_place_of_the_users_items_only(
             details={"places": [{"name": "X", "address": ""}]},
         )
         places = client.get("/v1/items/places", headers=auth).json()
-        # When and where from it was saved, for "from a reel you saved Oct 30".
         assert {(p["source"], bool(p.pop("saved"))) for p in places} == {("web", True)}
         assert places == [
             {
@@ -159,7 +152,6 @@ def test_the_map_gets_every_place_of_the_users_items_only(
                 "source": "web",
             },
         ]
-        # Someone else's item can't be marked, or seen.
         assert (
             client.put(f"/v1/items/{theirs}/done", json={"done": True}, headers=auth).status_code
             == 404
@@ -197,9 +189,8 @@ def test_classify_fills_in_items_from_before_kinds(
         }
 
     monkeypatch.setattr(analyze, "claude_json", claude_json)
-    failed = client.portal.call(classify_worker.classify_all, user_id)  # type: ignore[union-attr]
+    failed = client.portal.call(classify_worker.classify_all, user_id)
     assert failed == 0
-    # Only the items without a kind were read, from what is saved of them.
     assert len(asked) == 2
     assert "Summary: Ramen in Tokyo." in asked[-1]["messages"][0]["content"]
     assert set(asked[0]["schema"]["required"]) == {
@@ -219,7 +210,6 @@ def test_classify_fills_in_items_from_before_kinds(
         }
     assert rows == {
         old: ("place", {"places": [{"name": "Ichiran", "address": "Tokyo"}]}),
-        # One Claude won't read is "other", so the next run leaves it alone.
         declined: ("other", None),
         already: ("recipe", None),
     }

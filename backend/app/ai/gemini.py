@@ -1,22 +1,3 @@
-"""Model calls made with a user's own Google Gemini key.
-
-Takes a request in the Anthropic Messages shape (what every call site
-builds), makes it against the Gemini API's `generateContent` or
-`streamGenerateContent`, and answers with the types in app/ai/wire.py, so a
-call site reads the answer as it reads Claude's.
-
-What doesn't map one to one:
-- Gemini names a function's result by the function, not by the call, so a
-  `tool_result` takes its name from the call it answers in the turn before.
-- Gemini 3 signs the function calls it makes (`thoughtSignature`, beside
-  `functionCall` in the part) and rejects a turn sent back without the
-  signature, so each call keeps its part (`ToolUse.raw`) and is echoed as it
-  came.
-- Thinking is billed as output but counted apart from the answer's tokens.
-
-The key travels only in the `x-goog-api-key` header, never in a URL.
-"""
-
 from __future__ import annotations
 
 import json
@@ -30,7 +11,6 @@ import httpx
 from app.ai import wire
 
 BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
-# How long the key check waits for the list of models.
 CHECK_TIMEOUT_S = 15.0
 
 # Gemini 3 takes low, medium or high.
@@ -62,7 +42,6 @@ def _timeout(timeout_s: float) -> httpx.Timeout:
 
 
 def _error(provider: str, response: httpx.Response) -> wire.ProviderError:
-    """A non-2xx answer, whose body has been read."""
     error = wire.refused(provider, response)
     # Google answers a key it doesn't know with 400 (INVALID_ARGUMENT, reason
     # API_KEY_INVALID), where every other provider says 401; say the same,
@@ -105,8 +84,6 @@ def _user_parts(content: str | list[Any], calls: dict[str, wire.ToolUse]) -> lis
 
 
 def _model_parts(content: str | list[Any]) -> tuple[list[dict[str, Any]], dict[str, wire.ToolUse]]:
-    """An assistant turn as Gemini's parts, and its calls by id for the
-    results that follow."""
     if isinstance(content, str):
         return [{"text": content}], {}
     parts: list[dict[str, Any]] = []
@@ -137,8 +114,6 @@ def _contents(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def _body(params: dict[str, Any]) -> dict[str, Any]:
-    """The request as `generateContent` takes it. Keys Gemini has nothing for
-    (`betas`, `fallbacks`) are left out."""
     config: dict[str, Any] = {"maxOutputTokens": params["max_tokens"]}
     output = params.get("output_config") or {}
     if output.get("format"):
@@ -172,8 +147,6 @@ def _body(params: dict[str, Any]) -> dict[str, Any]:
 
 
 class _Answer:
-    """One answer, put together from one response or from a stream's chunks."""
-
     def __init__(self, provider: str, model: str) -> None:
         self.provider = provider
         self.model = model
@@ -185,7 +158,6 @@ class _Answer:
         self.usage: dict[str, Any] = {}
 
     def add(self, data: dict[str, Any]) -> str:
-        """Takes in a response or a chunk and returns the text it brought."""
         if "error" in data:
             # A stream that fails after its 200 says so in a chunk.
             error = data["error"]
@@ -251,7 +223,6 @@ class _Answer:
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
-    """The JSON of each server-sent event: its `data:` lines, up to a blank one."""
     data: list[str] = []
     async for line in response.aiter_lines():
         if line.startswith("data:"):
@@ -264,9 +235,6 @@ async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:
 
 
 class _Stream:
-    """A streamed answer. Both ways of reading it draw on one iterator, so
-    `get_final_message` picks up wherever `text_stream` was left."""
-
     def __init__(self, provider: str, response: httpx.Response, model: str) -> None:
         self._provider = provider
         self._response = response
@@ -310,7 +278,6 @@ async def _call(
 async def create(
     provider: str, key: str, params: dict[str, Any], *, timeout_s: float
 ) -> wire.Message:
-    """One `generateContent` call."""
     data = await _call(
         provider,
         key,
@@ -328,8 +295,6 @@ async def create(
 async def stream(
     provider: str, key: str, params: dict[str, Any], *, timeout_s: float
 ) -> AsyncIterator[wire.Stream]:
-    """A `streamGenerateContent` call, read as server-sent events. Leaving the
-    block closes the response."""
     client = wire.http()
     request = client.build_request(
         "POST",
@@ -356,8 +321,6 @@ async def stream(
 
 
 async def check_key(provider: str, key: str) -> None:
-    """Returns when Google takes the key (it lists a model), raises
-    `wire.ProviderError` when it doesn't."""
     await _call(
         provider,
         key,

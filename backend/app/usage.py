@@ -1,11 +1,3 @@
-"""Tokens spent on models and Voyage, and what they cost: per user, day, model
-and whose key paid in `llm_usage` (the month's free allowance and a user's own
-spend limit are sums over it, app/ai/routing.py), and in Prometheus without
-the user. "platform" is the server's key, counted against the user's
-allowance; "own" is the user's key; "exempt" is the server's key for work
-that is the server's own, counted against nobody. The user comes from the log context: get_current_user binds it for
-a request, the jobs bind it once they know whose item they hold."""
-
 from __future__ import annotations
 
 import logging
@@ -30,15 +22,12 @@ _TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_to
 async def record_claude(
     purpose: str, model: str, usage: Any, *, provider: str = "anthropic", own: bool = False
 ) -> None:
-    """A model call's tokens. `provider` and `own` say which key made it: the
-    server's Anthropic key unless told otherwise."""
     tokens = {
         "input_tokens": usage.input_tokens or 0,
         "output_tokens": usage.output_tokens or 0,
         "cache_read_tokens": getattr(usage, "cache_read_input_tokens", None) or 0,
         "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", None) or 0,
     }
-    # OpenRouter says what it billed.
     billed = getattr(usage, "cost", None)
     await _record(provider, purpose, model, tokens, own=own, billed=billed)
 
@@ -46,7 +35,6 @@ async def record_claude(
 async def record_voyage(
     purpose: str, model: str, total_tokens: int | None, *, own: bool = False
 ) -> None:
-    """A Voyage call's tokens; `own` when the user's Voyage key made it."""
     await _record("voyage", purpose, model, {"input_tokens": total_tokens or 0}, own=own)
 
 
@@ -59,8 +47,6 @@ async def _record(
     own: bool = False,
     billed: float | None = None,
 ) -> None:
-    # The server's own work on a user's rows (routing.EXEMPT_JOBS) is kept
-    # apart: counted as theirs, it would use up their month's allowance.
     billed_to = "own" if own else "exempt" if routing.exempt() else "platform"
     for kind, n in tokens.items():
         if n:
@@ -90,5 +76,4 @@ async def _record(
             await session.execute(stmt)
             await session.commit()
     except Exception:
-        # Losing a count beats failing the call that spent it.
         log.warning("couldn't record token usage", exc_info=True)

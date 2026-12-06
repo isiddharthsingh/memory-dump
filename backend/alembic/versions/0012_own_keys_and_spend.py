@@ -43,8 +43,6 @@ def upgrade() -> None:
         ),
     )
 
-    # Usage from before this counts as the server's and costs nothing: the
-    # month's free allowance starts from the calls made after the upgrade.
     op.add_column(
         "llm_usage",
         sa.Column("billed_to", sa.String(8), nullable=False, server_default="platform"),
@@ -57,8 +55,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # A day's rows for one model, paid by the server and by the user's key,
-    # become one again.
     op.execute(
         """
         WITH merged AS (

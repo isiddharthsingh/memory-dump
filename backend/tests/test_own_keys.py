@@ -1,7 +1,3 @@
-"""A user's own provider keys, the month's free allowance, and their own
-spend limit: what is stored, where a call is routed, and when it is refused.
-No provider is called; the key check and the adapters are stubbed."""
-
 import asyncio
 import contextlib
 import uuid
@@ -63,7 +59,6 @@ def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
 
 @pytest.fixture
 def accepted(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str, str | None]]:
-    """Every key passes the provider's check; returns what was checked."""
     checked: list[tuple[str, str, str | None]] = []
 
     async def check_key(provider: str, key: str, region: str | None = None) -> None:
@@ -90,9 +85,6 @@ def _spend(
 
 
 def _as_user[T](client: TestClient, user_id: uuid.UUID, call: Callable[[], Awaitable[T]]) -> T:
-    """Runs `call` on the app's event loop with the user bound, as a request
-    or a job of theirs would."""
-
     async def run() -> T:
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(user_id=str(user_id))
@@ -101,10 +93,7 @@ def _as_user[T](client: TestClient, user_id: uuid.UUID, call: Callable[[], Await
         finally:
             structlog.contextvars.clear_contextvars()
 
-    return client.portal.call(run)  # type: ignore[union-attr]
-
-
-# --- prices ---------------------------------------------------------------
+    return client.portal.call(run)
 
 
 def test_a_call_costs_its_tokens_at_the_list_price() -> None:
@@ -116,10 +105,8 @@ def test_a_call_costs_its_tokens_at_the_list_price() -> None:
         cache_read_tokens=1_000_000,
         cache_write_tokens=1_000_000,
     )
-    # $2 in, $1 out, $0.10 read from the cache, $2.50 written to it.
     assert cost == Decimal("5.6")
     assert pricing.cost("voyage", "voyage-3-large", input_tokens=1_000_000) == Decimal("0.18")
-    # What the provider says it billed wins over the table.
     assert pricing.cost("openrouter", "x/unknown", input_tokens=5, billed=0.0123) == Decimal(
         "0.0123"
     )
@@ -132,7 +119,6 @@ def test_a_dated_or_unknown_model_is_never_free() -> None:
     assert pricing.price("anthropic", "claude-opus-5-5-20260901").input == 4
     assert pricing.price("anthropic", "some-new-model").input == 10
     assert pricing.price("voyage", "voyage-9").input == 0.18
-    # Bedrock's in-region endpoint charges a tenth more.
     assert pricing.price("bedrock", "anthropic.claude-haiku-5-5").output == pytest.approx(0.55)
 
 
@@ -155,9 +141,6 @@ def test_a_pick_the_provider_no_longer_offers_falls_back_to_its_default() -> Non
     assert catalog.chosen("gemini", picked) == catalog.PROVIDERS["gemini"].defaults
 
 
-# --- sealing --------------------------------------------------------------
-
-
 def test_a_sealed_key_opens_only_with_the_same_secret(monkeypatch: pytest.MonkeyPatch) -> None:
     sealed = secretbox.seal(KEY)
     assert KEY not in sealed
@@ -169,9 +152,6 @@ def test_a_sealed_key_opens_only_with_the_same_secret(monkeypatch: pytest.Monkey
     assert not secretbox.available()
 
 
-# --- the settings routes --------------------------------------------------
-
-
 def test_a_new_account_is_on_the_free_allowance(
     client: TestClient, account: tuple[dict[str, str], uuid.UUID]
 ) -> None:
@@ -181,7 +161,6 @@ def test_a_new_account_is_on_the_free_allowance(
     assert body["free"]["limit"] == 3.0 and body["free"]["spent"] == 0
     assert date.fromisoformat(body["free"]["resets"]) == routing.resets()
     assert body["own"] == {"limit": None, "spent": 0}
-    # Voyage counts toward the free allowance: no key, and no cap of its own.
     assert body["voyage"] == {
         "id": "voyage",
         "name": "Voyage",
@@ -227,7 +206,6 @@ def test_a_saved_key_is_checked_sealed_put_in_use_and_never_returned(
         ).one()
     assert KEY not in row.secret and secretbox.unseal(row.secret) == KEY
 
-    # Bedrock's key comes with a region, us-east-1 unless told.
     assert (
         client.put("/v1/ai/keys/bedrock", json={"key": KEY}, headers=headers).json()["provider"]
         == "bedrock"
@@ -246,7 +224,6 @@ def test_a_saved_key_is_checked_sealed_put_in_use_and_never_returned(
     )
     assert bad.status_code == 422
 
-    # Another account sees none of it.
     other = signup(client)
     try:
         theirs = client.get("/v1/ai", headers=other).json()
@@ -276,7 +253,6 @@ def test_a_key_the_provider_turns_down_is_not_saved(
     assert down.status_code == 503 and down.headers["Retry-After"] == "7"
     odd = client.put("/v1/ai/keys/bedrock", json={"key": KEY}, headers=headers)
     assert odd.status_code == 422 and "region" in odd.json()["detail"]
-    # Never the provider's own words.
     assert "sk-secret" not in refused.text + down.text + odd.text
 
     assert client.put("/v1/ai/keys/nope", json={"key": KEY}, headers=headers).status_code == 404
@@ -330,7 +306,6 @@ def test_choosing_the_provider_the_models_and_a_limit(
     }
     body = client.put("/v1/ai/models/gemini", json=picks, headers=headers).json()
     assert next(p for p in body["providers"] if p["id"] == "gemini")["chosen"] == picks
-    # Picks for one provider leave another's alone.
     client.put(
         "/v1/ai/models/openai",
         json={"analysis": "gpt-5.4-mini", "synthesis": "gpt-6.1-sol", "ask": "gpt-6-astra"},
@@ -353,14 +328,10 @@ def test_choosing_the_provider_the_models_and_a_limit(
         is None
     )
 
-    # Removing the key in use puts the account back on the server's models.
     body = client.delete("/v1/ai/keys/gemini", headers=headers).json()
     assert body["provider"] is None
     assert next(p for p in body["providers"] if p["id"] == "gemini")["key"] is None
     assert next(p for p in body["providers"] if p["id"] == "openai")["key"] is not None
-
-
-# --- routing and the limits -----------------------------------------------
 
 
 def test_the_free_allowance_ends_at_its_limit_but_not_for_an_admin(
@@ -386,7 +357,6 @@ def test_the_free_allowance_ends_at_its_limit_but_not_for_an_admin(
     body = client.get("/v1/ai", headers=headers).json()
     assert body["free"] == {"limit": 3.0, "spent": 3.01, "resets": day.isoformat()}
 
-    # The operator's own runs over every account aren't capped.
     async def reembed() -> routing.Route:
         structlog.contextvars.bind_contextvars(job="reembed")
         assert await routing.voyage() == routing.PLATFORM_VOYAGE
@@ -441,8 +411,6 @@ def test_an_own_key_takes_the_calls_past_the_free_allowance_up_to_its_own_limit(
     assert route.own and route.provider == "openrouter" and route.key == KEY
     assert route.user_id == user_id
     assert route.models == catalog.PROVIDERS["openrouter"].defaults
-    # Embeddings stay on the server's key: what was spent there before the
-    # key isn't Voyage's, so it doesn't count toward their month of it.
     assert _as_user(client, user_id, routing.voyage) == routing.PLATFORM_VOYAGE
 
     client.put("/v1/ai/limit", json={"limit": 2}, headers=headers)
@@ -455,7 +423,6 @@ def test_an_own_key_takes_the_calls_past_the_free_allowance_up_to_its_own_limit(
     body = client.get("/v1/ai", headers=headers).json()
     assert body["own"] == {"limit": 2.0, "spent": 2.0} and body["free"]["spent"] == 5.0
 
-    # Back on the server's models, the used-up allowance stops them again.
     client.put("/v1/ai/provider", json={"provider": None}, headers=headers)
     with pytest.raises(SpendLimitReached) as free:
         _as_user(client, user_id, routing.resolve)
@@ -470,7 +437,6 @@ def test_on_an_own_key_the_servers_voyage_is_free_up_to_its_own_monthly_cap(
 ) -> None:
     headers, user_id = account
     client.put("/v1/ai/keys/gemini", json={"key": KEY}, headers=headers)
-    # Only Voyage's models count toward it, whatever else the server's keys did.
     _spend(db, user_id, "40")
     _spend(db, user_id, "0.99", model="voyage-3-large")
     assert _as_user(client, user_id, routing.voyage) == routing.PLATFORM_VOYAGE
@@ -486,10 +452,8 @@ def test_on_an_own_key_the_servers_voyage_is_free_up_to_its_own_monthly_cap(
         "You've used this month's free $1.00 of Voyage, which indexes and searches your "
         f"saves. Add your own Voyage key in Settings, or wait until {day:%B} {day.day}."
     )
-    # Their models are on their own key and go on.
     assert _as_user(client, user_id, routing.resolve).own
 
-    # Last month's doesn't count, a server without the cap has none, nor an admin.
     with db.begin() as conn:
         conn.execute(
             update(LlmUsage.__table__)
@@ -507,8 +471,6 @@ def test_on_an_own_key_the_servers_voyage_is_free_up_to_its_own_monthly_cap(
 
 
 class _OwnVoyage:
-    """Stands in for a Voyage client made with a user's key."""
-
     keys: list[str] = []
     failure: Exception | None = None
 
@@ -526,9 +488,6 @@ class _OwnVoyage:
 
 @pytest.fixture
 def own_voyage(monkeypatch: pytest.MonkeyPatch) -> type[_OwnVoyage]:
-    """Voyage clients made for a call are stand-ins, and the server's own
-    Voyage client must not be used."""
-
     def server() -> None:
         raise AssertionError("the server's Voyage key was used")
 
@@ -556,7 +515,6 @@ def test_a_voyage_key_of_their_own_makes_their_voyage_calls_beside_the_provider_
     assert saved.status_code == 200, saved.text
     assert accepted[-1] == ("voyage", VOYAGE_KEY, None)
     body = saved.json()
-    # Saved beside the provider's key, never in its place, and never returned.
     assert body["provider"] == "anthropic"
     assert "voyage" not in [p["id"] for p in body["providers"]]
     assert body["voyage"]["key"]["hint"] == "VOYG" and body["voyage"]["limit"] is None
@@ -578,7 +536,6 @@ def test_a_voyage_key_of_their_own_makes_their_voyage_calls_beside_the_provider_
 
     _as_user(client, user_id, calls)
     assert own_voyage.keys == [VOYAGE_KEY, VOYAGE_KEY]
-    # Billed to them: $0.18 of embedding and $0.05 of reranking.
     assert [row for row in _usage(db, user_id) if row.billed_to == "own"] == [
         ("rerank-2.5", "own", Decimal("0.05000000"), 1),
         ("voyage-3-large", "own", Decimal("0.18000000"), 1),
@@ -586,14 +543,12 @@ def test_a_voyage_key_of_their_own_makes_their_voyage_calls_beside_the_provider_
     body = client.get("/v1/ai", headers=headers).json()
     assert body["own"]["spent"] == 0.23 and body["voyage"]["spent"] == 2.0
 
-    # It counts toward the limit they set for their own keys.
     client.put("/v1/ai/limit", json={"limit": 0.2}, headers=headers)
     with pytest.raises(SpendLimitReached) as reached:
         _as_user(client, user_id, routing.voyage)
     assert reached.value.own
     client.put("/v1/ai/limit", json={"limit": None}, headers=headers)
 
-    # It has no models and is never the provider in use.
     assert (
         client.put("/v1/ai/provider", json={"provider": "voyage"}, headers=headers).status_code
         == 404
@@ -601,7 +556,6 @@ def test_a_voyage_key_of_their_own_makes_their_voyage_calls_beside_the_provider_
     picks = {"analysis": "voyage-3-large", "synthesis": "voyage-3-large", "ask": "voyage-3-large"}
     assert client.put("/v1/ai/models/voyage", json=picks, headers=headers).status_code == 404
 
-    # Without it they are back on the server's Voyage, already past their month of it.
     body = client.delete("/v1/ai/keys/voyage", headers=headers).json()
     assert body["provider"] == "anthropic"
     assert body["voyage"]["key"] is None and body["voyage"]["limit"] == 1.0
@@ -617,7 +571,6 @@ def test_a_voyage_key_works_on_the_free_allowance_too_and_its_failures_are_the_u
     own_voyage: type[_OwnVoyage],
 ) -> None:
     headers, user_id = account
-    # A key Voyage turns down isn't saved.
     own_voyage.failure = voyage_error.AuthenticationError("Provided API key is invalid.", None, 401)
     refused = client.put("/v1/ai/keys/voyage", json={"key": VOYAGE_KEY}, headers=headers)
     assert refused.status_code == 422, refused.text
@@ -626,14 +579,12 @@ def test_a_voyage_key_works_on_the_free_allowance_too_and_its_failures_are_the_u
 
     own_voyage.failure = None
     body = client.put("/v1/ai/keys/voyage", json={"key": VOYAGE_KEY}, headers=headers).json()
-    # Still on the server's models, with the allowance used up; Voyage is theirs.
     assert body["provider"] is None and body["voyage"]["key"]["hint"] == "VOYG"
     _spend(db, user_id, "3")
     with pytest.raises(SpendLimitReached):
         _as_user(client, user_id, routing.resolve)
     assert _as_user(client, user_id, routing.voyage).own
 
-    # A failure on it names Voyage and leaves the server's circuit alone.
     before = clients._breakers["voyage"].failures
     own_voyage.failure = voyage_error.AuthenticationError("Provided API key is invalid.", None, 401)
     with pytest.raises(ProviderError) as failed:
@@ -661,18 +612,12 @@ def test_a_key_sealed_with_another_secret_reads_as_a_rejected_key(
     assert (
         user_message(failed.value) == "Anthropic didn't accept your API key. Check it in Settings."
     )
-    # Theirs to fix, so a 4xx with the sentence, not a failure of the server's.
     refused = client.post("/v1/ask", json={"question": "anything?"}, headers=headers)
     assert refused.status_code == 424
     assert refused.json()["detail"] == user_message(failed.value)
 
 
-# --- the calls ------------------------------------------------------------
-
-
 class _Adapter:
-    """Stands in for an adapter module: records what it was asked."""
-
     def __init__(self, usage: Usage) -> None:
         self.usage = usage
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
@@ -722,9 +667,7 @@ def test_a_call_on_an_own_key_goes_to_that_providers_model_and_is_billed_to_the_
     assert (provider, key) == ("openai", KEY)
     assert params["model"] == "gpt-6.1-sol"
     assert params["output_config"] == {"effort": "medium"}
-    # Anthropic's refusal fallback is for Anthropic's API alone.
     assert "fallbacks" not in params and "betas" not in params
-    # $2 in and $1 out, on the user's key, under the model that was asked for.
     assert _usage(db, user_id) == [("gpt-6.1-sol", "own", Decimal("3.00000000"), 1)]
     assert client.get("/v1/ai", headers=headers).json()["own"]["spent"] == 3.0
 
@@ -744,7 +687,6 @@ def test_each_job_gets_the_users_model_for_it_whatever_the_server_runs_them_on(
     client.put("/v1/ai/models/openai", json=picks, headers=headers)
     adapter = _Adapter(Usage())
     monkeypatch.setitem(clients._ADAPTERS, "openai", adapter)
-    # A server that runs every job on one model says nothing about the user's.
     for job in JOBS:
         monkeypatch.setattr(get_settings(), f"claude_{job}_model", "claude-haiku-5-5")
 
@@ -848,7 +790,6 @@ def test_a_call_on_the_servers_key_is_priced_and_counts_toward_the_allowance(
         )
 
     _as_user(client, user_id, call)
-    # $0.05 of reranking, then $2 in and $1 out on Opus: over the $3 together.
     assert _usage(db, user_id) == [
         ("claude-opus-5-5", "platform", Decimal("3.00000000"), 1),
         ("rerank-2.5", "platform", Decimal("0.05000000"), 1),
@@ -857,9 +798,6 @@ def test_a_call_on_the_servers_key_is_priced_and_counts_toward_the_allowance(
     with pytest.raises(SpendLimitReached):
         _as_user(client, user_id, call)
     assert len(_usage(db, user_id)) == 2
-
-
-# --- the routes that spend ------------------------------------------------
 
 
 def test_past_the_limit_ask_and_retry_say_so_before_they_start(
@@ -886,12 +824,8 @@ def test_past_the_limit_ask_and_retry_say_so_before_they_start(
         assert resp.status_code == 402, resp.text
         assert resp.json()["detail"].startswith("You've used this month's free $3.00.")
     assert jobs == []
-    # A save is still taken: it is kept, and fails with the reason later.
     saved = client.post("/v1/ingest", json={"url": "https://example.com/b"}, headers=headers)
     assert saved.status_code == 202
-
-
-# --- what the review found -------------------------------------------------
 
 
 def test_a_key_that_cant_travel_in_a_header_is_refused_before_any_provider_sees_it(
@@ -909,8 +843,6 @@ def test_a_key_that_cant_travel_in_a_header_is_refused_before_any_provider_sees_
 
 
 class _Server:
-    """Stands in for the server's Claude and Voyage clients."""
-
     def __init__(self, stream: Any = None) -> None:
         self.beta = SimpleNamespace(messages=self)
         self._stream = stream
@@ -953,7 +885,6 @@ def test_taking_a_deleted_item_out_of_the_wiki_is_never_held_back_or_billed_to_t
     with pytest.raises(SpendLimitReached):
         _as_user(client, user_id, cleanup)
     _as_user(client, user_id, forget_item)
-    # The server's own work: its cost is kept, and counted against nobody.
     exempt = [row for row in _usage(db, user_id) if row.billed_to == "exempt"]
     assert [(row.model, row.cost_usd) for row in exempt] == [
         ("claude-sonnet-5-5", Decimal("1.00000000")),
@@ -971,7 +902,6 @@ def test_an_answer_left_before_its_end_still_counts(
     _, user_id = account
 
     class Stream:
-        # What the SDK knows mid-answer: the prompt's count, and the text so far.
         current_message_snapshot = SimpleNamespace(
             model="claude-opus-5-5",
             usage=SimpleNamespace(input_tokens=250_000, output_tokens=1),
@@ -989,15 +919,12 @@ def test_an_answer_left_before_its_end_still_counts(
     async def stopped() -> None:
         with pytest.raises(asyncio.CancelledError):
             async with clients.claude_stream(purpose="ask", job="ask", effort="low", max_tokens=9):
-                # The app's Stop: the request is cancelled mid-answer.
                 raise asyncio.CancelledError
         await asyncio.gather(*clients._settling)
 
     _as_user(client, user_id, stopped)
-    # $1 of prompt, and 50,000 tokens of answer ($1) told from its 200,000 characters.
     assert _usage(db, user_id) == [("claude-opus-5-5", "platform", Decimal("2.00000000"), 1)]
 
-    # A stream nothing came from has spent nothing that is known.
     monkeypatch.setattr(clients, "anthropic_client", lambda: _Server(SimpleNamespace()))
     _as_user(client, user_id, stopped)
     assert len(_usage(db, user_id)) == 1
@@ -1090,26 +1017,20 @@ def test_where_voyage_would_refuse_nothing_is_fetched_or_paid_for_first(
         worked.append("fetched or paid for")
         raise AssertionError("worked on before Voyage was asked")
 
-    # The embedding comes last, so a save Voyage would refuse is stopped
-    # before its page is fetched or its analysis paid for on the user's key.
     monkeypatch.setattr(ingest, "get_extractor", unpaid)
     monkeypatch.setattr(ingest, "analyze", unpaid)
-    assert client.portal.call(ingest.ingest_item, {"job_try": 1}, str(item_id)) == "failed"  # type: ignore[union-attr]
+    assert client.portal.call(ingest.ingest_item, {"job_try": 1}, str(item_id)) == "failed"
     with db.connect() as conn:
         error = conn.execute(select(Item.error).where(Item.id == item_id)).scalar_one()
     assert error.startswith("SpendLimitReached: You've used this month's free $1.00 of Voyage")
 
-    # So is a retry, which says why instead of queueing the same failure.
     retry = client.post(f"/v1/items/{item_id}/retry", headers=headers)
     assert retry.status_code == 402, retry.text
     assert retry.json()["detail"].startswith("You've used this month's free $1.00 of Voyage")
     assert jobs == []
 
-    # And a correction's rewrite, which would be thrown away unembedded.
     monkeypatch.setattr(correct.ai, "correct_page", unpaid)
-    outcome = client.portal.call(  # type: ignore[union-attr]
-        correct.correct_page, {"job_try": 1}, str(user_id), str(page_id)
-    )
+    outcome = client.portal.call(correct.correct_page, {"job_try": 1}, str(user_id), str(page_id))
     assert outcome == "failed"
     with db.connect() as conn:
         page = conn.execute(

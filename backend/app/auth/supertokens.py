@@ -1,14 +1,3 @@
-"""SuperTokens setup: email/password sign-in, sessions, and the user dashboard.
-
-SuperTokens serves its own routes under /auth (signup, signin, signout,
-session/refresh, dashboard) through the middleware added in app.main. The app
-sends `st-auth-mode: header`, so tokens travel in the `st-access-token` and
-`st-refresh-token` response headers and come back as `Authorization: Bearer`.
-
-The overrides below create the app's `users` row whenever SuperTokens creates
-an email/password user, whether from the app's sign-up form or the dashboard.
-"""
-
 from __future__ import annotations
 
 import re
@@ -32,9 +21,6 @@ from app.config import Settings
 from app.db.models import User
 from app.db.session import get_sessionmaker
 
-# Optional sign-up form fields, kept in users.display_name and users.phone. The
-# app asks for the name and offers the phone; builds from before the phone
-# field and the dashboard send neither.
 NAME_FIELD = "name"
 PHONE_FIELD = "phone"
 _DISPLAY_NAME_KEY = "memory_dump_display_name"
@@ -58,9 +44,6 @@ async def _validate_name(value: Any, _tenant_id: str) -> str | None:
 
 
 def phone_number(value: Any) -> str | None:
-    """A phone number as `+` and its digits, country code first, or None when
-    it isn't one: a `+`, then 7 to 15 digits 0-9 of which the first isn't 0
-    (no country code starts with it), spaced or punctuated the usual ways."""
     if not isinstance(value, str):
         return None
     number = re.sub(r"[\s().-]", "", value)
@@ -71,7 +54,6 @@ BAD_PHONE = "Enter a valid phone number with its country code"
 
 
 async def _validate_phone(value: Any, _tenant_id: str) -> str | None:
-    # Optional: left out or left empty, no number is kept.
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     return None if phone_number(value) else BAD_PHONE
@@ -89,7 +71,6 @@ def _override_apis(original: APIInterface, allow_signup: bool) -> APIInterface:
         user_context: dict[str, Any],
     ):
         if not allow_signup:
-            # Sign-in still works, and the dashboard can still create users.
             return GeneralErrorResponse("Sign-ups are closed on this server.")
         # The recipe's sign_up below only sees email and password, so hand it
         # the name and phone through the user context.
@@ -145,8 +126,6 @@ def _override_functions(original: RecipeInterface) -> RecipeInterface:
                     )
                     await db.commit()
             except Exception:
-                # No session has been issued yet; drop the login so the email
-                # can sign up again instead of owning an account with no row.
                 await delete_user(result.user.id)
                 raise
         return result
@@ -172,8 +151,6 @@ def init_supertokens(settings: Settings) -> None:
         mode="asgi",
         telemetry=False,
         recipe_list=[
-            # Header-based only, as the app uses them: no cookie sessions,
-            # which would need CSRF protection this API doesn't have.
             session.init(get_token_transfer_method=lambda _request, _for_create, _ctx: "header"),
             emailpassword.init(
                 sign_up_feature=emailpassword.InputSignUpFeature(
@@ -192,8 +169,6 @@ def init_supertokens(settings: Settings) -> None:
                     functions=_override_functions,
                 ),
             ),
-            # The user management UI at {api_domain}/auth/dashboard, only
-            # while DASHBOARD_ENABLED is set (see Settings.dashboard_enabled).
             *([dashboard.init()] if settings.dashboard_enabled else []),
         ],
     )

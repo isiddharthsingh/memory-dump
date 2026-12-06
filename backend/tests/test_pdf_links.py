@@ -1,8 +1,3 @@
-"""A shared link to a PDF is read the way an uploaded PDF is (the vision
-provider, a thumbnail of its first page) instead of through trafilatura; an
-HTML page goes on as before. Every chunk after the first is embedded with the
-item's title and summary in front, and stored without them."""
-
 import gzip
 import io
 import uuid
@@ -64,7 +59,6 @@ async def test_the_extractor_hands_over_a_pdf_and_keeps_html_as_it_was(
         if request.url.path == "/abs/2401.12345":
             return httpx.Response(302, headers={"Location": "/pdf/2401.12345v2"})
         if request.url.path == "/pdf/2401.12345v2":
-            # Sent as a generic download: known by its first bytes.
             return httpx.Response(
                 200, content=pdf, headers={"Content-Type": "application/octet-stream"}
             )
@@ -75,7 +69,6 @@ async def test_the_extractor_hands_over_a_pdf_and_keeps_html_as_it_was(
         "https://arxiv.org/abs/2401.12345", share_text="For the\n\nreading group"
     )
     assert content.pdf == pdf
-    # The file's name after the redirect, until the analysis names it.
     assert content.title == "2401.12345v2"
     assert content.raw_text == "User note:\nFor the\nreading group"
     assert content.thumbnail_url is None
@@ -127,7 +120,6 @@ def db() -> Iterator[Any]:
 
 @pytest.fixture
 def embedded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """What reaches Voyage, in place of Voyage."""
     texts: list[str] = []
 
     async def embed_texts(batch: list[str], input_type: str = "document") -> list[list[float]]:
@@ -182,7 +174,6 @@ def test_a_pdf_link_is_read_like_an_upload_with_a_thumbnail(
         db, user_id, "https://arxiv.org/pdf/2401.12345", share_text="for the reading group"
     )
     read: list[tuple[bytes, str]] = []
-    # Paragraphs long enough for three chunks.
     text = "\n\n".join(
         f"Section {i}. " + " ".join(["Loss falls with compute."] * 40) for i in range(3)
     )
@@ -199,7 +190,7 @@ def test_a_pdf_link_is_read_like_an_upload_with_a_thumbnail(
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
     monkeypatch.setattr(ingest_worker, "analyze", analyze)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     try:
         assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "ready"
         assert read == [(pdf, "2401.12345")]
@@ -209,7 +200,6 @@ def test_a_pdf_link_is_read_like_an_upload_with_a_thumbnail(
             "Scaling Laws",
             "Loss falls with compute.",
         )
-        # The reader's Body section (no blank lines in it), then the note.
         assert row.raw_text == (
             "Body:\n" + text.replace("\n\n", "\n") + "\n\nUser note:\nfor the reading group"
         )
@@ -219,7 +209,6 @@ def test_a_pdf_link_is_read_like_an_upload_with_a_thumbnail(
         assert resp.headers["content-type"] == "image/jpeg"
         assert Image.open(io.BytesIO(resp.content)).format == "JPEG"
 
-        # Stored plain; embedded with what the item is in front, after the first.
         chunks = _chunks(db, item_id)
         assert len(chunks) >= 2
         context = "Title: Scaling Laws\nSummary: Loss falls with compute."
@@ -251,12 +240,11 @@ def test_an_html_page_is_analysed_as_before(
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
     monkeypatch.setattr(ingest_worker, "analyze", analyze)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "ready"
     row = _row(db, item_id)
     assert row.thumbnail_url == "https://example.com/cover.png"
     assert row.raw_text.startswith("Title: A post\n\nBody:\nWords worth keeping.")
-    # One chunk: embedded as it is stored.
     assert embedded == _chunks(db, item_id)
 
 
@@ -290,13 +278,12 @@ def test_an_uploads_later_chunks_are_embedded_with_its_title_and_summary(
         yield b"not a PNG at all"
 
     monkeypatch.setattr(ingest_worker, "get_vision_provider", Vision)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     run(get_storage().save, key, chunks())
     try:
         assert run(ingest_file, {"job_try": 1}, str(item_id), None, None, 0) == "ready"
         stored = _chunks(db, item_id)
         assert len(stored) >= 2
-        # No title from Claude: the file's name is the one saved and embedded.
         context = "Title: board.png\nSummary: A whiteboard."
         assert embedded == [stored[0], *(f"{context}\n\n{c}" for c in stored[1:])]
     finally:

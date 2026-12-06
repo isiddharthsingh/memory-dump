@@ -1,15 +1,3 @@
-"""The privacy policy, terms of use and support page, as plain HTML at /privacy,
-/terms and /support: the addresses App Store Connect and the app link to.
-
-They are served by the API itself, so they are up whenever the app works and
-change with the code that does what they describe. Who runs the service and
-how to reach them come from settings (OPERATOR_NAME, SUPPORT_EMAIL,
-GOVERNING_LAW). When the text changes, change UPDATED too.
-
-These are a starting point written from what this code does, not legal
-advice: have them read by someone qualified for where you operate.
-"""
-
 from __future__ import annotations
 
 import html
@@ -44,7 +32,6 @@ nav { display: flex; gap: 1rem; flex-wrap: wrap; margin-top: 3rem; color: var(--
 
 
 def _who() -> tuple[str, str, str]:
-    """The operator's name, a contact sentence, and the email as a link."""
     s = get_settings()
     name = html.escape(s.operator_name.strip() or "the operator of Memory Dump")
     email = s.support_email.strip()

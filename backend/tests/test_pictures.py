@@ -1,7 +1,3 @@
-"""A save keeps its own copy of a picture whose link expires (Instagram's CDN
-signs its links to stop working days later), and keep_pictures gives one to
-the items saved before saves did."""
-
 import base64
 import io
 import uuid
@@ -113,19 +109,15 @@ def test_a_save_keeps_a_copy_of_a_picture_whose_link_expires(
 
     serve(answer)
     found = {
-        # A photo's page: the extractor already read the picture.
         "https://www.instagram.com/p/photo/": ExtractedContent(
             title="Photo",
             thumbnail_url=CDN,
             extra={"image_b64": base64.b64encode(picture).decode()},
         ),
-        # A reel's cover comes as a link only.
         "https://www.instagram.com/reel/video/": ExtractedContent(title="Reel", thumbnail_url=CDN),
-        # One that can't be fetched keeps its link, and the save goes on.
         "https://www.instagram.com/reel/gone/": ExtractedContent(
             title="Gone", thumbnail_url=EXPIRED
         ),
-        # Anywhere else, the link is kept as it is.
         "https://example.com/post": ExtractedContent(
             title="Post", thumbnail_url="https://example.com/cover.png"
         ),
@@ -141,7 +133,7 @@ def test_a_save_keeps_a_copy_of_a_picture_whose_link_expires(
     monkeypatch.setattr(ingest_worker, "get_extractor", lambda source: Extractor())
     monkeypatch.setattr(ingest_worker, "analyze", analyze)
     photo, reel, gone, post = (_item(db, user_id, url) for url in found)
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     try:
         for item_id in (photo, reel, gone, post):
             assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "ready"
@@ -149,7 +141,6 @@ def test_a_save_keeps_a_copy_of_a_picture_whose_link_expires(
         assert _thumbnail(db, reel) == thumbnails.path(reel)
         assert _thumbnail(db, gone) == EXPIRED
         assert _thumbnail(db, post) == "https://example.com/cover.png"
-        # The photo's picture wasn't fetched again.
         assert fetched == [CDN, EXPIRED]
         resp = client.get(f"/v1/items/{photo}/thumbnail", headers=headers)
         assert resp.status_code == 200, resp.text
@@ -170,9 +161,7 @@ def test_a_later_read_without_a_picture_it_can_keep_leaves_the_copy(
     _, user_id = account
     serve(lambda _: httpx.Response(403, text="URL signature expired"))
     found = {
-        # Instagram refused the page this time: no picture at all.
         "https://www.instagram.com/p/none/": ExtractedContent(title="None"),
-        # Only a link it can't fetch, and base64 that isn't: the save goes on.
         "https://www.instagram.com/p/link/": ExtractedContent(
             title="Link", thumbnail_url=EXPIRED, extra={"image_b64": "abc"}
         ),
@@ -197,12 +186,11 @@ def test_a_later_read_without_a_picture_it_can_keep_leaves_the_copy(
                 .where(Item.id == item_id)
                 .values(thumbnail_url=thumbnails.path(item_id))
             )
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     for item_id in (none, link, fresh):
         assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "ready"
     assert _thumbnail(db, none) == thumbnails.path(none)
     assert _thumbnail(db, link) == thumbnails.path(link)
-    # With no copy yet, the link is better than nothing.
     assert _thumbnail(db, fresh) == EXPIRED
 
 
@@ -230,7 +218,6 @@ def test_keep_pictures_gives_earlier_saves_a_copy(
         return httpx.Response(403, text="URL signature expired")
 
     serve(answer)
-    # The post's page is read through the same capped client.
     monkeypatch.setattr(instagram, "public_client", webpage.public_client)
     monkeypatch.setattr(keep_pictures, "PAGE_PAUSE_S", 0)
     ready = {"status": "ready"}
@@ -245,18 +232,15 @@ def test_keep_pictures_gives_earlier_saves_a_copy(
         thumbnail_url="https://example.com/a.png",
         **ready,
     )
-    run = client.portal.call  # type: ignore[union-attr]
+    run = client.portal.call
     try:
         counts = run(keep_pictures.keep_pictures, user_id)
         assert (counts.kept, counts.skipped, counts.failed) == (2, 0, 1)
         assert _thumbnail(db, working) == thumbnails.path(working)
-        # An expired link is replaced by the picture the post's page shows now.
         assert _thumbnail(db, expired) == thumbnails.path(expired)
         assert _thumbnail(db, gone) == EXPIRED
         assert _thumbnail(db, elsewhere) == "https://example.com/a.png"
-        # Only posts whose link had expired had their page read.
         assert pages == ["https://www.instagram.com/p/old/", "https://www.instagram.com/p/gone/"]
-        # Again: only the one still without a copy is tried.
         assert run(keep_pictures.keep_pictures, user_id).failed == 1
     finally:
         for item_id in (working, expired):
