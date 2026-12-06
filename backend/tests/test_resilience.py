@@ -186,7 +186,12 @@ async def test_claude_calls_ask_for_fallbacks_effort_and_a_schema(
     structlog.contextvars.clear_contextvars()
     fake = _Claude(_message("end_turn", '{"tags": ["a"]}'))
     monkeypatch.setattr(clients, "anthropic_client", lambda: fake)
-    tags = {"type": "object", "properties": {"tags": {"type": "array"}}}
+    tags = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["tags"],
+        "properties": {"tags": {"type": "array"}},
+    }
     got = await clients.claude_json(
         purpose="t",
         job="analysis",
@@ -215,13 +220,15 @@ async def test_a_refusal_or_a_cut_off_answer_raises(monkeypatch: pytest.MonkeyPa
     structlog.contextvars.clear_contextvars()
     monkeypatch.setattr(clients, "anthropic_client", lambda: _Claude(_message("refusal")))
     with pytest.raises(Refused) as refused:
-        await clients.claude(purpose="t", job="ask", model="claude-opus-5-5", max_tokens=10)
+        await clients.claude(
+            purpose="t", job="ask", effort="low", model="claude-opus-5-5", max_tokens=10
+        )
     assert refused.value.category == "cyber"
     assert not is_transient(refused.value)
     assert user_message(refused.value) == "Claude declined to answer that."
     with pytest.raises(Refused):
         async with clients.claude_stream(
-            purpose="t", job="ask", model="claude-opus-5-5", max_tokens=10
+            purpose="t", job="ask", effort="low", model="claude-opus-5-5", max_tokens=10
         ):
             pass
 
@@ -229,7 +236,17 @@ async def test_a_refusal_or_a_cut_off_answer_raises(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(clients, "anthropic_client", lambda: cut)
     with pytest.raises(ValueError, match="cut off"):
         await clients.claude_json(
-            purpose="t", job="analysis", schema={}, model="claude-haiku-5-5", max_tokens=1
+            purpose="t",
+            job="analysis",
+            effort="low",
+            schema={
+                "type": "object",
+                "additionalProperties": False,
+                "required": [],
+                "properties": {},
+            },
+            model="claude-haiku-5-5",
+            max_tokens=1,
         )
 
 

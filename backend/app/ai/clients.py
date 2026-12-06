@@ -38,7 +38,7 @@ import logging
 import random
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Any, Literal, cast
 
@@ -302,18 +302,27 @@ _FALLBACK_MODELS = frozenset(
 _FALLBACK_BETA = "server-side-fallback-2026-07-01"
 
 
-def _request(
-    params: dict[str, Any], job: Job, effort: Effort | None, route: Route
-) -> dict[str, Any]:
+# The 5.5 models think by default: they refuse sampling parameters, and an
+# answer can't be started for them with an assistant turn.
+_REFUSED_PARAMS = frozenset({"temperature", "top_p", "top_k"})
+
+
+def _request(params: dict[str, Any], job: Job, effort: Effort, route: Route) -> dict[str, Any]:
     """The request as it is sent: on the model that does `job` for whoever's
     key the route is, the user's pick on their own key and the server's
     (CLAUDE_ANALYSIS_MODEL, …) on its own. A `model` already in `params`
     names another of the server's, for a test."""
-    config = dict(params.pop("output_config", None) or {})
-    if effort is not None:
-        config["effort"] = effort
-    if config:
-        params["output_config"] = config
+    if refused := _REFUSED_PARAMS & params.keys():
+        raise ValueError(f"don't send {', '.join(sorted(refused))}: the models think instead")
+    messages = params.get("messages")
+    if messages is not None and not isinstance(messages, list):
+        # Read once here, so an iterator still reaches the provider whole.
+        messages = params["messages"] = list(messages)
+    last = messages[-1] if messages else None
+    role = last.get("role") if isinstance(last, Mapping) else getattr(last, "role", None)
+    if role == "assistant":
+        raise ValueError("don't prefill the answer: end the messages with a user turn")
+    params["output_config"] = {**(params.pop("output_config", None) or {}), "effort": effort}
     if route.own and route.models:
         params["model"] = route.models[job]
     else:
@@ -337,12 +346,57 @@ async def _settle(purpose: str, route: Route, asked: str, message: BetaMessage |
         raise Refused(getattr(details, "category", None), by="Claude" if claude else "The model")
 
 
+def strict_schema(schema: dict[str, Any], at: str = "schema") -> None:
+    """Raises ValueError unless `schema` is an object, as an answer's must
+    be, and every object in it is closed (`additionalProperties: false`) and
+    requires all of its properties: every provider's structured output takes
+    that, and it keeps an answer from leaving a field out."""
+    if schema.get("type") != "object":
+        raise ValueError(f"{at}: the answer's schema must be an object")
+    _strict(schema, at)
+
+
+def _strict(schema: dict[str, Any], at: str) -> None:
+    """Raises ValueError unless every object in `schema` is closed
+    (`additionalProperties: false`) and requires all of its properties, which
+    every provider's structured output takes and which keeps an answer from
+    leaving a field out. A `true` or `false` schema has no object to close."""
+    kind = schema.get("type")
+    if kind == "object" or (isinstance(kind, list) and "object" in kind) or "properties" in schema:
+        props = schema.get("properties") or {}
+        if schema.get("additionalProperties") is not False:
+            raise ValueError(f"{at}: an object needs additionalProperties: false")
+        required = set(schema.get("required") or ())
+        if missing := set(props) - required:
+            raise ValueError(f"{at}: required leaves out {', '.join(sorted(missing))}")
+        if unknown := required - set(props):
+            raise ValueError(f"{at}: required names {', '.join(sorted(unknown))}, not a property")
+        for name, sub in props.items():
+            if sub == {}:
+                raise ValueError(f"{at}.{name}: an empty schema lets the answer put anything there")
+            if isinstance(sub, dict):
+                _strict(sub, f"{at}.{name}")
+    for key in ("items", "additionalProperties", "contains", "not", "if", "then", "else"):
+        if isinstance(sub := schema.get(key), dict):
+            _strict(sub, f"{at}.{key}")
+    for key in ("items", "prefixItems", "anyOf", "oneOf", "allOf"):
+        if isinstance(sub := schema.get(key), list):
+            for i, each in enumerate(sub):
+                if isinstance(each, dict):
+                    _strict(each, f"{at}.{key}[{i}]")
+    for key in ("$defs", "definitions", "patternProperties"):
+        if isinstance(sub := schema.get(key), dict):
+            for name, each in sub.items():
+                if isinstance(each, dict):
+                    _strict(each, f"{at}.{key}.{name}")
+
+
 async def claude(
     *,
     purpose: str,
     job: Job,
+    effort: Effort,
     timeout_s: float | None = None,
-    effort: Effort | None = None,
     **params: Any,
 ) -> BetaMessage | Message:
     """One Messages API call. `purpose` labels its tokens (analyze, ask, ...);
@@ -367,13 +421,14 @@ async def claude_json(
     purpose: str,
     job: Job,
     schema: dict[str, Any],
+    effort: Effort,
     timeout_s: float | None = None,
-    effort: Effort | None = None,
     **params: Any,
 ) -> dict[str, Any]:
     """A call whose answer is JSON matching `schema` (structured outputs), parsed.
     Raises ValueError when the answer was cut off at `max_tokens`. Streamed, so
     a long answer (a PDF's whole text) isn't cut off by the HTTP timeout."""
+    strict_schema(schema)
     params["output_config"] = {
         **(params.get("output_config") or {}),
         "format": {"type": "json_schema", "schema": schema},
@@ -393,8 +448,8 @@ async def claude_stream(
     *,
     purpose: str,
     job: Job,
+    effort: Effort,
     timeout_s: float | None = None,
-    effort: Effort | None = None,
     **params: Any,
 ) -> AsyncIterator[BetaAsyncMessageStream | wire.Stream]:
     """A streamed Messages API call, holding its slot until the stream ends.

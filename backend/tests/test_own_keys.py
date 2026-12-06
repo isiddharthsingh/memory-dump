@@ -750,7 +750,7 @@ def test_each_job_gets_the_users_model_for_it_whatever_the_server_runs_them_on(
 
     async def calls() -> None:
         for job in JOBS:
-            await clients.claude(purpose="t", job=job, max_tokens=10)
+            await clients.claude(purpose="t", job=job, effort="low", max_tokens=10)
 
     _as_user(client, user_id, calls)
     assert [params["model"] for _, _, params in adapter.sent] == list(picks.values())
@@ -779,7 +779,7 @@ async def test_on_the_servers_key_a_job_runs_on_the_model_set_for_it(
     for job in JOBS:
         monkeypatch.setattr(get_settings(), f"claude_{job}_model", f"claude-for-{job}")
     for job in JOBS:
-        await clients.claude(purpose="t", job=job, max_tokens=10)
+        await clients.claude(purpose="t", job=job, effort="low", max_tokens=10)
     assert asked == ["claude-for-analysis", "claude-for-synthesis", "claude-for-ask"]
 
 
@@ -801,7 +801,7 @@ def test_a_failure_on_an_own_key_is_the_users_to_fix_and_leaves_the_servers_circ
     before = breaker.failures
 
     async def call() -> Any:
-        return await clients.claude(purpose="t", job="analysis", max_tokens=10)
+        return await clients.claude(purpose="t", job="analysis", effort="low", max_tokens=10)
 
     for _ in range(clients._Breaker.THRESHOLD + 1):
         with pytest.raises(ProviderError) as failed:
@@ -843,7 +843,9 @@ def test_a_call_on_the_servers_key_is_priced_and_counts_toward_the_allowance(
 
     async def call() -> None:
         await clients.voyage_rerank("q", ["d"], 1)
-        await clients.claude(purpose="t", job="ask", model="claude-opus-5-5", max_tokens=10)
+        await clients.claude(
+            purpose="t", job="ask", effort="low", model="claude-opus-5-5", max_tokens=10
+        )
 
     _as_user(client, user_id, call)
     # $0.05 of reranking, then $2 in and $1 out on Opus: over the $3 together.
@@ -942,7 +944,7 @@ def test_taking_a_deleted_item_out_of_the_wiki_is_never_held_back_or_billed_to_t
 
     async def cleanup() -> None:
         await clients.voyage_rerank("q", ["d"], 1)
-        await clients.claude(purpose="forget", job="synthesis", max_tokens=10)
+        await clients.claude(purpose="forget", job="synthesis", effort="low", max_tokens=10)
 
     async def forget_item() -> None:
         structlog.contextvars.bind_contextvars(job="forget_item")
@@ -986,7 +988,7 @@ def test_an_answer_left_before_its_end_still_counts(
 
     async def stopped() -> None:
         with pytest.raises(asyncio.CancelledError):
-            async with clients.claude_stream(purpose="ask", job="ask", max_tokens=9):
+            async with clients.claude_stream(purpose="ask", job="ask", effort="low", max_tokens=9):
                 # The app's Stop: the request is cancelled mid-answer.
                 raise asyncio.CancelledError
         await asyncio.gather(*clients._settling)
