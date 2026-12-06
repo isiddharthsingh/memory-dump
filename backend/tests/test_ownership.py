@@ -39,9 +39,7 @@ def _ingest(client: TestClient, auth: dict[str, str], url: str) -> str:
     return resp.json()["item"]["id"]
 
 
-def test_list_items_is_user_scoped(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_list_items_is_user_scoped(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     a_item = _ingest(client, a, "https://example.com/a-only")
     b_item = _ingest(client, b, "https://example.com/b-only")
@@ -57,26 +55,20 @@ def test_list_items_is_user_scoped(
     assert a_item not in b_ids
 
 
-def test_get_item_404s_across_users(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_get_item_404s_across_users(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     a_item = _ingest(client, a, "https://example.com/a-private")
     # B asking for A's item gets 404, not 403 — id existence is not leaked.
     assert client.get(f"/items/{a_item}", headers=b).status_code == 404
 
 
-def test_retry_404s_across_users(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_retry_404s_across_users(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     a_item = _ingest(client, a, "https://example.com/retry-only")
     assert client.post(f"/items/{a_item}/retry", headers=b).status_code == 404
 
 
-def test_retry_rejects_file_uploads(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_retry_rejects_file_uploads(client: TestClient, two_users: tuple[dict, dict]) -> None:
     # The worker deletes an upload once it's processed (or fails), so a
     # retry would re-run the URL pipeline on a `file://` placeholder.
     a, _ = two_users
@@ -96,9 +88,7 @@ def test_retry_rejects_file_uploads(
     assert "share" in retry.json()["detail"].lower()
 
 
-def test_delete_404s_across_users(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_delete_404s_across_users(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     a_item = _ingest(client, a, "https://example.com/delete-only")
     # B can't delete A's item.
@@ -107,9 +97,7 @@ def test_delete_404s_across_users(
     assert client.get(f"/items/{a_item}", headers=a).status_code == 200
 
 
-def test_same_url_allowed_for_two_users(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_same_url_allowed_for_two_users(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     shared_url = f"https://example.com/shared/{uuid.uuid4().hex[:8]}"
     a_item = _ingest(client, a, shared_url)
@@ -117,9 +105,7 @@ def test_same_url_allowed_for_two_users(
     assert a_item != b_item
 
 
-def test_tags_aggregation_is_user_scoped(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_tags_aggregation_is_user_scoped(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     a_tags = client.get("/items/tags", headers=a).json()
     b_tags = client.get("/items/tags", headers=b).json()
@@ -130,9 +116,7 @@ def test_tags_aggregation_is_user_scoped(
     assert b_tags == {"tags": []}
 
 
-def test_wiki_list_is_user_scoped(
-    client: TestClient, two_users: tuple[dict, dict]
-) -> None:
+def test_wiki_list_is_user_scoped(client: TestClient, two_users: tuple[dict, dict]) -> None:
     a, b = two_users
     assert client.get("/wiki", headers=a).json() == []
     assert client.get("/wiki", headers=b).json() == []

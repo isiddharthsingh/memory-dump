@@ -46,9 +46,7 @@ def test_list_tags_requires_auth() -> None:
 
 def test_retry_requires_auth() -> None:
     with TestClient(app) as client:
-        assert (
-            client.post("/items/00000000-0000-0000-0000-000000000000/retry").status_code == 401
-        )
+        assert client.post("/items/00000000-0000-0000-0000-000000000000/retry").status_code == 401
 
 
 def test_sharing_a_saved_link_again_returns_it(

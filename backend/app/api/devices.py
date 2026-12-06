@@ -72,8 +72,8 @@ async def device_count(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> dict[str, int]:
     rows = (
-        await session.execute(
-            select(Device.id).where(Device.user_id == current_user.id)
-        )
-    ).scalars().all()
+        (await session.execute(select(Device.id).where(Device.user_id == current_user.id)))
+        .scalars()
+        .all()
+    )
     return {"count": len(rows)}

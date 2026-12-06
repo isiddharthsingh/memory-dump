@@ -5,6 +5,7 @@ Revises:
 Create Date: 2026-05-20
 
 """
+
 from collections.abc import Sequence
 
 import sqlalchemy as sa
@@ -42,8 +43,12 @@ def upgrade() -> None:
         sa.Column("topics", postgresql.ARRAY(sa.Text())),
         sa.Column("share_text", sa.Text()),
         sa.Column("error", sa.Text()),
-        sa.Column("created_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
+        sa.Column(
+            "updated_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
     )
     op.create_index("ix_items_created_at", "items", ["created_at"])
     op.create_index("ix_items_status", "items", ["status"])
@@ -113,7 +118,9 @@ def upgrade() -> None:
         sa.Column("backlinks", postgresql.ARRAY(sa.Text())),
         sa.Column("source_item_ids", postgresql.ARRAY(postgresql.UUID(as_uuid=True))),
         sa.Column("version", sa.Integer(), nullable=False, server_default="1"),
-        sa.Column("updated_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "updated_at", sa.TIMESTAMP(timezone=True), server_default=sa.func.now(), nullable=False
+        ),
     )
     op.execute(
         """
@@ -142,9 +149,7 @@ def upgrade() -> None:
         "CREATE INDEX ix_topic_page_chunks_embedding ON topic_page_chunks "
         "USING hnsw (embedding vector_cosine_ops)"
     )
-    op.create_index(
-        "ix_topic_page_chunks_topic_page_id", "topic_page_chunks", ["topic_page_id"]
-    )
+    op.create_index("ix_topic_page_chunks_topic_page_id", "topic_page_chunks", ["topic_page_id"])
 
 
 def downgrade() -> None:
@@ -152,5 +157,7 @@ def downgrade() -> None:
     op.drop_table("topic_pages")
     op.drop_table("item_chunks")
     op.drop_table("items")
-    op.execute("DROP FUNCTION IF EXISTS mdmp_item_fts_text(text, text, text, text[], text[], text[])")
+    op.execute(
+        "DROP FUNCTION IF EXISTS mdmp_item_fts_text(text, text, text, text[], text[], text[])"
+    )
     op.execute("DROP EXTENSION IF EXISTS vector")

@@ -116,9 +116,7 @@ def upgrade() -> None:
     op.create_index("ix_topic_pages_user_id", "topic_pages", ["user_id"])
     # Replace the global slug-unique constraint with (user_id, slug).
     op.drop_constraint("topic_pages_slug_key", "topic_pages", type_="unique")
-    op.create_unique_constraint(
-        "uq_topic_pages_user_slug", "topic_pages", ["user_id", "slug"]
-    )
+    op.create_unique_constraint("uq_topic_pages_user_slug", "topic_pages", ["user_id", "slug"])
 
     op.add_column(
         "topic_page_chunks",

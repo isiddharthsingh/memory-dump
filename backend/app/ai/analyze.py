@@ -137,7 +137,7 @@ def _truncate(text: str | None, limit: int = MAX_TEXT_CHARS) -> str:
     if len(text) <= limit:
         return text
     head = text[: int(limit * 0.7)]
-    tail = text[-int(limit * 0.25):]
+    tail = text[-int(limit * 0.25) :]
     return f"{head}\n\n[...truncated...]\n\n{tail}"
 
 

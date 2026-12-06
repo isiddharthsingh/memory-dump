@@ -19,9 +19,7 @@ from app.storage import get_storage
 
 _ingest_rate_limit = rate_limit("ingest", "rate_limit_ingest_per_hour")
 
-router = APIRouter(
-    prefix="/ingest", tags=["ingest"], dependencies=[Depends(_ingest_rate_limit)]
-)
+router = APIRouter(prefix="/ingest", tags=["ingest"], dependencies=[Depends(_ingest_rate_limit)])
 
 # The largest file anyone can upload: 5 MB, kept in storage for good. Bigger
 # uploads get a 413 before anything is stored (BodyLimit in app/main.py refuses
