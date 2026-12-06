@@ -60,8 +60,36 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC"]
+select = ["E", "F", "I", "B", "UP", "SIM", "ASYNC", "T20", "TID251"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# The one place that makes model clients: caps, breaker, spend, routing, usage.
+"app/ai/clients.py" = ["TID251"]
+"tests/**" = ["T20"]
+"evals/**" = ["T20"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"anthropic.AsyncAnthropic".msg = "Call models through app.ai.clients (claude, claude_json, claude_stream): it holds the caps, breaker, spend limits, routing and usage."
+"anthropic.AsyncAnthropicBedrockMantle".msg = "Call models through app.ai.clients."
+"anthropic.Anthropic".msg = "Call models through app.ai.clients."
+"anthropic.AnthropicBedrockMantle".msg = "Call models through app.ai.clients."
+"anthropic.AnthropicBedrock".msg = "Call models through app.ai.clients."
+"anthropic.AsyncAnthropicBedrock".msg = "Call models through app.ai.clients."
+"voyageai.AsyncClient".msg = "Embed and rerank through app.ai.clients (voyage_embed, voyage_rerank)."
+"voyageai.Client".msg = "Embed and rerank through app.ai.clients (voyage_embed, voyage_rerank)."
+"httpx.get".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.post".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.put".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.patch".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.delete".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.head".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.options".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.request".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"httpx.stream".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"urllib.request.urlopen".msg = "Fetch through app.extractors.webpage.public_client(): it refuses private addresses."
+"selectolax.parser".msg = "selectolax 1.0 removed this backend: use selectolax.lexbor."
+"pytest.mark.asyncio".msg = "asyncio_mode = auto: async tests need no marker."
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
