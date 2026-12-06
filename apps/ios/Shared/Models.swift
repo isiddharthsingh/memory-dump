@@ -1,14 +1,28 @@
 import Foundation
 
-// Response types for the backend API. Field names arrive in snake_case and are
-// converted by `JSONDecoder.api`. Each type mirrors a schema in
-// backend/app/api/schemas.py; unknown fields are ignored.
+struct ItemStatus: RawRepresentable, Codable, Hashable, Sendable {
+  let rawValue: String
+
+  static let pending = Self(rawValue: "pending")
+  static let processing = Self(rawValue: "processing")
+  static let ready = Self(rawValue: "ready")
+  static let failed = Self(rawValue: "failed")
+
+  var isBusy: Bool { self == .pending || self == .processing }
+}
+
+struct RecordKind: RawRepresentable, Codable, Hashable, Sendable {
+  let rawValue: String
+
+  static let item = Self(rawValue: "item")
+  static let topicPage = Self(rawValue: "topic_page")
+}
 
 struct ItemSummary: Codable, Identifiable, Hashable {
   let id: UUID
   let url: String
   let source: String
-  let status: String
+  let status: ItemStatus
   let title: String?
   let summary: String?
   let thumbnailUrl: String?
@@ -19,11 +33,6 @@ struct ItemSummary: Codable, Identifiable, Hashable {
   var doneAt: Date? = nil
   var remindAt: Date? = nil
 
-  /// The statuses of a save the server hasn't finished with: waiting, then running.
-  static let busyStatuses = ["pending", "processing"]
-
-  var isBusy: Bool { Self.busyStatuses.contains(status) }
-  var isFailed: Bool { status == "failed" }
   var isDone: Bool { doneAt != nil }
 }
 
@@ -31,7 +40,7 @@ struct ItemDetail: Codable, Identifiable, Hashable {
   let id: UUID
   let url: String
   let source: String
-  let status: String
+  let status: ItemStatus
   let title: String?
   let summary: String?
   let thumbnailUrl: String?
@@ -49,7 +58,6 @@ struct ItemDetail: Codable, Identifiable, Hashable {
   var details: ItemDetails? = nil
   var remindAt: Date? = nil
 
-  var isBusy: Bool { ItemSummary.busyStatuses.contains(status) }
   var isDone: Bool { doneAt != nil }
 }
 
@@ -95,22 +103,15 @@ struct SmartList: Codable, Identifiable, Hashable {
 }
 
 struct ListRules: Codable, Hashable {
+  static let maxWords = 10
+  static let maxWordScalars = 40
+
   var words: [String] = []
   var sources: [String] = []
   var kinds: [String] = []
   var done: Bool? = nil
 
   var isEmpty: Bool { words.isEmpty && sources.isEmpty && kinds.isEmpty && done == nil }
-
-  enum CodingKeys: String, CodingKey { case words, sources, kinds, done }
-
-  func encode(to encoder: Encoder) throws {
-    var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encode(words, forKey: .words)
-    try c.encode(sources, forKey: .sources)
-    try c.encode(kinds, forKey: .kinds)
-    try c.encode(done, forKey: .done)
-  }
 }
 
 struct ListPreview: Codable, Hashable {
@@ -178,7 +179,7 @@ struct Correction: Codable, Hashable, Identifiable {
 }
 
 struct SearchHit: Codable, Hashable {
-  let kind: String  // "item" | "topic_page"
+  let kind: RecordKind
   let id: UUID
   let title: String?
   let url: String?
@@ -188,14 +189,13 @@ struct SearchHit: Codable, Hashable {
 }
 
 struct Citation: Codable, Hashable {
-  let kind: String  // "item" | "topic_page"
+  let kind: RecordKind
   let id: UUID
   let title: String?
   let url: String?
   let slug: String?
 
-  /// The key the answer text uses for this source: "item:<id>" or "wiki:<slug>".
-  var key: String { kind == "item" ? "item:\(id.lower)" : "wiki:\(slug ?? id.lower)" }
+  var key: String { kind == .item ? "item:\(id.lower)" : "wiki:\(slug ?? id.lower)" }
 }
 
 struct ChatTurn: Codable, Identifiable, Equatable {
@@ -338,15 +338,35 @@ struct ItemChanges: Codable {
   let until: String
 }
 
-/// Whose models work for this account and what they have cost this month
-/// (`/ai`): Memory Dump's own, free up to a monthly amount, or a provider the
-/// user saved their own API key for. Every write to it answers with all of it.
+struct CalendarDay: Codable, Hashable {
+  let year: Int
+  let month: Int
+  let day: Int
+
+  var text: String { String(format: "%04d-%02d-%02d", year, month, day) }
+}
+
+extension CalendarDay {
+  init(from decoder: Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    let raw = try container.decode(String.self)
+    guard let parts = raw.wholeMatch(of: /([0-9]{4})-([0-9]{2})-([0-9]{2})/) else {
+      throw DecodingError.dataCorruptedError(in: container, debugDescription: "Bad day: \(raw)")
+    }
+    self.init(year: Int(parts.1)!, month: Int(parts.2)!, day: Int(parts.3)!)
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    try container.encode(text)
+  }
+}
+
 struct AISettings: Codable, Hashable {
   struct Free: Codable, Hashable {
     let limit: Double?
     let spent: Double
-    /// The day the month rolls over, "yyyy-MM-dd".
-    let resets: String
+    let resets: CalendarDay
   }
 
   struct Own: Codable, Hashable {
@@ -399,31 +419,6 @@ struct AISettings: Codable, Hashable {
   var own: Own
   var voyage: Voyage? = nil
   var providers: [Provider]
-
-  /// The bodies of the two `/ai` writes whose value can be nil. It goes out
-  /// as null, which a synthesized encoder would leave out: the server reads
-  /// null as "Memory Dump's own models" and "no limit".
-  struct ProviderBody: Encodable {
-    let provider: String?
-
-    func encode(to encoder: Encoder) throws {
-      var c = encoder.container(keyedBy: CodingKeys.self)
-      try c.encode(provider, forKey: .provider)
-    }
-
-    private enum CodingKeys: String, CodingKey { case provider }
-  }
-
-  struct LimitBody: Encodable {
-    let limit: Double?
-
-    func encode(to encoder: Encoder) throws {
-      var c = encoder.container(keyedBy: CodingKeys.self)
-      try c.encode(limit, forKey: .limit)
-    }
-
-    private enum CodingKeys: String, CodingKey { case limit }
-  }
 }
 
 struct TagCount: Codable, Hashable {
@@ -478,6 +473,7 @@ struct RelatedResponse: Codable {
   let related: [ItemSummary]
 }
 struct DeviceResponse: Codable { let id: String }
+struct BusyCount: Codable { let count: Int }
 
 extension UUID {
   var lower: String { uuidString.lowercased() }
@@ -503,8 +499,10 @@ extension JSONEncoder {
   static var api: JSONEncoder {
     let e = JSONEncoder()
     e.keyEncodingStrategy = .convertToSnakeCase
-    // Strings, so `JSONDecoder.api` reads back what this writes.
-    e.dateEncodingStrategy = .iso8601
+    e.dateEncodingStrategy = .custom { date, encoder in
+      var container = encoder.singleValueContainer()
+      try container.encode(date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
     return e
   }
 }

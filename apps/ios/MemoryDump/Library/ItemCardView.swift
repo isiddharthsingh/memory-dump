@@ -15,7 +15,7 @@ struct ItemCardView: View {
   }
 
   static func style(of item: ItemSummary) -> Style {
-    item.isFailed ? .failed : style(source: item.source, url: item.url, hasImage: item.thumbnailUrl != nil)
+    item.status == .failed ? .failed : style(source: item.source, url: item.url, hasImage: item.thumbnailUrl != nil)
   }
 
   static func style(source: String, url: String, hasImage: Bool) -> Style {
@@ -71,11 +71,11 @@ struct ItemCardView: View {
     .buttonStyle(PressableCardStyle())
     .contentShape(.contextMenuPreview, .rect(cornerRadius: 22))
     .contextMenu {
-      if let onRemind, !item.isFailed {
+      if let onRemind, item.status != .failed {
         Button(item.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell", action: onRemind)
       }
       Button("Add note", systemImage: "square.and.pencil", action: onNote)
-      if !item.isBusy && !item.isFailed {
+      if !item.status.isBusy && item.status != .failed {
         if item.isDone {
           Button("Not done", systemImage: "arrow.uturn.backward") { onDone(false) }
         } else {
@@ -86,7 +86,7 @@ struct ItemCardView: View {
       Button("Delete", systemImage: "trash", role: .destructive, action: onDelete)
     }
     .accessibilityLabel(
-      "\(title), \(meta)\(item.isFailed ? ", failed" : "")\(item.isDone ? ", \(Format.doneLabel(item.kind))" : "")"
+      "\(title), \(meta)\(item.status == .failed ? ", failed" : "")\(item.isDone ? ", \(Format.doneLabel(item.kind))" : "")"
         + (item.remindAt.map { ", reminder \(ReminderChoice.describe($0))" } ?? ""))
     .accessibilityHint("Opens the item. Long-press for more actions.")
   }
@@ -127,7 +127,7 @@ struct ItemCardView: View {
         .font(.display(17, .semibold))
         .foregroundStyle(.white)
         .lineLimit(6)
-      if item.isBusy { StatusBadge(status: item.status, onDark: true) }
+      if item.status.isBusy { StatusBadge(status: item.status, onDark: true) }
     }
     .padding(14)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -143,7 +143,7 @@ struct ItemCardView: View {
         .padding([.horizontal, .top], 8)
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.cardTitle).foregroundStyle(Palette.onPastel).lineLimit(3)
-        if item.isBusy {
+        if item.status.isBusy {
           StatusBadge(status: item.status)
         } else {
           Text(meta).font(.caption).foregroundStyle(Swatch.lilac.ink).lineLimit(1)
@@ -183,7 +183,7 @@ struct ItemCardView: View {
         .frame(height: 22, alignment: .top)
         .accessibilityHidden(true)
       Text(title).font(.display(17, .bold)).foregroundStyle(Palette.ink).lineLimit(5)
-      if let summary = item.summary, !item.isBusy {
+      if let summary = item.summary, !item.status.isBusy {
         Text(summary).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(3)
       }
       status(or: Text(meta)).padding(.top, 2)
@@ -201,7 +201,7 @@ struct ItemCardView: View {
           .font(.title3.weight(.semibold))
           .foregroundStyle(Swatch.sky.ink)
         Text(title).font(.cardTitle).foregroundStyle(Palette.onPastel).lineLimit(4)
-        if item.isBusy {
+        if item.status.isBusy {
           StatusBadge(status: item.status)
         } else {
           Text(meta).font(.caption).foregroundStyle(Swatch.sky.ink).lineLimit(1)
@@ -254,7 +254,7 @@ struct ItemCardView: View {
   }
 
   @ViewBuilder private func status(or meta: Text) -> some View {
-    if item.isBusy {
+    if item.status.isBusy {
       StatusBadge(status: item.status)
     } else {
       meta.font(.caption).foregroundStyle(Palette.ink2).lineLimit(1)

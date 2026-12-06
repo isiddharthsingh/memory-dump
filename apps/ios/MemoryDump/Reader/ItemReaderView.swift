@@ -24,7 +24,7 @@ final class ItemReaderModel {
       let item = try await APIClient.shared.item(id)
       apply(item)
       error = nil
-      if item.status == "ready", related == nil { related = try? await APIClient.shared.related(id) }
+      if item.status == .ready, related == nil { related = try? await APIClient.shared.related(id) }
     } catch {
       if item == nil { self.error = error }
     }
@@ -33,7 +33,7 @@ final class ItemReaderModel {
   func pollWhileBusy() async {
     while !Task.isCancelled {
       try? await Task.sleep(for: .seconds(2))
-      if item?.isBusy == true { await load() }
+      if item?.status.isBusy == true { await load() }
     }
   }
 
@@ -157,7 +157,7 @@ struct ItemReaderView: View {
     let style = ItemCardView.style(source: it.source, url: it.url, hasImage: it.thumbnailUrl != nil)
     let isPost = if case .post = style { true } else { false }
     let post = it.source == "twitter" ? model.reader.post : nil
-    let hasArticle = it.source != "twitter" || (model.reader.bodySection.map { $0 != "Tweet" } ?? false)
+    let hasArticle = it.source != "twitter" || (model.reader.bodySection.map { $0 != .tweet } ?? false)
     return ScrollView {
       VStack(alignment: .leading, spacing: 0) {
         ReaderHero(
@@ -188,14 +188,12 @@ struct ItemReaderView: View {
         status(it).padding(.horizontal, 16).padding(.top, 20)
         if let note { noteCard(note) }
         if let summary = it.summary { gist(summary) }
-        if it.status == "ready" {
+        if it.status == .ready {
           KindCard(item: it) { done in Task { await model.setDone(done) } }
         }
-        // A reel's text is in parts (on screen, said, caption) to copy from,
-        // rather than one article.
-        if it.status == "ready", it.source == "instagram", !ReelTextCard.parts(model.reader).isEmpty {
+        if it.status == .ready, it.source == "instagram", !ReelTextCard.parts(model.reader).isEmpty {
           ReelTextCard(content: model.reader)
-        } else if it.status == "ready", hasArticle {
+        } else if it.status == .ready, hasArticle {
           article
         }
         connections
@@ -213,13 +211,13 @@ struct ItemReaderView: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Menu("More actions", systemImage: "ellipsis") {
-          if it.status != "failed" {
+          if it.status != .failed {
             Button(it.remindAt == nil ? "Remind me…" : "Change reminder…", systemImage: "bell") {
               app.remind(ReminderTarget(it))
             }
           }
           Button("Add note", systemImage: "square.and.pencil") { noteOpen = true }
-          if it.status == "ready" {
+          if it.status == .ready {
             if it.isDone {
               Button("Not done", systemImage: "arrow.uturn.backward") { Task { await model.setDone(false) } }
             } else {
@@ -281,7 +279,7 @@ struct ItemReaderView: View {
   }
 
   @ViewBuilder private func status(_ it: ItemDetail) -> some View {
-    if it.status == "failed" {
+    if it.status == .failed {
       if Format.isUploadedFile(it.url) {
         ErrorNotice(
           title: Format.friendlyIngestError(it.error, url: it.url),
@@ -289,11 +287,11 @@ struct ItemReaderView: View {
       } else {
         ErrorNotice(
           title: Format.friendlyIngestError(it.error, url: it.url),
-          detail: model.retryError ?? Format.accountIngestError(it.error)?.detail
+          detail: model.retryError ?? Refusal(itemError: it.error)?.detail
             ?? "We couldn’t fetch \(Format.domain(it.url)). Check the link, or try again."
         ) { Task { await model.retry() } }
       }
-    } else if it.status != "ready" {
+    } else if it.status != .ready {
       HStack(spacing: 10) {
         StatusBadge(status: it.status)
         Text("Summarizing and filing this link. It’ll be ready in a moment.")
@@ -376,8 +374,8 @@ struct ItemReaderView: View {
 
   private var articleLabel: String {
     switch model.reader.bodySection {
-    case "Transcript": "Transcript"
-    case "Description", "Summary": "Description"
+    case .transcript: "Transcript"
+    case .description, .summary: "Description"
     default: model.item?.source == "reddit" ? "The post" : "The article · \(model.readMinutes) min read"
     }
   }

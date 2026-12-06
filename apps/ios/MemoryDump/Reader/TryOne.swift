@@ -74,7 +74,7 @@ final class TryOne {
     // Every page, so the oldest how-tos, which come first, are in the round.
     guard await LocalAlerts.allowed(),
       let howtos = try? await APIClient.everyPage(limit: 200, { before in
-        try await APIClient.shared.listItems(limit: 200, before: before, status: "ready", kind: "howto", done: false)
+        try await APIClient.shared.listItems(limit: 200, before: before, status: .ready, kind: "howto", done: false)
       })
     else { return }
     // Signed out (or turned off) meanwhile: these are the last account's.

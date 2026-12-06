@@ -32,12 +32,12 @@ final class APIClient {
   }
 
   func listItems(
-    limit: Int? = nil, before: UUID? = nil, status: String? = nil, tag: String? = nil,
+    limit: Int? = nil, before: UUID? = nil, status: ItemStatus? = nil, tag: String? = nil,
     source: String? = nil, kind: String? = nil, done: Bool? = nil, reminder: Bool? = nil,
     list: UUID? = nil, saves: Bool = true
   ) async throws -> [ItemSummary] {
     let query: [String: String?] = [
-      "limit": limit.map(String.init), "before": before?.lower, "status": status,
+      "limit": limit.map(String.init), "before": before?.lower, "status": status?.rawValue,
       "tag": tag, "source": source, "kind": kind, "done": done.map { $0 ? "true" : "false" },
       "reminder": reminder.map { $0 ? "true" : "false" }, "list": list?.lower,
     ]
@@ -46,7 +46,7 @@ final class APIClient {
 
   func setReminder(_ id: UUID, at: Date?) async throws -> ItemDetail {
     try await send(
-      "/items/\(id.lower)/reminder", method: "PUT", body: ReminderBody(at: at?.ISO8601Format()),
+      "/items/\(id.lower)/reminder", method: "PUT", body: ["at": at?.ISO8601Format()],
       saveAs: "/items/\(id.lower)")
   }
 
@@ -54,7 +54,10 @@ final class APIClient {
     try await send("/items/progress", query: ["kind": kind])
   }
 
-  // MARK: Lists
+  func busyCount() async throws -> Int {
+    let busy: BusyCount = try await send("/items/busy", saves: false)
+    return busy.count
+  }
 
   func lists() async throws -> [SmartList] {
     try await send("/lists")
@@ -143,11 +146,11 @@ final class APIClient {
     return r.tags
   }
 
-  /// The thumbnail the server keeps for an uploaded image or PDF, at its
-  /// `thumbnail_url`. Not saved here: ImageCache keeps it with the others.
-  func thumbnail(_ path: String) async throws -> (Data, HTTPURLResponse) {
+  static func thumbnailPath(_ item: UUID) -> String { "/items/\(item.lower)/thumbnail" }
+
+  func thumbnail(item: UUID) async throws -> (Data, HTTPURLResponse) {
     try await authorized { token in
-      try self.request(path, token: token)
+      try self.request(Self.thumbnailPath(item), token: token)
     } perform: { req in
       try await self.http.data(for: req)
     }
@@ -299,11 +302,11 @@ final class APIClient {
 
   func useProvider(_ provider: String?) async throws -> AISettings {
     try await send(
-      "/ai/provider", method: "PUT", body: AISettings.ProviderBody(provider: provider), saveAs: "/ai")
+      "/ai/provider", method: "PUT", body: ["provider": provider], saveAs: "/ai")
   }
 
   func setSpendLimit(_ limit: Double?) async throws -> AISettings {
-    try await send("/ai/limit", method: "PUT", body: AISettings.LimitBody(limit: limit), saveAs: "/ai")
+    try await send("/ai/limit", method: "PUT", body: ["limit": limit], saveAs: "/ai")
   }
 
   func setModels(
@@ -381,18 +384,6 @@ final class APIClient {
     let version: Int
   }
 
-  /// `at` goes as null to clear the reminder, never left out.
-  private struct ReminderBody: Encodable {
-    let at: String?
-
-    func encode(to encoder: Encoder) throws {
-      var c = encoder.container(keyedBy: CodingKeys.self)
-      try c.encode(at, forKey: .at)
-    }
-
-    enum CodingKeys: String, CodingKey { case at }
-  }
-
   private struct ListBody: Encodable {
     let name: String
     let rules: ListRules
@@ -432,11 +423,7 @@ final class APIClient {
       return (saved, nil)
     }
     var cached: (data: Data, etag: String)?
-    if isRead, let key, let user, let etag = saves.etag(key, user: user),
-      let data = saves.read(key, user: user)
-    {
-      cached = (data, etag)
-    }
+    if isRead, let key, let user { cached = saves.conditional(key, user: user) }
     do {
       let (data, resp) = try await authorized { token in
         var req = try self.request(

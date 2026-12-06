@@ -1,17 +1,44 @@
 import Foundation
 
+nonisolated struct Refusal: Equatable {
+  enum Reason { case spendLimit, consentOff, ownKey }
+
+  let reason: Reason
+  let detail: String
+
+  init?(status: Int, detail: String) {
+    let reasons: [Int: Reason] = [402: .spendLimit, 403: .consentOff, 424: .ownKey]
+    guard let reason = reasons[status], !detail.isEmpty else { return nil }
+    self.reason = reason
+    self.detail = detail
+  }
+
+  init?(itemError: String?) {
+    let prefixes: [(String, Reason)] = [
+      ("SpendLimitReached: ", .spendLimit), ("ConsentRequired: ", .consentOff), ("ProviderError: ", .ownKey),
+    ]
+    guard let itemError, let (prefix, reason) = prefixes.first(where: { itemError.hasPrefix($0.0) }) else {
+      return nil
+    }
+    self.reason = reason
+    detail = String(itemError.dropFirst(prefix.count))
+  }
+}
+
 enum APIError: LocalizedError, Equatable {
   case signedOut
   case http(Int, String, retryAfter: TimeInterval? = nil)
-  /// Sign-in or sign-up was refused; the text says why, ready to show.
+  case refused(Refusal)
   case auth(String)
   case notSaved
   case updateRequired(String)
 
   init(status: Int, body: Data, response: HTTPURLResponse?) {
-    let detail = FastAPIError.detail(in: body)
+    let detail = ErrorBody.detail(in: body)
     if status == 426 {
       self = .updateRequired(detail)
+    } else if let refusal = Refusal(status: status, detail: detail) {
+      self = .refused(refusal)
     } else {
       self = .http(
         status, detail,
@@ -26,6 +53,7 @@ enum APIError: LocalizedError, Equatable {
     case .http(500..., "", _): "Memory Dump isn’t available right now. Try again in a moment."
     case .http(_, "", _): "Something went wrong. Try again."
     case .http(_, let detail, _): detail
+    case .refused(let refusal): refusal.detail
     case .auth(let message): message
     case .notSaved: "Not saved on this phone yet."
     case .updateRequired(let detail):
@@ -59,12 +87,8 @@ extension Error {
   }
 }
 
-/// FastAPI errors look like {"detail": "..."}; validation errors carry a list.
-/// SuperTokens' own /auth routes answer {"message": "..."}. Anything else (a
-/// proxy's HTML page, a plain-text 500) is not written for people, so it reads
-/// as no detail and APIError says something general. Nonisolated: APIError,
-/// an Error and so nonisolated, reads it.
-nonisolated enum FastAPIError {
+/// SuperTokens' own /auth routes answer {"message": "..."}.
+nonisolated enum ErrorBody {
   static func detail(in data: Data) -> String {
     guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return ""

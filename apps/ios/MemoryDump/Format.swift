@@ -105,15 +105,12 @@ enum Format {
     return "$" + (short && amount.hasSuffix(".00") ? String(amount.dropLast(3)) : amount)
   }
 
-  /// "2026-12-01" → "Dec 1": a day the server names without a time, so it is
-  /// that day wherever the phone is.
-  static func day(_ ymd: String) -> String {
-    let parts = ymd.split(separator: "-").compactMap { Int($0) }
-    guard parts.count == 3,
-      let date = Calendar(identifier: .gregorian).date(
-        from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
-    else { return ymd }
-    return date.formatted(.dateTime.month(.abbreviated).day())
+  static func day(_ day: CalendarDay, calendar: Calendar = .current) -> String {
+    var gregorian = Calendar(identifier: .gregorian)
+    gregorian.timeZone = calendar.timeZone
+    guard let noon = gregorian.date(from: DateComponents(year: day.year, month: day.month, day: day.day, hour: 12))
+    else { return day.text }
+    return noon.formatted(Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day())
   }
 
   static func daysAgo(_ date: Date, now: Date = .now) -> Int {
@@ -169,25 +166,8 @@ enum Format {
 
   static func isUploadedFile(_ url: String) -> Bool { url.hasPrefix("file://") }
 
-  /// A failed save whose reason is the account and not the link: the month's
-  /// spend limit, the user's own key at their provider, or AI processing the
-  /// account hasn't agreed to. For each the server writes the sentence to show
-  /// after the error's name, saying which and what to do. Nil for every other
-  /// failure.
-  static func accountIngestError(_ raw: String?) -> (title: String, detail: String)? {
-    let titles = [
-      ("SpendLimitReached: ", "This month’s limit is reached"),
-      ("ProviderError: ", "Your own API key couldn’t do this"),
-      ("ConsentRequired: ", "AI processing is off"),
-    ]
-    let e = raw ?? ""
-    guard let (prefix, title) = titles.first(where: { e.hasPrefix($0.0) }) else { return nil }
-    return (title, String(e.dropFirst(prefix.count)))
-  }
-
-  /// The worker stores exception text; show people what happened instead.
   static func friendlyIngestError(_ raw: String?, url: String = "") -> String {
-    if let account = accountIngestError(raw) { return account.title }
+    if let refusal = Refusal(itemError: raw) { return refusal.title }
     if isUploadedFile(url) { return "Couldn’t process this file" }
     let e = raw ?? ""
     if e.hasPrefix("NotPublic") { return "This link points to a private network" }
@@ -203,54 +183,38 @@ enum Format {
     return "Couldn’t save this link"
   }
 
-  static func friendlyAskError(_ error: Error) -> (title: String, detail: String) {
-    let raw = error.localizedDescription
-    if raw.contains(/(?i)credit balance/) {
-      return ("Ask is unavailable right now", "The AI service turned the request down. Try again later.")
+  static func friendlyAskError(_ error: Error, scoped: Bool = false) -> (title: String, detail: String) {
+    switch error {
+    case is URLError: ("Can’t connect to Memory Dump", "Check your connection and try again.")
+    case APIError.http(429, _, _): ("Hourly limit reached", "Try again in a little while.")
+    case APIError.refused(let refusal): (refusal.title, refusal.detail)
+    case APIError.http(503, let detail, _) where !detail.isEmpty: ("Ask is unavailable right now", detail)
+    case APIError.updateRequired: ("Update Memory Dump", error.localizedDescription)
+    case APIError.signedOut: ("You’ve been signed out", "Sign in again to keep asking.")
+    case APIError.http(404, _, _) where scoped:
+      ("It’s no longer in your library", "The item or topic this chat is about was deleted.")
+    default: ("Couldn’t get an answer", "Something went wrong. Try again.")
     }
-    if error is URLError {
-      return ("Can’t connect to Memory Dump", "Check your connection and try again.")
+  }
+}
+
+extension Refusal {
+  var title: String {
+    switch reason {
+    case .spendLimit: "This month’s limit is reached"
+    case .consentOff: "AI processing is off"
+    case .ownKey: "Your own API key couldn’t do this"
     }
-    if case APIError.http(429, _, _) = error {
-      return ("Hourly limit reached", "Try again in a little while.")
-    }
-    // The month's free amount is used up, or the limit on their own key is
-    // reached; the server says which.
-    if case APIError.http(402, let detail, _) = error, !detail.isEmpty {
-      return ("This month’s limit is reached", detail)
-    }
-    // Their own key was turned down by its provider; the server says how.
-    if case APIError.http(424, let detail, _) = error, !detail.isEmpty {
-      return ("Your own API key couldn’t do this", detail)
-    }
-    // The account withdrew its consent to AI processing (or never gave it).
-    if case APIError.http(403, let detail, _) = error, !detail.isEmpty {
-      return ("AI processing is off", detail)
-    }
-    // Claude or Voyage is out for a moment, and the server says so.
-    if case APIError.http(503, let detail, _) = error, !detail.isEmpty {
-      return ("Ask is unavailable right now", detail)
-    }
-    if case APIError.updateRequired = error {
-      return ("Update Memory Dump", error.localizedDescription)
-    }
-    if (error as? APIError) == .signedOut {
-      return ("You’ve been signed out", "Sign in again to keep asking.")
-    }
-    // A chat about one item or topic that has since been deleted: the server's
-    // two answers for it, not any 404.
-    if case APIError.http(404, let detail, _) = error, ["Item not found", "Topic page not found"].contains(detail) {
-      return ("It’s no longer in your library", "The item or topic this chat is about was deleted.")
-    }
-    return ("Couldn’t get an answer", "Something went wrong. Try again.")
   }
 }
 
 struct ReaderContent: Equatable {
+  enum Section: String, CaseIterable {
+    case body = "Body", transcript = "Transcript", tweet = "Tweet", description = "Description", summary = "Summary"
+  }
+
   let body: String?
-  /// The section the body came from: "Body", "Transcript", "Tweet"…
-  let bodySection: String?
-  /// A post's own text. Its body is the article it links to, when there is one.
+  let bodySection: Section?
   let post: String?
   let note: String?
   let author: String?
@@ -258,8 +222,6 @@ struct ReaderContent: Equatable {
   var onScreen: String? = nil
   var transcript: String? = nil
   var caption: String? = nil
-
-  private static let bodyPriority = ["Body", "Transcript", "Tweet", "Description", "Summary"]
 
   init(rawText: String?) {
     guard let rawText, !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
@@ -273,9 +235,8 @@ struct ReaderContent: Equatable {
       let key = m.1.trimmingCharacters(in: .whitespaces)
       if sections[key] == nil { sections[key] = m.2.trimmingCharacters(in: .whitespacesAndNewlines) }
     }
-    let section = Self.bodyPriority.first { sections[$0]?.isEmpty == false }
-    let body = section.flatMap { sections[$0] }
-    // A post that links to a video carries the video's Channel too, after its own Author.
+    let section = Section.allCases.first { sections[$0.rawValue]?.isEmpty == false }
+    let body = section.flatMap { sections[$0.rawValue] }
     self.init(
       body: body, bodySection: section, post: sections["Tweet"], note: sections["User note"],
       author: sections["Author"] ?? sections["Channel"], isStub: (body?.count ?? 0) < 40)
@@ -286,7 +247,7 @@ struct ReaderContent: Equatable {
   }
 
   private init(
-    body: String?, bodySection: String?, post: String?, note: String?, author: String?, isStub: Bool
+    body: String?, bodySection: Section?, post: String?, note: String?, author: String?, isStub: Bool
   ) {
     self.body = body
     self.bodySection = bodySection

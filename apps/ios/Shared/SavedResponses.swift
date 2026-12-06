@@ -11,9 +11,13 @@ struct SavedResponses {
     try? Data(contentsOf: file(key, user))
   }
 
-  /// The ETag the saved body came with, if it came with one.
-  func etag(_ key: String, user: UUID) -> String? {
-    (try? String(contentsOf: file(key, user, extension: "etag"), encoding: .utf8))?.nilIfEmpty
+  func conditional(_ key: String, user: UUID) -> (data: Data, etag: String)? {
+    guard let data = read(key, user: user),
+      let sidecar = try? String(contentsOf: file(key, user, extension: "etag"), encoding: .utf8)
+    else { return nil }
+    let lines = sidecar.split(separator: "\n", omittingEmptySubsequences: false)
+    guard lines.count == 2, !lines[0].isEmpty, lines[1] == Self.digest(data) else { return nil }
+    return (data, String(lines[0]))
   }
 
   func write(_ data: Data, _ key: String, user: UUID, etag: String? = nil) {
@@ -25,10 +29,12 @@ struct SavedResponses {
       values.isExcludedFromBackup = true
       try? root.setResourceValues(values)
     }
-    // The old ETag goes first, so it never stands for a body it didn't come with.
-    try? FileManager.default.removeItem(at: file(key, user, extension: "etag"))
     try? data.write(to: file(key, user), options: .atomic)
-    if let etag { try? Data(etag.utf8).write(to: file(key, user, extension: "etag"), options: .atomic) }
+    if let etag {
+      try? Data("\(etag)\n\(Self.digest(data))".utf8).write(to: file(key, user, extension: "etag"), options: .atomic)
+    } else {
+      try? FileManager.default.removeItem(at: file(key, user, extension: "etag"))
+    }
   }
 
   func remove(_ key: String, user: UUID) {
@@ -44,9 +50,11 @@ struct SavedResponses {
     root.appending(path: user.lower, directoryHint: .isDirectory)
   }
 
-  /// Keys are paths with queries, so they're hashed into file names.
-  private func file(_ key: String, _ user: UUID, extension ext: String = "json") -> URL {
-    let name = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-    return directory(user).appending(path: "\(name).\(ext)")
+  func file(_ key: String, _ user: UUID, extension ext: String = "json") -> URL {
+    directory(user).appending(path: "\(Self.digest(Data(key.utf8))).\(ext)")
+  }
+
+  private static func digest(_ data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 }

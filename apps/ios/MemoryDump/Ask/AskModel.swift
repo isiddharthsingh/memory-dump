@@ -220,7 +220,7 @@ final class AskModel {
       } catch is CancellationError {
       } catch let error as URLError where error.code == .cancelled {
       } catch {
-        update(chat, turn) { $0.status = Self.failure(error) }
+        update(chat, turn) { $0.status = Self.failure(error, scoped: scope != nil) }
       }
       guard !Task.isCancelled else { return }
       finished(chat, turn)
@@ -233,8 +233,8 @@ final class AskModel {
     save()
   }
 
-  private static func failure(_ error: Error) -> Turn.Status {
-    let f = Format.friendlyAskError(error)
+  private static func failure(_ error: Error, scoped: Bool) -> Turn.Status {
+    let f = Format.friendlyAskError(error, scoped: scoped)
     return .failed(title: f.title, detail: f.detail)
   }
 

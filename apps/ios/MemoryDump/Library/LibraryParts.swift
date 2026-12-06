@@ -89,11 +89,12 @@ struct SearchResultsView: View {
       ContentUnavailableView.search(text: query)
     } else {
       List(hits, id: \.id) { hit in
+        let destination = route(to: hit)
         Button {
-          router.push(hit.kind == "item" ? .item(hit.id) : .wiki(hit.slug ?? ""))
+          if let destination { router.push(destination) }
         } label: {
           HStack(alignment: .top, spacing: 12) {
-            if hit.kind == "item" {
+            if hit.kind == .item {
               SourceThumb(source: Format.source(ofURL: hit.url), url: hit.url, size: 44)
             } else {
               WikiTile(slug: hit.slug, size: 44)
@@ -109,6 +110,7 @@ struct SearchResultsView: View {
           .contentShape(.rect)
         }
         .buttonStyle(PressableCardStyle())
+        .disabled(destination == nil)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
         .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
@@ -118,8 +120,16 @@ struct SearchResultsView: View {
     }
   }
 
+  private func route(to hit: SearchHit) -> Route? {
+    switch hit.kind {
+    case .item: .item(hit.id)
+    case .topicPage: hit.slug.map(Route.wiki)
+    default: nil
+    }
+  }
+
   private func title(of hit: SearchHit) -> String {
-    if hit.kind == "item" { return hit.title ?? hit.url.map(Format.domain) ?? "Saved item" }
+    if hit.kind == .item { return hit.title ?? hit.url.map(Format.domain) ?? "Saved item" }
     return Format.topicTitle(hit.title ?? hit.slug ?? "")
   }
 }

@@ -67,7 +67,7 @@ final class Router {
   }
 
   static func isSlug(_ slug: String) -> Bool {
-    slug.wholeMatch(of: /[a-z0-9][a-z0-9-]{0,254}/) != nil
+    slug.wholeMatch(of: /[a-z0-9][a-z0-9-]*/) != nil
   }
 
   private func openTopic(_ slug: String) {

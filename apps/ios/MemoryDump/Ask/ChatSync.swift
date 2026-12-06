@@ -123,6 +123,8 @@ final class ChatSync {
       sendUnsent()
     } catch APIError.http(let status, _, _) where (400..<500).contains(status) {
       hold(nil, for: snapshot.id)
+    } catch APIError.refused {
+      hold(nil, for: snapshot.id)
     } catch {
       hold(snapshot, for: snapshot.id)
     }

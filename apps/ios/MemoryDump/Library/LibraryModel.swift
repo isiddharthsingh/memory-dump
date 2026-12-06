@@ -68,7 +68,7 @@ final class LibraryModel {
   var subtitle: String? {
     if APIClient.shared.isOffline { return Format.offline }
     guard filter == .all, !items.isEmpty else { return nil }
-    let failed = items.filter(\.isFailed).count
+    let failed = items.filter { $0.status == .failed }.count
     var s = "\(Self.savedCount(loaded: items.count, hasMore: hasMore, total: total)) saved"
     if failed > 0 { s += " · \(failed) need\(failed == 1 ? "s" : "") attention" }
     return s
@@ -83,7 +83,7 @@ final class LibraryModel {
     if !loadedExtras {
       loadedExtras = true
       tags = (try? await APIClient.saved.tags()) ?? []
-      pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: "ready")) ?? []
+      pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: .ready)) ?? []
       lists = (try? await APIClient.saved.lists()) ?? []
       week = Self.recent(try? await APIClient.saved.latestBrief())
       await refreshAll()
@@ -183,7 +183,7 @@ final class LibraryModel {
   func pollWhileBusy() async {
     while !Task.isCancelled {
       try? await Task.sleep(for: .seconds(3))
-      if items.contains(where: \.isBusy) { await reload() }
+      if items.contains(where: \.status.isBusy) { await reload() }
     }
   }
 
@@ -212,7 +212,7 @@ final class LibraryModel {
   }
 
   private func loadPool() async {
-    if let p = try? await api.listItems(limit: Self.poolSize, status: "ready") { pool = p }
+    if let p = try? await api.listItems(limit: Self.poolSize, status: .ready) { pool = p }
   }
 
   func retry(_ item: ItemSummary) async {

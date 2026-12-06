@@ -420,7 +420,7 @@ private struct AskTurnView: View {
 
   private func sourceCard(_ source: LinkRewriter.NumberedSource) -> some View {
     let c = source.citation
-    let isWiki = c.kind == "topic_page"
+    let isWiki = c.kind == .topicPage
     let host = c.url.map(Format.domain) ?? ""
     let where_ = isWiki ? "Wiki" : host.isEmpty ? "Saved item" : host
     let title = isWiki ? Format.topicTitle(c.title ?? c.slug ?? "") : c.title ?? where_

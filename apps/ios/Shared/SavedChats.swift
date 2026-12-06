@@ -18,17 +18,11 @@ extension SavedResponses {
     write(data, "/chats/\(chat.id.lower)", user: user)
 
     let key = APIClient.savedKey("/chats", APIClient.chatsQuery(limit: pageSize))
-    guard let page = read(key, user: user).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [[String: Any]],
-      let row = (try? JSONEncoder.api.encode(saved)).flatMap({ try? JSONSerialization.jsonObject(with: $0) })
-        as? [String: Any]
+    guard let page = read(key, user: user).flatMap({ try? JSONDecoder.api.decode([ChatSummary].self, from: $0) })
     else { return }
-    // The server writes ids in lower case and JSONEncoder in upper.
-    func id(_ row: [String: Any]?) -> String? { (row?["id"] as? String)?.lowercased() }
-    let rows = [row] + page.filter { id($0) != saved.id.lower }
-    // A full page says there's a next one, saved under this page's last row:
-    // the list is left alone when the row would fill it or move its last row.
-    guard rows.count < pageSize || (rows.count == page.count && id(rows.last) == id(page.last)),
-      let list = try? JSONSerialization.data(withJSONObject: rows)
+    let rows = [saved] + page.filter { $0.id != saved.id }
+    guard rows.count < pageSize || (rows.count == page.count && rows.last?.id == page.last?.id),
+      let list = try? JSONEncoder.api.encode(rows)
     else { return }
     write(list, key, user: user)
   }

@@ -306,9 +306,7 @@ struct SmartListEditor: View {
 
   private func addWord() {
     let w = word.trimmingCharacters(in: .whitespacesAndNewlines)
-    // The server counts code points, not characters as `count` does: "é"
-    // typed as e and an accent is two.
-    guard !w.isEmpty, w.unicodeScalars.count <= 40, rules.words.count < 10 else { return }
+    guard !w.isEmpty, w.unicodeScalars.count <= ListRules.maxWordScalars, rules.words.count < ListRules.maxWords else { return }
     if !rules.words.contains(where: { $0.caseInsensitiveCompare(w) == .orderedSame }) { rules.words.append(w) }
     word = ""
   }

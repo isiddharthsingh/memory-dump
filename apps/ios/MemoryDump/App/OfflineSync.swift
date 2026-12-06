@@ -2,7 +2,7 @@ import Foundation
 
 enum OfflineSync {
   struct Manifest: Codable, Equatable {
-    var items: [UUID: String] = [:]
+    var items: [UUID: ItemStatus] = [:]
     var wiki: [String: Int] = [:]
     var chats: [UUID: Date] = [:]
     var itemsUntil: String?

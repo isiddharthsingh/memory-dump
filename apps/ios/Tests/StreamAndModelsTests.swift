@@ -54,8 +54,35 @@ import Testing
     #expect(abs(item.createdAt.timeIntervalSince1970 - 1_793_217_253.728) < 0.001)
   }
 
-  /// Pydantic's microseconds, a whole second, another zone, none (UTC), and
-  /// what `JSONEncoder.api` writes back.
+  @Test func aStatusTheAppDoesNotKnowIsNeitherBusyFailedNorReady() throws {
+    let json = #"""
+      {"id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "url": "https://a.com/x", "source": "webpage",
+       "status": "archived", "title": null, "summary": null, "thumbnail_url": null,
+       "tags": null, "created_at": "2026-10-28T19:54:13Z"}
+      """#
+    let item = try JSONDecoder.api.decode(ItemSummary.self, from: Data(json.utf8))
+    #expect(!item.status.isBusy)
+    #expect(item.status != .failed)
+    #expect(item.status != .ready)
+    #expect(ItemStatus.pending.isBusy && ItemStatus.processing.isBusy)
+  }
+
+  @Test func aCitationOfAKindTheAppDoesNotKnowRoundTrips() throws {
+    let json = #"{"kind": "video", "id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "title": "A", "url": null, "slug": null}"#
+    let citation = try JSONDecoder.api.decode(Citation.self, from: Data(json.utf8))
+    let sent = try JSONEncoder.api.encode(citation)
+    #expect(try JSONDecoder.api.decode(Citation.self, from: sent) == citation)
+    let raw = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+    #expect(raw["kind"] as? String == "video")
+  }
+
+  @Test func theBusyCountIsOneRequestForACount() throws {
+    #expect(try JSONDecoder.api.decode(BusyCount.self, from: Data(#"{"count": 2}"#.utf8)).count == 2)
+    let req = try APIClient.shared.request("/items/busy", token: nil)
+    #expect(req.httpMethod == "GET")
+    #expect(req.url?.path().hasSuffix("/v1/items/busy") == true)
+  }
+
   @Test(arguments: [
     ("2026-10-28T19:54:13Z", 1_793_217_253.0),
     ("2026-10-28T19:54:13.7Z", 1_793_217_253.7),
@@ -123,13 +150,12 @@ import Testing
     #expect(try JSONDecoder.api.decode(Session.self, from: JSONEncoder.api.encode(consented)) == consented)
   }
 
-  @Test func readsFastAPIErrorDetail() {
-    #expect(FastAPIError.detail(in: Data(#"{"detail": "Item not found"}"#.utf8)) == "Item not found")
-    #expect(FastAPIError.detail(in: Data(#"{"detail": [{"msg": "bad email"}]}"#.utf8)) == "bad email")
-    // Not written for people: a proxy's page or a plain-text 500.
-    #expect(FastAPIError.detail(in: Data("oops".utf8)) == "")
-    #expect(FastAPIError.detail(in: Data("<html><body>502 Bad Gateway</body></html>".utf8)) == "")
-    #expect(FastAPIError.detail(in: Data(#"{"message": "try refresh token"}"#.utf8)) == "try refresh token")
+  @Test func readsTheErrorBodysDetail() {
+    #expect(ErrorBody.detail(in: Data(#"{"detail": "Item not found"}"#.utf8)) == "Item not found")
+    #expect(ErrorBody.detail(in: Data(#"{"detail": [{"msg": "bad email"}]}"#.utf8)) == "bad email")
+    #expect(ErrorBody.detail(in: Data("oops".utf8)) == "")
+    #expect(ErrorBody.detail(in: Data("<html><body>502 Bad Gateway</body></html>".utf8)) == "")
+    #expect(ErrorBody.detail(in: Data(#"{"message": "try refresh token"}"#.utf8)) == "try refresh token")
   }
 
   @Test func readsRetryAfterSeconds() {
@@ -523,18 +549,32 @@ import Testing
   @Test func keepsTheETagWithItsBody() {
     let user = UUID()
     saves.write(Data("v1".utf8), "/items/a", user: user, etag: #""abc""#)
-    #expect(saves.etag("/items/a", user: user) == #""abc""#)
-    #expect(saves.read("/items/a", user: user) == Data("v1".utf8))
-    // A body that came without one leaves no stale ETag behind.
+    #expect(saves.conditional("/items/a", user: user)?.etag == #""abc""#)
+    #expect(saves.conditional("/items/a", user: user)?.data == Data("v1".utf8))
     saves.write(Data("v2".utf8), "/items/a", user: user)
-    #expect(saves.etag("/items/a", user: user) == nil)
+    #expect(saves.conditional("/items/a", user: user) == nil)
+    #expect(saves.read("/items/a", user: user) == Data("v2".utf8))
     saves.write(Data("v3".utf8), "/items/a", user: user, etag: "W/\"def\"")
     saves.remove("/items/a", user: user)
-    #expect(saves.etag("/items/a", user: user) == nil)
+    #expect(saves.conditional("/items/a", user: user) == nil)
     #expect(saves.read("/items/a", user: user) == nil)
   }
 
-  /// Rows in pages of 2, newest first, the way /items and /chats page.
+  @Test func anETagIsNotSentForABodyItWasNotWrittenWith() throws {
+    let user = UUID()
+    saves.write(Data("v1".utf8), "/items/a", user: user, etag: #""abc""#)
+    try Data("changed".utf8).write(to: saves.file("/items/a", user))
+    #expect(saves.conditional("/items/a", user: user) == nil)
+    #expect(saves.read("/items/a", user: user) == Data("changed".utf8))
+  }
+
+  @Test func anETagSavedBeforeItCarriedItsBodysHashIsNotSent() throws {
+    let user = UUID()
+    saves.write(Data("v1".utf8), "/items/a", user: user, etag: #""abc""#)
+    try Data(#""abc""#.utf8).write(to: saves.file("/items/a", user, extension: "etag"))
+    #expect(saves.conditional("/items/a", user: user) == nil)
+  }
+
   private struct Row: Identifiable, Equatable { let id: UUID }
 
   @Test func pagesByTheLastRowUntilAShortPage() async throws {
@@ -576,7 +616,7 @@ import Testing
 
   @Test func syncManifestRoundTrips() throws {
     var manifest = OfflineSync.Manifest()
-    manifest.items[UUID()] = "ready"
+    manifest.items[UUID()] = .ready
     manifest.wiki["large-language-models"] = 3
     manifest.chats[UUID()] = try #require(ISODate.parse("2026-10-28T19:54:13.728123Z"))
     manifest.itemsUntil = "2026-10-30T12:00:00.123456Z"

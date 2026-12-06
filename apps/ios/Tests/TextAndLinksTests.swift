@@ -28,9 +28,9 @@ import Testing
   @Test func numbersAnswerSourcesInOrderOfUse() {
     let answer = "First [wiki:llm-scaling] then [item:\(a)] again [wiki:llm-scaling]."
     let citations = [
-      Citation(kind: "item", id: UUID(uuidString: b)!, title: "B", url: nil, slug: nil),
-      Citation(kind: "item", id: UUID(uuidString: a)!, title: "A", url: nil, slug: nil),
-      Citation(kind: "topic_page", id: UUID(), title: "LLM scaling", url: nil, slug: "llm-scaling"),
+      Citation(kind: .item, id: UUID(uuidString: b)!, title: "B", url: nil, slug: nil),
+      Citation(kind: .item, id: UUID(uuidString: a)!, title: "A", url: nil, slug: nil),
+      Citation(kind: .topicPage, id: UUID(), title: "LLM scaling", url: nil, slug: "llm-scaling"),
     ]
     let (order, sources) = LinkRewriter.numberSources(answer: answer, citations: citations)
     #expect(sources.map(\.n) == [1, 2, 3])
@@ -71,7 +71,6 @@ import Testing
     #expect(!Router.isSlug("-leading"))
     #expect(!Router.isSlug("Upper"))
     #expect(!Router.isSlug("a/b"))
-    #expect(!Router.isSlug(String(repeating: "a", count: 256)))
   }
 
   @Test func routerSendsOnlyWebAndMailLinksToTheSystem() {
@@ -90,6 +89,20 @@ import Testing
     #expect(router.askScope == .topic(slug: "llm-scaling", title: "LLM Scaling"))
     router.ask("What did I save this week?")
     #expect(router.askScope == nil)
+  }
+}
+
+@Suite struct ThumbnailTests {
+  private let item = UUID()
+
+  @Test func onlyTheServersOwnPathIsFetchedWithTheAccount() throws {
+    #expect(Thumbnail("/items/\(item.lower)/thumbnail") == .kept(item: item))
+    let elsewhere = "https://evil.example/items/\(item.lower)/thumbnail"
+    #expect(Thumbnail(elsewhere) == .web(try #require(URL(string: elsewhere))))
+    for raw in ["//evil.example/items/\(item.lower)/thumbnail", "/items/\(item.lower)/thumbnail?x", "javascript:x"] {
+      #expect(Thumbnail(raw) != .kept(item: item), "\(raw)")
+      #expect(Thumbnail(raw) == nil, "\(raw)")
+    }
   }
 }
 
@@ -143,30 +156,52 @@ import Testing
     #expect(Format.friendlyIngestError("anything", url: "file://a.pdf") == "Couldn’t process this file")
     let limit = "You've used this month's free $3.00. Add your own API key in Settings, or wait until December 1."
     #expect(Format.friendlyIngestError("SpendLimitReached: \(limit)", url: "file://a.pdf") == "This month’s limit is reached")
-    #expect(Format.accountIngestError("SpendLimitReached: \(limit)")?.detail == limit)
     let rejected = "OpenAI didn't accept your API key. Check it in Settings."
     #expect(Format.friendlyIngestError("ProviderError: \(rejected)") == "Your own API key couldn’t do this")
-    #expect(Format.accountIngestError("ProviderError: \(rejected)")?.detail == rejected)
-    #expect(Format.accountIngestError("HTTPStatusError: 403 Forbidden") == nil)
-    // Saved while AI processing was off.
     let consent = "Turn on AI processing in Memory Dump to save this."
     #expect(Format.friendlyIngestError("ConsentRequired: \(consent)") == "AI processing is off")
-    #expect(Format.accountIngestError("ConsentRequired: \(consent)")?.detail == consent)
-    let off = Format.friendlyAskError(APIError.http(403, consent))
+  }
+
+  @Test func aFailedSaveKeepsWhatTheAccountRefusalSaid() {
+    let limit = "You've used this month's free $3.00. Add your own API key in Settings, or wait until December 1."
+    let spent = Refusal(itemError: "SpendLimitReached: \(limit)")
+    #expect(spent?.reason == .spendLimit)
+    #expect(spent?.detail == limit)
+    let consent = "Turn on AI processing in Memory Dump to save this."
+    let off = Refusal(itemError: "ConsentRequired: \(consent)")
+    #expect(off?.reason == .consentOff)
+    #expect(off?.detail == consent)
+    let rejected = "OpenAI didn't accept your API key. Check it in Settings."
+    let ownKey = Refusal(itemError: "ProviderError: \(rejected)")
+    #expect(ownKey?.reason == .ownKey)
+    #expect(ownKey?.detail == rejected)
+    #expect(Refusal(itemError: "TimeoutError: example.com") == nil)
+    #expect(Refusal(itemError: "HTTPStatusError: 403 Forbidden") == nil)
+    #expect(Refusal(itemError: nil) == nil)
+  }
+
+  @Test func askSaysWhatStoppedTheAnswer() throws {
+    func answered(_ status: Int, _ detail: String) throws -> APIError {
+      APIError(status: status, body: try JSONEncoder().encode(["detail": detail]), response: nil)
+    }
+    let consent = "Turn on AI processing in Memory Dump to save this."
+    let off = Format.friendlyAskError(try answered(403, consent))
     #expect(off.title == "AI processing is off")
     #expect(off.detail == consent)
-    #expect(Format.friendlyAskError(APIError.http(429, "rate limit")).title == "Hourly limit reached")
+    #expect(Format.friendlyAskError(try answered(429, "rate limit")).title == "Hourly limit reached")
     #expect(Format.friendlyAskError(URLError(.notConnectedToInternet)).title == "Can’t connect to Memory Dump")
-    let busy = Format.friendlyAskError(APIError.http(503, "That's taking longer than it should right now."))
+    let busy = Format.friendlyAskError(try answered(503, "That's taking longer than it should right now."))
     #expect(busy.detail == "That's taking longer than it should right now.")
-    #expect(Format.friendlyAskError(APIError.updateRequired("Update from TestFlight.")).detail == "Update from TestFlight.")
-    let ownKey = Format.friendlyAskError(APIError.http(424, "OpenAI didn't accept your API key. Check it in Settings."))
+    #expect(Format.friendlyAskError(try answered(426, "Update from TestFlight.")).detail == "Update from TestFlight.")
+    let ownKey = Format.friendlyAskError(try answered(424, "OpenAI didn't accept your API key. Check it in Settings."))
     #expect(ownKey.title == "Your own API key couldn’t do this")
     #expect(ownKey.detail == "OpenAI didn't accept your API key. Check it in Settings.")
-    #expect(Format.friendlyAskError(APIError.http(404, "Item not found")).title == "It’s no longer in your library")
-    #expect(Format.friendlyAskError(APIError.http(404, "Topic page not found")).title == "It’s no longer in your library")
-    // Any other 404 isn't a deleted item.
-    #expect(Format.friendlyAskError(APIError.http(404, "Not Found")).title == "Couldn’t get an answer")
+    #expect(Format.friendlyAskError(APIError.signedOut).title == "You’ve been signed out")
+    let gone = try answered(404, "Item not found")
+    #expect(Format.friendlyAskError(gone, scoped: true).title == "It’s no longer in your library")
+    #expect(Format.friendlyAskError(try answered(404, "Topic page not found"), scoped: true).title == "It’s no longer in your library")
+    #expect(Format.friendlyAskError(gone).title == "Couldn’t get an answer")
+    #expect(Format.friendlyAskError(try answered(403, "")).title == "Couldn’t get an answer")
   }
 
   @Test func readerContentPicksTheRichestSection() {
@@ -181,16 +216,16 @@ import Testing
   @Test func readerContentReadsPostsAndVideos() {
     let post = ReaderContent(rawText: "Author: Maya Okafor\n\nTweet:\nShipped my first solo iOS app last month.")
     #expect(post.body == "Shipped my first solo iOS app last month.")
-    #expect(post.bodySection == "Tweet")
+    #expect(post.bodySection == .tweet)
     #expect(post.post == "Shipped my first solo iOS app last month.")
     #expect(post.author == "Maya Okafor")
     let linked = ReaderContent(
       rawText: "Author: Simon Willison\n\nTweet:\nSpotted this\n\nLink: https://youtu.be/x\n\nChannel: De Staat\n\nTranscript:\nmusic")
     #expect(linked.post == "Spotted this")
-    #expect(linked.bodySection == "Transcript")
+    #expect(linked.bodySection == .transcript)
     #expect(linked.author == "Simon Willison")
     let video = ReaderContent(rawText: "Title: T\n\nChannel: Home Barista Lab\n\nTranscript:\nhello")
-    #expect(video.bodySection == "Transcript")
+    #expect(video.bodySection == .transcript)
     #expect(video.author == "Home Barista Lab")
   }
 

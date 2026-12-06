@@ -43,8 +43,7 @@ import Testing
     #expect(copy.turns.map(\.answer) == ["An essay"])
     #expect(copy.version == 4)
     #expect(copy.updatedAt == day.addingTimeInterval(60))
-    // The old body's ETag would turn the next GET into a 304 for a body that's gone.
-    #expect(saves.etag("/chats/\(sent.id.lower)", user: user) == nil)
+    #expect(saves.conditional("/chats/\(sent.id.lower)", user: user) == nil)
   }
 
   @Test func aSavedChatGoesToTheTopOfHistorysCopy() throws {
@@ -69,9 +68,11 @@ import Testing
     let sent = chat()
     saves.keep(sent, as: summary(sent, version: 1), user: user, pageSize: 3)
     #expect(try listed().map(\.id) == [sent.id, other])
-    let raw = try JSONSerialization.jsonObject(with: try #require(saves.read(listKey, user: user)))
-    let rows = try #require(raw as? [[String: Any]])
-    #expect(rows.last?["updated_at"] as? String == "2026-10-29T02:11:00.654321Z")
+    let kept = try #require(try listed().last)
+    let wrote = try #require(ISODate.parse("2026-10-29T02:11:00.654321Z"))
+    #expect(abs(kept.updatedAt.timeIntervalSince(wrote)) < 0.001)
+    #expect(kept.questions == ["Before?"])
+    #expect(kept.version == 3)
   }
 
   @Test func historysCopyIsUnderTheQueryItIsAskedWith() {

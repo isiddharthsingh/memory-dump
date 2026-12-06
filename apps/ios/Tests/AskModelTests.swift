@@ -10,7 +10,7 @@ private final class FakeServer {
   var gets: [UUID] = []
   var deletes: [UUID] = []
   var isDown = false
-  /// The next saves fail with these, in order.
+  var askFailure: Error?
   var failures: [Error] = []
   var listFailures: [Error] = []
   var duringSave: (() -> Void)?
@@ -51,6 +51,8 @@ private final class FakeServer {
         AsyncThrowingStream { continuation in
           if self.isDown {
             continuation.finish(throwing: self.unreachable)
+          } else if let failure = self.askFailure {
+            continuation.finish(throwing: failure)
           } else {
             continuation.yield(.token("An answer"))
             continuation.yield(.done([]))
@@ -231,6 +233,27 @@ private final class FakeServer {
     #expect(server.chats[a.id]?.turns.map(\.question) == ["First?", "Second?"])
     #expect(server.chats[a.id]?.turns.last?.answer == "An answer")
     #expect(try heldNow().isEmpty)
+  }
+
+  private func failedTitle(asking scope: AskScope?) async -> String? {
+    server.askFailure = APIError.http(404, "Item not found")
+    let model = AskModel(backend: server.backend)
+    model.scope = scope
+    model.submit("What did it say?")
+    await until { model.chat?.turns.last?.isStreaming == false }
+    guard case .failed(let title, _)? = model.chat?.turns.last?.status else { return nil }
+    return title
+  }
+
+  @Test func aQuestionAboutADeletedSaveSaysItIsGone() async {
+    let title = await failedTitle(asking: .item(id: UUID(), title: "A deleted save"))
+    #expect(title == "It’s no longer in your library")
+  }
+
+  @Test func aQuestionAboutTheWholeLibraryDoesNotBlameADeletedSave() async {
+    let title = await failedTitle(asking: nil)
+    #expect(title != nil)
+    #expect(title != "It’s no longer in your library")
   }
 
   @Test func aSaveThatGoesThroughSendsTheHeldChats() async throws {

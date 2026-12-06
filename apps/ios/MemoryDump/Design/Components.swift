@@ -81,6 +81,21 @@ struct CachedImage<Placeholder: View>: View {
   }
 }
 
+enum Thumbnail: Hashable {
+  case kept(item: UUID)
+  case web(URL)
+
+  init?(_ raw: String) {
+    if let path = raw.wholeMatch(of: /\/items\/([0-9a-f-]{36})\/thumbnail/), let item = UUID(uuidString: String(path.1)) {
+      self = .kept(item: item)
+    } else if let url = URL(string: raw), ["http", "https"].contains(url.scheme?.lowercased()) {
+      self = .web(url)
+    } else {
+      return nil
+    }
+  }
+}
+
 enum ImageCache {
   private static let cache = URLCache(
     memoryCapacity: 32 << 20, diskCapacity: 300 << 20,
@@ -94,10 +109,15 @@ enum ImageCache {
   }()
 
   static func data(_ thumbnailURL: String) async -> Data? {
-    if isServers(thumbnailURL) { return await serverData(thumbnailURL) }
-    guard let url = URL(string: thumbnailURL),
-      let (data, response) = try? await session.data(from: url)
-    else { return nil }
+    switch Thumbnail(thumbnailURL) {
+    case .kept(let item): await keptData(item)
+    case .web(let url): await webData(url)
+    case nil: nil
+    }
+  }
+
+  private static func webData(_ url: URL) async -> Data? {
+    guard let (data, response) = try? await session.data(from: url) else { return nil }
     // Under this cache policy a cached error would come back forever.
     if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
       cache.removeCachedResponse(for: URLRequest(url: url))
@@ -107,35 +127,25 @@ enum ImageCache {
   }
 
   static func forget(_ thumbnailURL: String?) {
-    guard let thumbnailURL, let key = key(thumbnailURL) else { return }
+    guard let thumbnail = thumbnailURL.flatMap(Thumbnail.init), let key = key(thumbnail) else { return }
     cache.removeCachedResponse(for: key)
   }
 
-  /// Whether a `thumbnail_url` is one the server keeps (an upload's). Only
-  /// that exact path: a link's is the page's own og:image, which can be any
-  /// path, and must never be fetched from our server with the token.
-  private static func isServers(_ thumbnailURL: String) -> Bool {
-    thumbnailURL.wholeMatch(of: /\/items\/[0-9a-f-]{36}\/thumbnail/) != nil
+  private static func key(_ thumbnail: Thumbnail) -> URLRequest? {
+    switch thumbnail {
+    case .kept(let item):
+      (try? APIClient.shared.request(APIClient.thumbnailPath(item), token: nil).url).map { URLRequest(url: $0) }
+    case .web(let url): URLRequest(url: url)
+    }
   }
 
-  private static func key(_ thumbnailURL: String) -> URLRequest? {
-    let url =
-      isServers(thumbnailURL)
-      ? try? APIClient.shared.request(thumbnailURL, token: nil).url : URL(string: thumbnailURL)
-    return url.map { URLRequest(url: $0) }
-  }
-
-  /// One the server keeps, which needs the session's token. Kept by hand, so
-  /// only an image is stored (never a 401, or a captive portal's page), and
-  /// only while the account that asked for it is still signed in.
-  private static func serverData(_ path: String) async -> Data? {
-    guard let key = key(path) else { return nil }
-    // Off the main thread: a lookup can read the disk.
+  private static func keptData(_ item: UUID) async -> Data? {
+    guard let key = key(.kept(item: item)) else { return nil }
     let cache = self.cache
     let saved = await Task.detached { cache.cachedResponse(for: key)?.data }.value
     if let saved { return saved }
     let user = SessionStore.shared.current()?.user.id
-    guard let (data, response) = try? await APIClient.shared.thumbnail(path) else { return nil }
+    guard let (data, response) = try? await APIClient.shared.thumbnail(item: item) else { return nil }
     if response.mimeType?.hasPrefix("image/") == true, SessionStore.shared.current()?.user.id == user {
       cache.storeCachedResponse(CachedURLResponse(response: response, data: data), for: key)
     }
@@ -148,14 +158,13 @@ enum ImageCache {
 }
 
 struct StatusBadge: View {
-  let status: String
-  /// For dark cards: butter on a translucent wash.
+  let status: ItemStatus
   var onDark = false
 
   var body: some View {
     HStack(spacing: 6) {
       Circle().fill(onDark ? Swatch.butter.fill : Palette.processingDot).frame(width: 7, height: 7)
-      Text(status == "pending" ? "Saving…" : "Analyzing…")
+      Text(status == .pending ? "Saving…" : "Analyzing…")
         .font(.footnote.weight(.semibold))
         .foregroundStyle(onDark ? Swatch.butter.fill : Palette.processing)
     }
