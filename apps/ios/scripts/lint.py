@@ -6,13 +6,12 @@ import plistlib
 import re
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 IOS = Path(__file__).resolve().parent.parent
-TARGETS = {
-    # Each target's sources (project.yml) and its privacy manifest.
-    "MemoryDump": (["MemoryDump", "Shared"], "Privacy/App/PrivacyInfo.xcprivacy"),
-    "ShareExtension": (["ShareExtension", "Shared"], "Privacy/ShareExtension/PrivacyInfo.xcprivacy"),
-}
+PROJECT = IOS / "project.yml"
+TEST_TYPES = ("bundle.unit-test", "bundle.ui-testing")
+MANIFEST = "PrivacyInfo.xcprivacy"
 # Required-reason APIs (developer.apple.com/documentation/bundleresources/
 # describing-use-of-required-reason-api): calling one means declaring its
 # category, with a reason, in the manifest of every target that compiles it.
@@ -193,6 +192,64 @@ def lint_file(path: Path) -> None:
             )
 
 
+class Target(NamedTuple):
+    line: int
+    type: str
+    folders: list[str]
+    files: list[str]
+
+
+def project_targets(text: str) -> dict[str, Target]:
+    targets: dict[str, Target] = {}
+    keys: list[tuple[int, str]] = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+        while keys and keys[-1][0] >= indent:
+            keys.pop()
+        path = [key for _, key in keys]
+        if stripped.startswith("- "):
+            if len(path) == 3 and path[0] == "targets" and path[2] == "sources":
+                item = stripped[2:].strip()
+                target = targets[path[1]]
+                if item.startswith("path:"):
+                    target.files.append(item.removeprefix("path:").strip().strip("\"'"))
+                else:
+                    target.folders.append(item.strip("\"'"))
+            continue
+        key, _, value = stripped.partition(":")
+        if path == ["targets"]:
+            targets[key] = Target(number, "", [], [])
+        elif len(path) == 2 and path[0] == "targets" and key == "type":
+            targets[path[1]] = targets[path[1]]._replace(type=value.strip().strip("\"'"))
+        keys.append((indent, key))
+    return targets
+
+
+def shipped_targets() -> dict[str, tuple[list[str], str]]:
+    targets = project_targets(PROJECT.read_text())
+    if not targets:
+        error(PROJECT, 1, "no targets found under `targets:`")
+    shipped = {}
+    for name, target in targets.items():
+        if target.type in TEST_TYPES:
+            continue
+        manifest = next((f for f in target.files if f.endswith(MANIFEST)), None)
+        if manifest is None:
+            error(
+                PROJECT,
+                target.line,
+                f"target {name} ships without a {MANIFEST}: add one to its sources "
+                "(`- path: Privacy/<target>/PrivacyInfo.xcprivacy` with `buildPhase: resources`), "
+                "or App Store Connect refuses the build",
+            )
+            continue
+        shipped[name] = (target.folders, manifest)
+    return shipped
+
+
 def declared(manifest: str) -> set[str]:
     with open(IOS / manifest, "rb") as f:
         entries = plistlib.load(f).get("NSPrivacyAccessedAPITypes", [])
@@ -203,8 +260,8 @@ def declared(manifest: str) -> set[str]:
     }
 
 
-def lint_privacy() -> None:
-    for target, (folders, manifest) in TARGETS.items():
+def lint_privacy(targets: dict[str, tuple[list[str], str]]) -> None:
+    for target, (folders, manifest) in targets.items():
         has = declared(manifest)
         for category, pattern in REQUIRED_REASON.items():
             if category in has:
@@ -227,14 +284,14 @@ def lint_privacy() -> None:
 
 
 def main() -> int:
-    for folder in ("MemoryDump", "ShareExtension", "Shared"):
+    targets = shipped_targets()
+    for folder in sorted({folder for folders, _ in targets.values() for folder in folders}):
         if not (IOS / folder).is_dir():
-            # rglob finds nothing in a folder that's gone, so nothing would be checked.
-            error(IOS / folder, 1, "folder not found: update TARGETS and main() in scripts/lint.py")
+            error(PROJECT, 1, f"source folder {folder} not found")
             continue
         for path in sorted((IOS / folder).rglob("*.swift")):
             lint_file(path)
-    lint_privacy()
+    lint_privacy(targets)
     if errors:
         print("\n".join(errors), file=sys.stderr)
     return 1 if errors else 0
