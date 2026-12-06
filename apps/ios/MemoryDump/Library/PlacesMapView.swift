@@ -11,25 +11,28 @@ enum PlaceLocator {
     case later
   }
 
-  /// In Application Support, not Caches: Nearby watches places from it, and
-  /// a purged cache would quietly stop the alerts. Builds before kept it in
-  /// Caches, which is read once when this file isn't there yet.
+  struct Located: Equatable {
+    struct Spot: Equatable {
+      let latitude: Double
+      let longitude: Double
+    }
+
+    let spot: Spot?
+    let at: Date
+  }
+
   private static let file = URL.applicationSupportDirectory.appending(path: "place-coordinates.json")
   private static let oldFile = URL.cachesDirectory.appending(path: "place-coordinates.json")
-  /// Each query's latitude, longitude and when it was found (seconds since
-  /// 1970); only the time for a place MapKit doesn't know. Older builds kept
-  /// no time, which reads as expired.
-  private static var known: [String: [Double]] =
+  private static var known: [String: Located] =
     ((try? Data(contentsOf: file)) ?? (try? Data(contentsOf: oldFile)))
-    .flatMap { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
+    .flatMap { try? JSONDecoder().decode([String: Located].self, from: $0) } ?? [:]
 
   static let keep: TimeInterval = 30 * 24 * 3600
 
   static func remembered(_ query: String, now: Date = .now) -> Answer? {
-    guard let spot = known[query], let at = spot.last, spot.count == 1 || spot.count == 3,
-      now.timeIntervalSince1970 - at < keep
-    else { return nil }
-    return spot.count == 3 ? .found(.init(latitude: spot[0], longitude: spot[1])) : .unknown
+    guard let located = known[query], now.timeIntervalSince(located.at) < keep else { return nil }
+    guard let spot = located.spot else { return .unknown }
+    return .found(CLLocationCoordinate2D(latitude: spot.latitude, longitude: spot.longitude))
   }
 
   private static var generation = 0
@@ -41,10 +44,10 @@ enum PlaceLocator {
     let asked = generation
     do {
       let found = try await MKLocalSearch(request: request).start().mapItems.first?.location.coordinate
-      remember(query, found.map { [$0.latitude, $0.longitude] } ?? [], asked: asked)
+      remember(query, found.map { Located.Spot(latitude: $0.latitude, longitude: $0.longitude) }, asked: asked)
       return found.map(Answer.found) ?? .unknown
     } catch let error as MKError where error.code == .placemarkNotFound {
-      remember(query, [], asked: asked)
+      remember(query, nil, asked: asked)
       return .unknown
     } catch {
       return .later
@@ -58,14 +61,33 @@ enum PlaceLocator {
     try? FileManager.default.removeItem(at: oldFile)
   }
 
-  private static func remember(_ query: String, _ spot: [Double], asked: Int) {
+  private static func remember(_ query: String, _ spot: Located.Spot?, asked: Int) {
     guard asked == generation else { return }
-    let now = Date.now.timeIntervalSince1970
-    known[query] = spot + [now]
-    // Answers past their 30 days go from the file too.
-    known = known.filter { now - ($0.value.last ?? 0) < keep && ($0.value.count == 1 || $0.value.count == 3) }
+    let now = Date.now
+    known[query] = Located(spot: spot, at: now)
+    known = known.filter { now.timeIntervalSince($0.value.at) < keep }
     try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
     try? JSONEncoder().encode(known).write(to: file, options: .atomic)
+  }
+}
+
+extension PlaceLocator.Located: Codable {
+  init(from decoder: Decoder) throws {
+    let numbers = try decoder.singleValueContainer().decode([Double].self)
+    switch numbers.count {
+    case 3:
+      self.init(spot: Spot(latitude: numbers[0], longitude: numbers[1]), at: Date(timeIntervalSince1970: numbers[2]))
+    case 1:
+      self.init(spot: nil, at: Date(timeIntervalSince1970: numbers[0]))
+    default:
+      self.init(spot: nil, at: .distantPast)
+    }
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var container = encoder.singleValueContainer()
+    let time = at.timeIntervalSince1970
+    try container.encode(spot.map { [$0.latitude, $0.longitude, time] } ?? [time])
   }
 }
 
