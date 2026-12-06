@@ -30,7 +30,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import structlog
-from sqlalchemy import DateTime, func, literal, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -120,11 +120,6 @@ class _Save:
     summary: str
     created_at: datetime
     done: bool
-
-
-def _at(moment: datetime) -> Any:
-    # items.created_at is timestamptz, mapped as a naive timestamp: bind as one.
-    return literal(moment, DateTime(timezone=True))
 
 
 async def _repeats(
@@ -250,8 +245,8 @@ async def write_brief(user_id: uuid.UUID) -> str:
         window = (
             Item.user_id == user_id,
             Item.status == "ready",
-            Item.created_at >= _at(starts),
-            Item.created_at < _at(now),
+            Item.created_at >= starts,
+            Item.created_at < now,
         )
         total = await session.scalar(select(func.count()).where(*window)) or 0
         if total < MIN_SAVES:

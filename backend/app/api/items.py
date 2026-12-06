@@ -7,7 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from redis.exceptions import RedisError
-from sqlalchemy import DateTime, delete, func, literal, select, tuple_, update
+from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -236,9 +236,7 @@ async def item_changes(
         since = since.replace(tzinfo=UTC)
     if since is None or since < now - timedelta(days=TOMBSTONE_DAYS) + CHANGES_OVERLAP:
         return ItemChanges(full=True, changed=[], deleted=[], until=until)
-    # The model maps items.updated_at as a naive timestamp, but the column is
-    # timestamptz: bind `after` as one.
-    after = literal(since - CHANGES_OVERLAP, DateTime(timezone=True))
+    after = since - CHANGES_OVERLAP
     changed = await session.execute(
         select(Item.id).where(Item.user_id == current_user.id, Item.updated_at > after)
     )

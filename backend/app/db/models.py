@@ -150,9 +150,11 @@ class Item(Base):
     # notification itself.
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     updated_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(), onupdate=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     chunks: Mapped[list[ItemChunk]] = relationship(
@@ -205,7 +207,7 @@ class TopicPage(Base):
     # with them (app/ai/synthesize.py).
     corrections: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
     updated_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(), onupdate=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
     chunks: Mapped[list[TopicPageChunk]] = relationship(
@@ -228,9 +230,11 @@ class Device(Base):
     push_token: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
     apns_env: Mapped[str] = mapped_column(String(16), nullable=False, server_default="production")
     platform: Mapped[str | None] = mapped_column(String(16))
-    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
     last_seen_at: Mapped[datetime] = mapped_column(
-        server_default=func.now(), onupdate=func.now(), nullable=False
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
 
 

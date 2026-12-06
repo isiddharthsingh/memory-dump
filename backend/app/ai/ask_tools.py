@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, tzinfo
 from typing import Any
 
-from sqlalchemy import DateTime, func, literal, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.analyze import KINDS
@@ -263,14 +263,11 @@ class Toolbox:
             where.append(Item.tags.any(args["tag"].strip()))  # type: ignore[arg-type]
         if isinstance(args.get("done"), bool):
             where.append(Item.done_at.is_not(None) if args["done"] else Item.done_at.is_(None))
-        # The model maps items.created_at as a naive timestamp, but the column
-        # is timestamptz: bind the days' ends as one.
         if filters.since:
-            start = datetime.combine(filters.since, time(), self.tz)
-            where.append(Item.created_at >= literal(start, DateTime(timezone=True)))
+            where.append(Item.created_at >= datetime.combine(filters.since, time(), self.tz))
         if filters.until:
             end = datetime.combine(filters.until + timedelta(days=1), time(), self.tz)
-            where.append(Item.created_at < literal(end, DateTime(timezone=True)))
+            where.append(Item.created_at < end)
 
         offset = max(int(args.get("offset") or 0), 0)
         total = await self.session.scalar(select(func.count()).select_from(Item).where(*where))
