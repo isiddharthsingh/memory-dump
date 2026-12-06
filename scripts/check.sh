@@ -1,6 +1,4 @@
 #!/bin/sh
-# Every check CI runs (.github/workflows/checks.yml), run here against the
-# compose stack started from this checkout (cd backend && docker compose up -d).
 set -eu
 cd "$(dirname "$0")/.."
 python3 scripts/check_docs.py

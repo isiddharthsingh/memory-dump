@@ -1,5 +1,3 @@
-# The checks that replace written rules: lints, types, tests and the docs'
-# references. scripts/check.sh runs the same against a local stack.
 name: checks
 on:
   push:
