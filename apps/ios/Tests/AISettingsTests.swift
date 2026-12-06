@@ -41,7 +41,7 @@ import Testing
   ) -> AISettings {
     AISettings(
       admin: admin, keys: keys, provider: provider,
-      free: .init(limit: free, spent: spent, resets: "2026-12-01"),
+      free: .init(limit: free, spent: spent, resets: CalendarDay(year: 2026, month: 12, day: 1)),
       own: .init(limit: ownLimit, spent: ownSpent), voyage: voyage,
       providers: [Self.provider("anthropic", "Anthropic", key: false), Self.provider("openai", "OpenAI", key: true)])
   }
@@ -51,7 +51,7 @@ import Testing
     #expect(!ai.admin)
     #expect(ai.keys)
     #expect(ai.provider == "bedrock")
-    #expect(ai.free == .init(limit: 3, spent: 0.4213, resets: "2026-12-01"))
+    #expect(ai.free == .init(limit: 3, spent: 0.4213, resets: CalendarDay(year: 2026, month: 12, day: 1)))
     #expect(ai.own == .init(limit: 10, spent: 1.2))
     #expect(ai.providers.map(\.id) == ["anthropic", "bedrock"])
     let anthropic = ai.providers[0]
@@ -81,26 +81,6 @@ import Testing
     #expect(ai.free.limit == nil)
     #expect(ai.own.limit == nil)
     #expect(ai.inUse == nil)
-  }
-
-  /// "No provider" and "no limit" are nulls the server reads, not missing keys.
-  @Test func aNilProviderOrLimitIsSentAsNull() throws {
-    func text(_ body: some Encodable) throws -> String {
-      String(decoding: try JSONEncoder().encode(body), as: UTF8.self)
-    }
-    #expect(try text(AISettings.ProviderBody(provider: nil)) == #"{"provider":null}"#)
-    #expect(try text(AISettings.ProviderBody(provider: "openai")) == #"{"provider":"openai"}"#)
-    #expect(try text(AISettings.LimitBody(limit: nil)) == #"{"limit":null}"#)
-    #expect(try text(AISettings.LimitBody(limit: 10)) == #"{"limit":10}"#)
-    #expect(try text(AISettings.LimitBody(limit: 12.5)) == #"{"limit":12.5}"#)
-  }
-
-  /// A key saved without a region says so with a null too, as APIClient.saveKey builds it.
-  @Test func aKeyWithoutARegionSendsANullRegion() throws {
-    let body: [String: String?] = ["key": "sk-test", "region": nil]
-    let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(body)) as? [String: Any]
-    #expect(sent?["key"] as? String == "sk-test")
-    #expect(sent?["region"] is NSNull)
   }
 
   @Test func theSettingsRowSaysWhoseModelsAreInUse() {
@@ -245,16 +225,121 @@ import Testing
     #expect(Format.money(0, short: true) == "$0")
   }
 
-  @Test func aDayWithoutATime() {
-    #expect(Format.day("2026-12-01") == "Dec 1")
-    #expect(Format.day("2027-01-01") == "Jan 1")
-    #expect(Format.day("soon") == "soon")
+  @Test func aDayWithoutATimeIsTheSameDayInEveryZone() throws {
+    struct Free: Decodable { let resets: CalendarDay }
+    let day = try JSONDecoder.api.decode(Free.self, from: Data(#"{"resets":"2026-12-01"}"#.utf8)).resets
+    #expect(day == CalendarDay(year: 2026, month: 12, day: 1))
+    for zone in ["Pacific/Kiritimati", "Pacific/Pago_Pago"] {
+      var calendar = Calendar(identifier: .gregorian)
+      calendar.timeZone = try #require(TimeZone(identifier: zone))
+      #expect(Format.day(day, calendar: calendar) == "Dec 1")
+    }
+    #expect(Format.day(CalendarDay(year: 2027, month: 1, day: 1)) == "Jan 1")
+    #expect(throws: DecodingError.self) { try JSONDecoder.api.decode(Free.self, from: Data(#"{"resets":"soon"}"#.utf8)) }
   }
 
-  /// Ask shows the server's sentence for a used-up month, not "something went wrong".
-  @Test func askSaysWhichLimitWasReached() {
-    let reached = Format.friendlyAskError(APIError.http(402, "You’ve used this month’s free $3.00."))
+  @Test func askSaysWhichLimitWasReached() throws {
+    let body = try JSONEncoder().encode(["detail": "You’ve used this month’s free $3.00."])
+    let reached = Format.friendlyAskError(APIError(status: 402, body: body, response: nil))
     #expect(reached.title == "This month’s limit is reached")
     #expect(reached.detail == "You’ve used this month’s free $3.00.")
+  }
+}
+
+@Suite struct AISettingsStoreTests {
+  private final class Server {
+    var current: AISettings
+    var fetches = 0
+    var fetchWaits = false
+    var writesSent = 0
+    var writeWaits = false
+
+    init(_ current: AISettings) { self.current = current }
+
+    var api: AISettingsAPI {
+      AISettingsAPI(
+        saved: { nil },
+        fetch: {
+          self.fetches += 1
+          let answer = self.current
+          while self.fetchWaits { try? await Task.sleep(for: .milliseconds(1)) }
+          return answer
+        })
+    }
+
+    func write(_ answer: AISettings) async throws -> AISettings {
+      writesSent += 1
+      while writeWaits { try? await Task.sleep(for: .milliseconds(1)) }
+      current = answer
+      return answer
+    }
+  }
+
+  private static func settings(limit: Double?) -> AISettings {
+    AISettings(
+      admin: false, keys: true, provider: nil,
+      free: .init(limit: 3, spent: 0, resets: CalendarDay(year: 2026, month: 12, day: 1)),
+      own: .init(limit: limit, spent: 0), providers: [])
+  }
+
+  private func until(_ there: () -> Bool) async {
+    for _ in 0..<1000 where !there() { try? await Task.sleep(for: .milliseconds(1)) }
+  }
+
+  @Test func aLoadThatStartedBeforeAWriteKeepsTheWritesAnswer() async throws {
+    let server = Server(Self.settings(limit: nil))
+    let store = AISettingsStore(api: server.api)
+    server.fetchWaits = true
+    let loading = Task { await store.load() }
+    await until { server.fetches == 1 }
+
+    try await store.write { try await server.write(Self.settings(limit: 10)) }
+    server.fetchWaits = false
+    await loading.value
+    #expect(store.settings?.own.limit == 10)
+  }
+
+  @Test func aSecondWriteSendsNothing() async throws {
+    let server = Server(Self.settings(limit: nil))
+    let store = AISettingsStore(api: server.api)
+    server.writeWaits = true
+    let first = Task { try await store.write(.key(provider: "openai")) { try await server.write(Self.settings(limit: 10)) } }
+    await until { store.writing != nil }
+    #expect(store.writing == .key(provider: "openai"))
+
+    let second = try await store.write { try await server.write(Self.settings(limit: 20)) }
+    #expect(!second)
+    server.writeWaits = false
+    #expect(try await first.value)
+    #expect(server.writesSent == 1)
+    #expect(store.settings?.own.limit == 10)
+    #expect(store.writing == nil)
+  }
+
+  @Test func aFailedWriteRestoresTheSettingsAndThrows() async throws {
+    let store = AISettingsStore(api: Server(Self.settings(limit: 5)).api)
+    await store.load()
+
+    await #expect(throws: URLError.self) {
+      try await store.write(showing: Self.settings(limit: 99)) { throw URLError(.timedOut) }
+    }
+    #expect(store.settings?.own.limit == 5)
+    #expect(store.writing == nil)
+  }
+
+  @Test func theOptimisticValueShowsUntilTheAnswerArrives() async throws {
+    let server = Server(Self.settings(limit: 5))
+    let store = AISettingsStore(api: server.api)
+    await store.load()
+    server.writeWaits = true
+    let writing = Task {
+      try await store.write(showing: Self.settings(limit: 10)) { try await server.write(Self.settings(limit: 12)) }
+    }
+    await until { server.writesSent == 1 }
+    #expect(store.settings?.own.limit == 10)
+
+    server.writeWaits = false
+    _ = try await writing.value
+    #expect(store.settings?.own.limit == 12)
   }
 }

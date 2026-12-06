@@ -20,8 +20,7 @@ struct SettingsView: View {
   @State private var askingConsent = false
   @State private var withdrawing = false
   @State private var withdrawError: String?
-  /// Whose models are in use and the month's spend; nil until it's known.
-  @State private var ai: AISettings?
+  @State private var ai = AISettingsStore()
   @State private var tryOne = TryOne.shared
   @State private var nearby = NearbyAlerts.shared
   @State private var weekAlert = WeekAlert.enabled
@@ -51,9 +50,9 @@ struct SettingsView: View {
 
         Section {
           NavigationLink {
-            AISettingsView(settings: $ai)
+            AISettingsView(ai: ai)
           } label: {
-            LabeledContent("Models & usage", value: ai?.summary ?? "")
+            LabeledContent("Models & usage", value: ai.settings?.summary ?? "")
           }
         }
         .listRowBackground(Palette.card)
@@ -225,8 +224,7 @@ struct SettingsView: View {
     #if DEBUG
       .task { await check() }
     #endif
-    .task { await loadAI() }
-    // Again when the queue changes: what it just sent is now being analyzed.
+    .task { await ai.load() }
     .task(id: app.queued.count) { await countAnalyzing() }
   }
 
@@ -263,38 +261,13 @@ struct SettingsView: View {
     }
   }
 
-  /// The saved copy first, then the server's. The row says nothing when
-  /// there's neither.
-  private func loadAI() async {
-    if ai == nil { ai = try? await APIClient.saved.aiSettings() }
-    let before = ai
-    // Not over a change made on the screen meanwhile: its answer is newer.
-    if let fresh = try? await APIClient.shared.aiSettings(), ai == before { ai = fresh }
-  }
-
-  /// Counts the saves the server has but hasn't finished with, for as long as
-  /// Settings is open. The offline queue empties as soon as the server takes
-  /// its shares, which is before they are ready.
   private func countAnalyzing() async {
     while !Task.isCancelled {
-      let count = try? await Self.busyCount()
-      // A newer count has taken over, and this one's failure mustn't hide it.
+      let count = try? await APIClient.shared.busyCount()
       guard !Task.isCancelled else { return }
       analyzing = count
       try? await Task.sleep(for: .seconds((count ?? 0) > 0 ? 3 : 15))
     }
-  }
-
-  /// Asked of the server only and kept off the disk: a saved copy says
-  /// nothing about now. The lists are read one after the other, waiting
-  /// first, so a save that starts in between is counted twice rather than
-  /// missed; one sent back to wait in between is missed until the next count.
-  private static func busyCount() async throws -> Int {
-    var count = 0
-    for status in ItemSummary.busyStatuses {
-      count += try await APIClient.shared.listItems(limit: 200, status: status, saves: false).count
-    }
-    return count
   }
 
   private func setTryOne(_ on: Bool) async {

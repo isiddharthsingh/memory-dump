@@ -1,45 +1,35 @@
 import SwiftUI
 
 struct AISettingsView: View {
-  @Binding var settings: AISettings?
-  @State private var loadError: String?
-  /// A provider picked in the menu that has no key yet. Nothing changes on
-  /// the server until its key is saved.
+  let ai: AISettingsStore
   @State private var pending: String?
   @State private var key = ""
   @State private var region = Self.defaultRegion
   @State private var replacing = false
-  @State private var checking = false
   @State private var keyError: String?
   @State private var confirmRemove = false
   @State private var limitOn = false
   @State private var limitText = ""
   @FocusState private var limitFocused: Bool
-  /// A change other than a key is on its way.
-  @State private var busy = false
-  /// The Search section is checking or removing a Voyage key.
-  @State private var voyageWorking = false
   @State private var error: String?
 
   private static let defaultRegion = "us-east-1"
 
   private var shown: AISettings.Provider? {
-    settings?.providers.first { $0.id == pending ?? settings?.provider }
+    ai.settings?.providers.first { $0.id == pending ?? ai.settings?.provider }
   }
 
-  /// Another change is on its way. Each one's answer replaces the whole of
-  /// `settings`, so they go one at a time.
-  private var locked: Bool { busy || voyageWorking }
+  private var locked: Bool { ai.writing != nil }
 
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var trimmedRegion: String { region.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   var body: some View {
     Group {
-      if let settings {
+      if let settings = ai.settings {
         form(settings)
-      } else if let loadError {
-        ErrorNotice(title: "Couldn’t load your models and usage", detail: loadError) { Task { await load() } }
+      } else if let loadError = ai.loadError {
+        ErrorNotice(title: "Couldn’t load your models and usage", detail: loadError) { Task { await ai.load() } }
           .padding(20)
           .frame(maxHeight: .infinity, alignment: .top)
       } else {
@@ -49,8 +39,8 @@ struct AISettingsView: View {
     .background(Palette.ground)
     .navigationTitle("Models & usage")
     .navigationBarTitleDisplayMode(.inline)
-    .task { await load() }
-    .onChange(of: settings?.own.limit, initial: true) { _, limit in
+    .task { await ai.load() }
+    .onChange(of: ai.settings?.own.limit, initial: true) { _, limit in
       limitOn = limit != nil
       limitText = limit.map { String(Format.money($0, short: true).dropFirst()) } ?? ""
     }
@@ -68,17 +58,15 @@ struct AISettingsView: View {
     }
   }
 
-  private func form(_ ai: AISettings) -> some View {
+  private func form(_ settings: AISettings) -> some View {
     Form {
-      usageSection(ai.usage)
-      if ai.keys {
-        providerSection(ai)
-        if let provider = ai.inUse, pending == nil { modelsSection(provider) }
-        // The limit is on every key of the user's own, a Voyage key alone too.
-        if pending == nil, ai.inUse != nil || ai.voyage?.key != nil { limitSection(ai) }
-        if pending == nil, let voyage = ai.voyage, let usage = ai.voyageUsage {
-          VoyageKeySection(settings: $settings, voyage: voyage, usage: usage, working: $voyageWorking)
-            .disabled(busy || checking)
+      usageSection(settings.usage)
+      if settings.keys {
+        providerSection(settings)
+        if let provider = settings.inUse, pending == nil { modelsSection(provider) }
+        if pending == nil, settings.inUse != nil || settings.voyage?.key != nil { limitSection(settings) }
+        if pending == nil, let voyage = settings.voyage, let usage = settings.voyageUsage {
+          VoyageKeySection(ai: ai, voyage: voyage, usage: usage)
         }
       }
     }
@@ -103,16 +91,14 @@ struct AISettingsView: View {
     .listRowBackground(Palette.card)
   }
 
-  // MARK: Models from
-
-  private func providerSection(_ ai: AISettings) -> some View {
+  private func providerSection(_ settings: AISettings) -> some View {
     Section {
-      Picker("Provider", selection: Binding(get: { pending ?? ai.provider }, set: { pick($0) })) {
+      Picker("Provider", selection: Binding(get: { pending ?? settings.provider }, set: { pick($0) })) {
         Text("Memory Dump").tag(String?.none)
-        ForEach(ai.providers) { Text($0.name).tag(String?.some($0.id)) }
+        ForEach(settings.providers) { Text($0.name).tag(String?.some($0.id)) }
       }
       .pickerStyle(.menu)
-      .disabled(locked || checking)
+      .disabled(locked)
       if let provider = shown {
         if let saved = provider.key, !replacing {
           LabeledContent("Key", value: "•••• \(saved.hint)")
@@ -130,7 +116,7 @@ struct AISettingsView: View {
     } header: {
       Text("Models from")
     } footer: {
-      Text(providerFooter(ai))
+      Text(providerFooter(settings))
     }
     .listRowBackground(Palette.card)
   }
@@ -148,15 +134,15 @@ struct AISettingsView: View {
       }
     }
     if let keyError { Text(keyError).font(.footnote).foregroundStyle(Palette.failed) }
-    Button(checking ? "Checking…" : "Save key") { Task { await saveKey(provider) } }
-      .disabled(checking || voyageWorking || trimmedKey.isEmpty || (provider.region && trimmedRegion.isEmpty))
-    if replacing { Button("Cancel") { clearKeyForm() }.disabled(checking) }
+    Button(ai.writing == .key(provider: provider.id) ? "Checking…" : "Save key") { Task { await saveKey(provider) } }
+      .disabled(locked || trimmedKey.isEmpty || (provider.region && trimmedRegion.isEmpty))
+    if replacing { Button("Cancel") { clearKeyForm() }.disabled(locked) }
   }
 
-  private func providerFooter(_ ai: AISettings) -> String {
+  private func providerFooter(_ settings: AISettings) -> String {
     guard let shown else { return "Pick a provider to use your own API key." }
     var lines = [shown.help, "Stored encrypted and never shown again."]
-    if shown.key == nil, let inUse = ai.inUse {
+    if shown.key == nil, let inUse = settings.inUse {
       lines.append("Your \(inUse.name) key stays in use until this one is saved.")
     }
     return lines.joined(separator: " ")
@@ -178,9 +164,7 @@ struct AISettingsView: View {
     .pickerStyle(.menu)
   }
 
-  // MARK: Spend limit
-
-  private func limitSection(_ ai: AISettings) -> some View {
+  private func limitSection(_ settings: AISettings) -> some View {
     Section {
       Toggle("Monthly limit", isOn: Binding(get: { limitOn }, set: { toggleLimit($0) }))
         .tint(Palette.accent)
@@ -194,7 +178,7 @@ struct AISettingsView: View {
           // Borderless, or a tap anywhere on the row would press it.
           Button("Set") { setLimit() }
             .buttonStyle(.borderless)
-            .disabled(AISettings.amount(limitText).map { $0 == ai.own.limit } ?? true)
+            .disabled(AISettings.amount(limitText).map { $0 == settings.own.limit } ?? true)
         }
       }
     } header: {
@@ -206,38 +190,13 @@ struct AISettingsView: View {
     .disabled(locked)
   }
 
-  // MARK: Loading and changing
-
-  /// The saved copy first, then the server's.
-  private func load() async {
-    if settings == nil { settings = try? await APIClient.saved.aiSettings() }
-    let before = settings
-    do {
-      let fresh = try await APIClient.shared.aiSettings()
-      // Not over a change made meanwhile: its answer is newer than this one.
-      if settings == before { settings = fresh }
-      loadError = nil
-    } catch {
-      if settings == nil { loadError = error.localizedDescription }
-    }
-  }
-
-  /// Sends a change and shows the settings the server answers with.
-  /// `optimistic` is shown until then, so a menu keeps what was picked; a
-  /// failure puts back what was there and says why.
   @discardableResult
-  private func write(
+  private func change(
     showing optimistic: AISettings? = nil, _ request: () async throws -> AISettings
   ) async -> Bool {
-    let before = settings
-    if let optimistic { settings = optimistic }
-    busy = true
-    defer { busy = false }
     do {
-      settings = try await request()
-      return true
+      return try await ai.write(showing: optimistic, request)
     } catch {
-      settings = before
       Haptics.error()
       self.error = error.localizedDescription
       return false
@@ -245,7 +204,7 @@ struct AISettingsView: View {
   }
 
   private func pick(_ id: String?) {
-    guard let settings, id != pending ?? settings.provider else { return }
+    guard let settings = ai.settings, id != pending ?? settings.provider else { return }
     Haptics.selection()
     clearKeyForm()
     if let id, settings.providers.first(where: { $0.id == id })?.key == nil {
@@ -256,7 +215,7 @@ struct AISettingsView: View {
     guard id != settings.provider else { return }
     var next = settings
     next.provider = id
-    Task { await write(showing: next) { try await APIClient.shared.useProvider(id) } }
+    Task { await change(showing: next) { try await APIClient.shared.useProvider(id) } }
   }
 
   private func clearKeyForm() {
@@ -267,12 +226,13 @@ struct AISettingsView: View {
   }
 
   private func saveKey(_ provider: AISettings.Provider) async {
-    checking = true
     keyError = nil
-    defer { checking = false }
     do {
-      settings = try await APIClient.shared.saveKey(
-        provider: provider.id, key: trimmedKey, region: provider.region ? trimmedRegion : nil)
+      let saved = try await ai.write(.key(provider: provider.id)) {
+        try await APIClient.shared.saveKey(
+          provider: provider.id, key: trimmedKey, region: provider.region ? trimmedRegion : nil)
+      }
+      guard saved else { return }
       Haptics.success()
       clearKeyForm()
       pending = nil
@@ -284,18 +244,18 @@ struct AISettingsView: View {
 
   private func removeKey() {
     guard let provider = shown else { return }
-    Task { await write { try await APIClient.shared.removeKey(provider: provider.id) } }
+    Task { await change { try await APIClient.shared.removeKey(provider: provider.id) } }
   }
 
   private func choose(_ model: String, for job: AISettings.Job, _ provider: AISettings.Provider) {
-    guard var next = settings, let i = next.providers.firstIndex(where: { $0.id == provider.id }),
+    guard var next = ai.settings, let i = next.providers.firstIndex(where: { $0.id == provider.id }),
       next.providers[i].chosen[job] != model
     else { return }
     Haptics.selection()
     next.providers[i].chosen[job] = model
     let chosen = next.providers[i].chosen
     Task {
-      await write(showing: next) {
+      await change(showing: next) {
         try await APIClient.shared.setModels(
           provider: provider.id, analysis: chosen.analysis, synthesis: chosen.synthesis, ask: chosen.ask)
       }
@@ -304,17 +264,17 @@ struct AISettingsView: View {
 
   private func toggleLimit(_ on: Bool) {
     limitOn = on
-    guard !on, var next = settings, next.own.limit != nil else { return }
+    guard !on, var next = ai.settings, next.own.limit != nil else { return }
     limitFocused = false
     next.own.limit = nil
-    Task { await write(showing: next) { try await APIClient.shared.setSpendLimit(nil) } }
+    Task { await change(showing: next) { try await APIClient.shared.setSpendLimit(nil) } }
   }
 
   private func setLimit() {
-    guard !locked, let amount = AISettings.amount(limitText), amount != settings?.own.limit else { return }
+    guard !locked, let amount = AISettings.amount(limitText), amount != ai.settings?.own.limit else { return }
     limitFocused = false
     Task {
-      if await write({ try await APIClient.shared.setSpendLimit(amount) }) { Haptics.success() }
+      if await change({ try await APIClient.shared.setSpendLimit(amount) }) { Haptics.success() }
     }
   }
 }

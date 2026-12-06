@@ -1,13 +1,9 @@
 import SwiftUI
 
 struct VoyageKeySection: View {
-  @Binding var settings: AISettings?
+  let ai: AISettingsStore
   let voyage: AISettings.Voyage
   let usage: AISettings.Usage
-  /// A key is being checked or removed. The screen's own, so nothing else on
-  /// it sends a change meanwhile: each answer replaces the whole of `settings`.
-  @Binding var working: Bool
-  /// The key field is open: to add a key, or to replace the saved one.
   @State private var entering = false
   @State private var key = ""
   @State private var keyError: String?
@@ -15,6 +11,7 @@ struct VoyageKeySection: View {
   @State private var removeError: String?
 
   private var trimmedKey: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var working: Bool { ai.writing != nil }
 
   var body: some View {
     Section {
@@ -23,7 +20,7 @@ struct VoyageKeySection: View {
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
         if let keyError { Text(keyError).font(.footnote).foregroundStyle(Palette.failed) }
-        Button(working ? "Checking…" : "Save key") { Task { await save() } }
+        Button(ai.writing == .key(provider: voyage.id) ? "Checking…" : "Save key") { Task { await save() } }
           .disabled(working || trimmedKey.isEmpty)
         Button("Cancel") { close() }.disabled(working)
       } else if let saved = voyage.key {
@@ -55,7 +52,7 @@ struct VoyageKeySection: View {
           }
           .padding(.vertical, 4)
         }
-        Button("Use your own \(voyage.name) key") { entering = true }
+        Button("Use your own \(voyage.name) key") { entering = true }.disabled(working)
       }
     } header: {
       Text("Search")
@@ -72,11 +69,12 @@ struct VoyageKeySection: View {
   }
 
   private func save() async {
-    working = true
     keyError = nil
-    defer { working = false }
     do {
-      settings = try await APIClient.shared.saveKey(provider: voyage.id, key: trimmedKey, region: nil)
+      let saved = try await ai.write(.key(provider: voyage.id)) {
+        try await APIClient.shared.saveKey(provider: voyage.id, key: trimmedKey, region: nil)
+      }
+      guard saved else { return }
       Haptics.success()
       close()
     } catch {
@@ -86,10 +84,8 @@ struct VoyageKeySection: View {
   }
 
   private func remove() async {
-    working = true
-    defer { working = false }
     do {
-      settings = try await APIClient.shared.removeKey(provider: voyage.id)
+      try await ai.write { try await APIClient.shared.removeKey(provider: voyage.id) }
     } catch {
       Haptics.error()
       removeError = error.localizedDescription
