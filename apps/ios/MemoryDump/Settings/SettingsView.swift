@@ -225,10 +225,10 @@ struct SettingsView: View {
       } message: {
         Text(exportError ?? "")
       }
-      .sheet(item: $exported) { file in
+      .sheet(item: $exported) { file in  // stays open on show: inside Settings, which closes
         ShareSheet(file: file.url).presentationDetents([.medium, .large])
       }
-      .sheet(isPresented: $askingConsent) { ConsentView() }
+      .sheet(isPresented: $askingConsent) { ConsentView() }  // stays open on show: inside Settings, which closes
     }
     #if DEBUG
       .task { await check() }

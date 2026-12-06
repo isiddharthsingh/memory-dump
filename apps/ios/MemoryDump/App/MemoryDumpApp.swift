@@ -79,7 +79,7 @@ struct RootView: View {
         // but the library, export and account deletion don't need that, so
         // consent is asked over the tabs rather than in their place.
         MainTabs()
-          .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {
+          .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
             ConsentView()
           }
           .sheet(item: Binding(get: { app.reminderTarget }, set: { app.reminderTarget = $0 })) { target in

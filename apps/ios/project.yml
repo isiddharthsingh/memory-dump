@@ -148,6 +148,7 @@ targets:
         outputFiles:
           - $(PROJECT_DIR)/Generated/$(TARGET_NAME)/Server.swift
     dependencies:
+      - target: Lint
       - target: ShareExtension
       - package: PhoneNumberKit
     scheme:
@@ -206,3 +207,18 @@ targets:
       base:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.siddharthsingh.memorydump.tests
+
+# What the compiler can't check (scripts/lint.py): side-bar clipping, sheets a
+# notification tap closes, required-reason APIs in the privacy manifests. The
+# app builds after it, so its errors stop the build. A target of its own,
+# because Xcode's script sandbox lets a script read only the files it lists,
+# not what's inside a folder it lists, and the lint reads every Swift file.
+aggregateTargets:
+  Lint:
+    buildScripts:
+      - name: Lint
+        script: python3 -IB "$PROJECT_DIR/scripts/lint.py"
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        ENABLE_USER_SCRIPT_SANDBOXING: NO

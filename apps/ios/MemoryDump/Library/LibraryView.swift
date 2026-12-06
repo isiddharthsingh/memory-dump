@@ -154,7 +154,7 @@ struct LibraryView: View {
   }
 
   private var chips: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
+    ScrollView(.horizontal, showsIndicators: false) {  // sidebars: taken where `chips` is placed, before its negative padding
       HStack(spacing: 8) {
         Chip(label: "All", selected: model.filter == .all) { Task { await model.setFilter(.all) } }
         let reminders = Reminders.shared.items.count

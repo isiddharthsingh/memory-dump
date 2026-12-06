@@ -121,7 +121,7 @@ private struct BlockView: View {
         .padding(.leading, 14)
         .overlay(alignment: .leading) { Rectangle().fill(Palette.hairlineStrong).frame(width: 3) }
     case .code:
-      ScrollView(.horizontal, showsIndicators: false) {
+      ScrollView(.horizontal, showsIndicators: false) {  // sidebars: a code block, inside the page's margins
         Text(block.text).font(.system(.callout, design: .monospaced)).foregroundStyle(Palette.ink)
       }
       .padding(12)

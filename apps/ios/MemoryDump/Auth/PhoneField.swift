@@ -28,6 +28,6 @@ struct PhoneField: View {
         .textContentType(.telephoneNumber)
         .keyboardType(.phonePad)
     }
-    .sheet(isPresented: $picking) { DialCodePicker(selection: $country) }
+    .sheet(isPresented: $picking) { DialCodePicker(selection: $country) }  // stays open on show: only over sign-in, or Profile, which closes with Settings
   }
 }
