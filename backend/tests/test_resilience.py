@@ -268,6 +268,19 @@ async def test_page_bodies_are_capped_after_decompression() -> None:
         assert (await client.get("https://example.com/")).text == "a" * 5000
 
 
+async def test_a_capped_client_follows_redirects_only_when_set_to() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/moved":
+            return httpx.Response(302, headers={"Location": "https://example.com/here"})
+        return httpx.Response(200, text="here")
+
+    transport = streamed(handler)
+    async with _CappedClient(transport=transport, max_bytes=1000) as client:
+        assert (await client.get("https://example.com/moved")).status_code == 302
+    async with _CappedClient(transport=transport, max_bytes=1000, follow_redirects=True) as client:
+        assert (await client.get("https://example.com/moved")).text == "here"
+
+
 async def test_a_compression_bomb_never_expands_past_the_cap() -> None:
     # 64 MiB of zeros in about 64 KB, sent as a single network chunk: httpx's
     # own decoder would expand all of it before a size check could run.

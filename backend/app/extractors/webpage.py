@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 
 import httpcore
 import httpx
+from httpx import USE_CLIENT_DEFAULT
+from httpx._client import UseClientDefault
 
 from app.config import get_settings
 from app.extractors import maps
@@ -119,15 +121,19 @@ class _CappedClient(httpx.AsyncClient):
         self._max_bytes = max_bytes
         self.headers["Accept-Encoding"] = ACCEPT_ENCODING
 
-    async def send(  # type: ignore[override]
+    async def send(
         self,
         request: httpx.Request,
         *,
         stream: bool = False,
-        follow_redirects: bool | None = None,
+        follow_redirects: bool | UseClientDefault = USE_CLIENT_DEFAULT,
         **kwargs: Any,
     ) -> httpx.Response:
-        follow = self.follow_redirects if follow_redirects is None else follow_redirects
+        follow = (
+            self.follow_redirects
+            if isinstance(follow_redirects, UseClientDefault)
+            else follow_redirects
+        )
         for _ in range(self.max_redirects + 1):
             response = await super().send(request, stream=True, follow_redirects=False, **kwargs)
             if not (follow and response.next_request is not None):
