@@ -397,7 +397,7 @@ def test_a_superseded_upload_job_leaves_the_file_to_the_newer_one(
     run = client.portal.call
     run(get_storage().save, key, chunks())
     try:
-        assert run(ingest_file, {"job_try": 1}, str(item_id), None, None, 0) == "superseded"
+        assert run(ingest_file, {"job_try": 1}, str(item_id), 0) == "superseded"
         assert run(get_storage().read, key) == b"%PDF-1.4"
         assert _row(db, item_id).status == "processing"
     finally:
@@ -442,7 +442,7 @@ def test_an_upload_is_kept_with_a_thumbnail_only_its_owner_sees_until_deleted(
     store = get_storage()
     run(store.save, key, chunks())
     try:
-        assert run(ingest_file, {"job_try": 1}, str(item_id), None, None, 0) == "ready"
+        assert run(ingest_file, {"job_try": 1}, str(item_id), 0) == "ready"
         row = _row(db, item_id)
         assert (row.status, row.upload_key, row.file_key) == ("ready", None, key)
         assert row.thumbnail_url == f"/items/{item_id}/thumbnail"
@@ -530,13 +530,13 @@ def test_an_upload_it_cant_draw_is_kept_and_a_failed_one_is_deleted(
         run(store.save, key, chunks())
     try:
         failing_now = False
-        assert run(ingest_file, {"job_try": 1}, str(undrawable), None, None, 0) == "ready"
+        assert run(ingest_file, {"job_try": 1}, str(undrawable), 0) == "ready"
         row = _row(db, undrawable)
         assert (row.status, row.file_key, row.thumbnail_url) == ("ready", keys[0], None)
         assert run(store.read, keys[0]) == b"not a PNG at all"
 
         failing_now = True
-        assert run(ingest_file, {"job_try": 1}, str(failing), None, None, 0) == "failed"
+        assert run(ingest_file, {"job_try": 1}, str(failing), 0) == "failed"
         assert _row(db, failing).status == "failed"
         for gone in keys[1:]:
             with pytest.raises(FileNotFoundError):

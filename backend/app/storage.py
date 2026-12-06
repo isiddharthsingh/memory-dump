@@ -115,12 +115,3 @@ def get_storage() -> Storage:
     if s.storage_backend == "local":
         return LocalStorage(s.uploads_dir)
     raise ValueError(f"Unknown STORAGE_BACKEND: {s.storage_backend!r}")
-
-
-async def legacy_read(path: str) -> bytes:
-    """A file queued by an older API build, which passed the worker a path."""
-    return await anyio.Path(path).read_bytes()
-
-
-async def legacy_delete(path: str) -> None:
-    await anyio.Path(path).unlink(missing_ok=True)

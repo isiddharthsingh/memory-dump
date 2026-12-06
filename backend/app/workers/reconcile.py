@@ -21,9 +21,6 @@ log = logging.getLogger(__name__)
 PENDING_AFTER = timedelta(minutes=10)
 PROCESSING_AFTER = timedelta(seconds=JOB_TIMEOUT_S + 300)
 WIKI_PENDING_AFTER = timedelta(minutes=30)
-# An upload queued by an API from before uploads were kept by key: its path
-# lived only in the job, so once that's gone too long there's nothing to read.
-LEGACY_UPLOAD_AFTER = timedelta(days=1)
 BATCH = 500
 
 
@@ -33,7 +30,7 @@ async def requeue_stuck(ctx: dict[str, Any]) -> str:
     async with get_sessionmaker()() as session:
         pending = (
             await session.execute(
-                select(Item.id, Item.ingest_generation, Item.url, Item.upload_key, Item.updated_at)
+                select(Item.id, Item.ingest_generation, Item.url, Item.updated_at)
                 .where(Item.status == "pending", Item.updated_at < func.now() - PENDING_AFTER)
                 .order_by(Item.updated_at)
                 .limit(BATCH)
@@ -47,23 +44,6 @@ async def requeue_stuck(ctx: dict[str, Any]) -> str:
                         Item.status == "processing", Item.updated_at < func.now() - PROCESSING_AFTER
                     )
                     .values(status="failed", error="TimeoutError: saving it took too long")
-                    .returning(Item.id)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        lost_uploads = (
-            (
-                await session.execute(
-                    update(Item)
-                    .where(
-                        Item.status == "pending",
-                        Item.url.startswith("file://"),
-                        Item.upload_key.is_(None),
-                        Item.updated_at < func.now() - LEGACY_UPLOAD_AFTER,
-                    )
-                    .values(status="failed", error="FileNotFoundError: the upload was lost")
                     .returning(Item.id)
                 )
             )
@@ -95,10 +75,8 @@ async def requeue_stuck(ctx: dict[str, Any]) -> str:
         await session.commit()
 
     requeued = 0
-    for item_id, generation, url, upload_key, _ in pending:
+    for item_id, generation, url, _ in pending:
         upload = url.startswith("file://")
-        if upload and upload_key is None:
-            continue
         if await enqueue_ingest(item_id, generation, upload=upload, pool=pool) is not None:
             requeued += 1
     resynthesized = 0
@@ -108,10 +86,10 @@ async def requeue_stuck(ctx: dict[str, Any]) -> str:
             resynthesized += 1
 
     summary = (
-        f"requeued:{requeued},timed_out:{len(timed_out)},lost_uploads:{len(lost_uploads)},"
+        f"requeued:{requeued},timed_out:{len(timed_out)},"
         f"resynthesized:{resynthesized},tombstones:{len(tombstones)}"
     )
-    if requeued or timed_out or lost_uploads or resynthesized:
+    if requeued or timed_out or resynthesized:
         log.warning("reconcile: %s", summary)
     return summary
 

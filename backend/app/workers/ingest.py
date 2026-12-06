@@ -265,27 +265,20 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
 async def ingest_file(
     ctx: dict[str, Any],
     item_id: str,
-    file_path: str | None = None,
-    mime_type: str | None = None,
     generation: int | None = None,
 ) -> str:
     claim = await _claim(uuid.UUID(item_id), generation)
     if claim is None:
         log.info("ingest_file: item %s is gone, settled or superseded", item_id)
-        if file_path:
-            await storage.legacy_delete(file_path)
         return "skipped"
     original_name = claim.title or "upload"
-    mime = claim.upload_mime or mime_type or ""
+    mime = claim.upload_mime or ""
 
     try:
         await routing.voyage()
-        if claim.upload_key:
-            data = await storage.get_storage().read(claim.upload_key)
-        elif file_path:
-            data = await storage.legacy_read(file_path)
-        else:
+        if not claim.upload_key:
             raise FileNotFoundError(f"upload missing for {item_id}")
+        data = await storage.get_storage().read(claim.upload_key)
 
         provider = get_vision_provider()
         if mime == "application/pdf":
@@ -301,7 +294,7 @@ async def ingest_file(
     except Exception as exc:
         outcome = await _failed(ctx, claim, exc)
         if outcome == "failed":
-            await _discard_upload(claim, file_path)
+            await _discard_upload(claim)
         return outcome
 
     saved = await _save(
@@ -316,9 +309,6 @@ async def ingest_file(
     )
     if not saved:
         return "superseded"
-    if file_path:
-        # An older API's upload lives outside storage, so it isn't kept.
-        await _discard(storage.legacy_delete(file_path))
     await _synthesize_next(ctx, claim)
     return "ready"
 
@@ -361,14 +351,11 @@ async def keep_picture(item_id: uuid.UUID, url: str, data: bytes | None = None) 
         return None
 
 
-async def _discard_upload(claim: _Claim, file_path: str | None) -> None:
-    """Deletes the files of an upload that failed for good."""
+async def _discard_upload(claim: _Claim) -> None:
     store = storage.get_storage()
     if claim.upload_key:
         await _discard(store.delete(claim.upload_key))
     await _discard(store.delete(thumbnails.key(claim.item_id)))
-    if file_path:
-        await _discard(storage.legacy_delete(file_path))
 
 
 async def _discard(deletion: Awaitable[None]) -> None:

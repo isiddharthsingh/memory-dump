@@ -281,7 +281,7 @@ def test_an_uploads_later_chunks_are_embedded_with_its_title_and_summary(
     run = client.portal.call
     run(get_storage().save, key, chunks())
     try:
-        assert run(ingest_file, {"job_try": 1}, str(item_id), None, None, 0) == "ready"
+        assert run(ingest_file, {"job_try": 1}, str(item_id), 0) == "ready"
         stored = _chunks(db, item_id)
         assert len(stored) >= 2
         context = "Title: board.png\nSummary: A whiteboard."
