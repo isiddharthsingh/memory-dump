@@ -1,9 +1,6 @@
 import SwiftUI
 import UserNotifications
 
-/// The weekly "your week is ready" notification, scheduled by the phone.
-/// The server writes the page on Sundays at 16:00 UTC, so the alert comes at
-/// the first local time after that between 9 AM and 9 PM.
 enum WeekAlert {
   private static let key = "week.alert"
 
@@ -12,9 +9,6 @@ enum WeekAlert {
     set { UserDefaults.standard.set(newValue, forKey: key) }
   }
 
-  /// Only for an account that gets pages: one written in the last two
-  /// weeks. A week with too few saves (or no consent) gets none, so the
-  /// alert promises nothing new, only a look back.
   static func schedule() async {
     guard enabled, SessionStore.shared.current() != nil, await LocalAlerts.allowed() else {
       await LocalAlerts.replace(.week, with: [])
@@ -42,9 +36,6 @@ enum WeekAlert {
     utc.timeZone = TimeZone(identifier: "UTC")!
     var local = Calendar(identifier: .gregorian)
     local.timeZone = timeZone
-    // The coming Sunday's, so the offset is the one in force now: a fixed
-    // winter Sunday would put a summer alert an hour early, as the server
-    // starts writing (16:00 UTC). Scheduled again each time the app opens.
     let written =
       utc.nextDate(
         after: now, matching: DateComponents(hour: 17, minute: 0, second: 0, weekday: 1),
@@ -56,7 +47,6 @@ enum WeekAlert {
     } else if hour >= 21, let next = local.date(byAdding: .day, value: 1, to: written) {
       fire = local.date(bySettingHour: 9, minute: 0, second: 0, of: next) ?? written
     } else if local.component(.minute, from: written) > 0 {
-      // On the hour after, not mid-hour.
       fire = local.nextDate(after: written, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? written
     }
     return local.dateComponents([.weekday, .hour, .minute], from: fire)
@@ -67,7 +57,6 @@ enum WeekAlert {
   }
 }
 
-/// The Library's card for the week's page, while it's new.
 struct WeekCard: View {
   let brief: Brief
   let open: () -> Void
@@ -92,8 +81,6 @@ struct WeekCard: View {
   }
 }
 
-/// The Sunday page: the week's saves in a few themes that cite them, the
-/// ones that said again what was already saved, and three worth trying.
 struct WeekView: View {
   @Environment(Router.self) private var router
   @Environment(AppModel.self) private var app
@@ -156,7 +143,6 @@ struct WeekView: View {
       Text(Self.headline(brief)).font(.display(32, .heavy, relativeTo: .largeTitle)).foregroundStyle(Palette.ink)
     }
     .padding(.top, 8)
-    // By position: nothing makes two themes' names differ.
     ForEach(Array(brief.themes.enumerated()), id: \.offset) { _, theme in
       VStack(alignment: .leading, spacing: 10) {
         let swatch = Swatch.topic(theme.name.lowercased())
@@ -216,7 +202,6 @@ struct WeekView: View {
     }
   }
 
-  /// A save in the page: tap to open it; `action` adds its done button.
   private func row(_ item: ItemSummary, action: (() -> Void)?) -> some View {
     let done = item.isDone || tried.contains(item.id)
     return HStack(spacing: 12) {

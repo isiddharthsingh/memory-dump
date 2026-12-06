@@ -9,7 +9,6 @@ struct LibraryView: View {
   @State private var showSettings = false
   @State private var showSaveLink = false
   @State private var showMap = false
-  /// The list editor: `.some(nil)` makes a new list.
   @State private var editingList: SmartList??
 
   private static let maxTagChips = 12
@@ -44,7 +43,6 @@ struct LibraryView: View {
       .sheet(isPresented: Binding(get: { editingList != nil }, set: { if !$0 { editingList = nil } })) {
         let editing = editingList ?? nil
         SmartListEditor(list: editing) { saved in
-          // A new list opens; an edited one stays in the row.
           if let saved, editing == nil { router.push(.list(saved.id)) }
         }
         .closesOnShow()
@@ -77,9 +75,6 @@ struct LibraryView: View {
     }
   }
 
-  /// Date sections, each a two-column wall of cards. The scroll view is there
-  /// from the first frame, with loading and empty states inside it: swapping
-  /// it in after the search bar attached left the large title half collapsed.
   private var wall: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 12) {

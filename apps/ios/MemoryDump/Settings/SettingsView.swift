@@ -8,7 +8,6 @@ struct SettingsView: View {
     @State private var health: Bool?
     @State private var checking = false
   #endif
-  /// Saves the server is still analyzing; nil when it can't be asked.
   @State private var analyzing: Int?
   @State private var confirmDiscard = false
   @State private var confirmSignOut = false
@@ -33,8 +32,6 @@ struct SettingsView: View {
       Form {
         if let user = app.session?.user {
           Section {
-            // By value, so the screen (and the phone library its fields
-            // need) is made when it is opened, not each time this one draws.
             NavigationLink(value: user) {
               HStack(spacing: 14) {
                 Text(Format.initials(user.displayName ?? user.email))
@@ -70,7 +67,6 @@ struct SettingsView: View {
         }
         .listRowBackground(Palette.card)
 
-        // Which backend a development build talks to; a release build has one.
         #if DEBUG
           Section("Server") {
             LabeledContent("Address", value: Format.domain(Server.url.absoluteString))
@@ -145,7 +141,6 @@ struct SettingsView: View {
         Section {
           let consented = app.session?.user.aiConsentAt != nil
           Button {
-            // On: withdraw it. Off: ask for it, as the sheet at sign-in does.
             if consented { confirmWithdraw = true } else { askingConsent = true }
           } label: {
             LabeledContent("AI processing", value: consented ? "On" : "Off")
@@ -177,7 +172,6 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity)
         }
       }
-      // The app's ground and cards rather than the system's grey, so it matches in dark.
       .scrollContentBackground(.hidden)
       .background(Palette.ground)
       .navigationTitle("Settings")
@@ -256,8 +250,6 @@ struct SettingsView: View {
     }
   #endif
 
-  /// Takes the consent back. The account the server answers with has none:
-  /// the row reads Off, and saving and asking wait until it's allowed again.
   private func withdraw() async {
     withdrawing = true
     defer { withdrawing = false }
@@ -291,8 +283,6 @@ struct SettingsView: View {
       // A newer count has taken over, and this one's failure mustn't hide it.
       guard !Task.isCancelled else { return }
       analyzing = count
-      // It keeps asking after a zero or a failure, only slower: the server
-      // may be back by then, and a count can miss a save (see `busyCount`).
       try? await Task.sleep(for: .seconds((count ?? 0) > 0 ? 3 : 15))
     }
   }
@@ -336,7 +326,6 @@ struct SettingsView: View {
     }
   }
 
-  /// Downloads the export, then offers it to Files and other apps.
   private func export() async {
     exporting = true
     defer { exporting = false }
@@ -362,7 +351,6 @@ private struct ExportedFile: Identifiable {
   var id: URL { url }
 }
 
-/// The system share sheet for a file, so the export can go to Files.
 private struct ShareSheet: UIViewControllerRepresentable {
   let file: URL
 
@@ -373,8 +361,6 @@ private struct ShareSheet: UIViewControllerRepresentable {
   func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
-/// System, Light and Dark, each shown as a tiny Library wall. System shows
-/// half of each.
 private struct AppearancePicker: View {
   @Binding var selection: Appearance
 
@@ -425,9 +411,6 @@ private struct AppearancePicker: View {
   }
 }
 
-/// A Library wall the size of a thumbnail, drawn from the palette, so it
-/// shows whichever mode its environment asks for. Laid out on an 88-point
-/// grid and scaled down when the row is narrower than three of them.
 private struct MiniWall: View {
   var body: some View {
     GeometryReader { geo in

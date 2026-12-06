@@ -1,21 +1,13 @@
 import SwiftUI
 
-/// The top of the reader: the card you tapped on the wall, grown to full width.
-/// Articles show their photo, videos and reels a play frame, posts the dark
-/// quote card with the post itself. It runs up under the status and navigation
-/// bars, so the back and menu buttons sit on it.
 struct ReaderHero: View {
   let item: ItemDetail
   let style: ItemCardView.Style
-  /// The video's channel or the post's author.
   let author: String?
-  /// What a post card shows: the post's text, or its title.
   let postText: String
-  /// The height of the bars it runs under.
   let topInset: CGFloat
   let play: () -> Void
 
-  /// Heights below the bars.
   private static let mediaHeight: CGFloat = 250
   private static let plainHeight: CGFloat = 180
   private static let shape = UnevenRoundedRectangle(bottomLeadingRadius: 34, bottomTrailingRadius: 34)
@@ -26,7 +18,6 @@ struct ReaderHero: View {
     case .video: playable(media(fill: Palette.video, play: true))
     case .reel: playable(media(fill: Swatch.lilac.fill, play: true))
     case .file:
-      // An upload's thumbnail fills the hero like a photo.
       if item.thumbnailUrl != nil { media(fill: Swatch.sky.fill, play: false) } else { file }
     case .article(true): media(fill: Palette.sand, play: false)
     case .article(false), .failed: monogram
@@ -34,7 +25,6 @@ struct ReaderHero: View {
   }
 
   private func playable(_ card: some View) -> some View {
-    // A plain style: scaling would pull the edge-to-edge hero off the screen edges.
     Button(action: play) { card }
       .buttonStyle(.plain)
       .accessibilityLabel("Play on \(siteName)")
@@ -51,9 +41,7 @@ struct ReaderHero: View {
       .contentShape(Self.shape)
   }
 
-  /// Articles without a photo get the site's first letter, large.
   private var monogram: some View {
-    // Decorative, so a fixed size: it would outgrow the card at large text sizes.
     Text(Format.domain(item.url).prefix(1).uppercased())
       .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 120))
       .foregroundStyle(Palette.onPastel.opacity(0.85))
@@ -109,7 +97,6 @@ struct ReaderHero: View {
         .foregroundStyle(.white)
         .lineSpacing(3)
         .accessibilityAddTraits(.isHeader)
-      // Reddit image posts carry their picture as the thumbnail.
       if item.thumbnailUrl != nil {
         ThumbnailFill(url: item.thumbnailUrl, fallback: .white.opacity(0.08))
           .frame(height: 200)
@@ -123,11 +110,9 @@ struct ReaderHero: View {
     .padding(EdgeInsets(top: topInset + 18, leading: 22, bottom: 24, trailing: 22))
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Palette.post, in: Self.shape)
-    // Only round the bottom curve: the rest of the card runs off the screen edges.
     .overlay { Self.shape.strokeBorder(Palette.postEdge).mask(alignment: .bottom) { Rectangle().frame(height: 40) } }
   }
 
-  /// A card-colored label stuck on the card at a slight angle, naming the source.
   private var sticker: some View {
     HStack(spacing: 7) {
       Circle().fill(Palette.sourceDot(item.source)).frame(width: 9, height: 9)
@@ -159,7 +144,6 @@ struct ReaderHero: View {
   }
 }
 
-/// A related save as a small copy of its card on the wall.
 struct MiniCard: View {
   let item: ItemSummary
 
@@ -231,8 +215,6 @@ struct MiniCard: View {
   }
 }
 
-/// A rounded label for tags and extracted names; people get their initials.
-/// On a topic pastel, pass `Palette.onPastel` as the ink.
 struct Pill: View {
   let label: String
   var fill: Color = Palette.card
@@ -249,7 +231,6 @@ struct Pill: View {
           .background(Palette.ink, in: .circle)
           .accessibilityHidden(true)
       }
-      // One line, cut short when it's wider than the row it sits in.
       Text(label).lineLimit(1)
     }
     .font(.subheadline.weight(.semibold))
@@ -261,9 +242,6 @@ struct Pill: View {
   }
 }
 
-/// What the save is for and what was pulled out for it: a place's addresses,
-/// a recipe's ingredients and steps, a product's price, and the button that
-/// marks it done. Saves of no particular kind have no card.
 struct KindCard: View {
   let item: ItemDetail
   let setDone: (Bool) -> Void
@@ -309,7 +287,6 @@ struct KindCard: View {
         } label: {
           Label(kind.done, systemImage: item.isDone ? "checkmark.circle.fill" : "circle")
             .font(.subheadline.weight(.bold))
-            // `ready` is dark in light mode and light in dark, as ink is.
             .foregroundStyle(item.isDone ? Palette.onInk : Palette.ink)
             .frame(maxWidth: .infinity, minHeight: 46)
             .background(item.isDone ? Palette.ready : Palette.fill, in: .capsule)

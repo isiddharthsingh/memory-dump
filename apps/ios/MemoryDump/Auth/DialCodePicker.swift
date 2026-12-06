@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Picks the country a phone number belongs to, by name or by code.
 struct DialCodePicker: View {
   @Binding var selection: DialCode
   @Environment(\.dismiss) private var dismiss

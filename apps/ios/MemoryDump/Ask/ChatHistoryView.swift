@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Past Ask chats from the server, most recent first, in the drawer on the
-/// left of Ask. Tap one to reopen it; swipe to delete.
 struct ChatHistoryView: View {
   let model: AskModel
   let drawer: HistoryDrawer
@@ -41,7 +39,6 @@ struct ChatHistoryView: View {
           ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
       }
-      // The whole drawer, whichever of the states above is showing.
       .containerBackground(Palette.bg, for: .navigation)
       .navigationTitle("History")
       .navigationBarTitleDisplayMode(.inline)
@@ -54,8 +51,6 @@ struct ChatHistoryView: View {
         Text(openError ?? "")
       }
     }
-    // Fetched as it starts to show, so a swipe already has the list; closing
-    // puts the search keyboard away.
     .onChange(of: shown) {
       if shown { Task { await model.loadHistory() } } else { searching = false }
     }

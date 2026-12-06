@@ -31,22 +31,17 @@ import Testing
     let india = DialCode(region: "IN", code: "91")
     #expect(india.number("98765 43210") == "+919876543210")
     #expect(DialCode(region: "US", code: "1").number("(415) 555-0132") == "+14155550132")
-    // Digits typed on another script's keypad.
     #expect(india.number("٩٨٧٦٥٤٣٢١٠") == "+919876543210")
   }
 
-  /// What people type in front of a number at home isn't part of it abroad.
   @Test func leavesOutNationalAndInternationalPrefixes() {
     let india = DialCode(region: "IN", code: "91")
     let britain = DialCode(region: "GB", code: "44")
     #expect(britain.number("07911 123456") == "+447911123456")
     #expect(india.number("098765 43210") == "+919876543210")
-    // The country code typed again after picking it, also where numbers come
-    // in many lengths and the whole would pass for one.
     #expect(india.number("91 98765 43210") == "+919876543210")
     #expect(DialCode(region: "DE", code: "49").number("49 1512 3456789") == "+4915123456789")
     #expect(DialCode(region: "SE", code: "46").number("46 8 12 34 56") == "+468123456")
-    // A number that only starts like its country's code stays whole.
     #expect(DialCode(region: "SG", code: "65").number("6512 3456") == "+6565123456")
     #expect(DialCode(region: "NO", code: "47").number("47 12 34 56") == "+4747123456")
     #expect(india.number("0044 7911 123456") == "+447911123456")
@@ -54,8 +49,6 @@ import Testing
     #expect(DialCode(region: "IT", code: "39").number("02 1234 5678") == "+390212345678")
   }
 
-  /// A saved number goes back into the phone field as its country and the
-  /// number as written there, and reads as the same number again.
   @Test func splitsASavedNumberIntoItsCountryAndNationalNumber() throws {
     for saved in ["+919876543210", "+447400123456", "+14155550132", "+390212345678"] {
       let split = try #require(DialCode.split(saved))
@@ -64,7 +57,7 @@ import Testing
     }
     #expect(DialCode.split("+919876543210")?.country.region == "IN")
     #expect(DialCode.split("+447400123456")?.country.region == "GB")
-    // Guernsey shares +44; its own numbers get its own flag.
+    // Guernsey shares +44.
     #expect(DialCode.split("+447911123456")?.country.region == "GG")
     #expect(DialCode.split("+9112345") == nil)
     #expect(DialCode.split("") == nil)
@@ -77,7 +70,6 @@ import Testing
     #expect(DialCode(region: "GB", code: "44").number("+1 23") == nil)
   }
 
-  /// AutoFill and paste give whole numbers; the picked country doesn't apply.
   @Test func keepsANumberThatAlreadyHasItsCountryCode() {
     let india = DialCode(region: "IN", code: "91")
     #expect(india.number(" +1 (415) 555-0132") == "+14155550132")
@@ -94,7 +86,6 @@ import Testing
     #expect(DialCode.matching("44").map(\.region).contains("GB"))
     #expect(DialCode.matching(DialCode(region: "JP", code: "81").name).map(\.region) == ["JP"])
     #expect(DialCode.matching("٩١").map(\.region) == ["IN"])
-    // A name is found without its accents (Åland Islands, in English).
     let plain = DialCode(region: "AX", code: "358").name.folding(options: .diacriticInsensitive, locale: nil)
     #expect(DialCode.matching(plain).map(\.region).contains("AX"))
   }

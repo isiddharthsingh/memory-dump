@@ -1,20 +1,17 @@
 import SwiftUI
 
-/// reading → sending → saved, or queued when offline, or failed with the reason.
 @Observable
 final class ShareModel {
   enum Phase: Equatable {
     case reading
     case sending
     case saved
-    /// Kept for the app to send, with why.
     case queued(String)
     case failed(String)
   }
 
   var phase: Phase = .reading
   var title = ""
-  /// Set once the extension is on screen; cleared to slide the pill away.
   var shown = false
 
   private let items: [NSExtensionItem]
@@ -37,8 +34,6 @@ final class ShareModel {
         return
       }
       describe(payload)
-      // Queued before it is sent, so nothing is lost if the server never
-      // answers or the extension closes first. The app sends what's left.
       let entry: QueuedShare
       do {
         entry = try enqueue(payload)
@@ -46,11 +41,6 @@ final class ShareModel {
         phase = .failed("This share couldn’t be kept: \(error.localizedDescription)")
         return
       }
-      // An account that hasn't agreed to AI processing would have it fail on
-      // the server (a file deleted there). It waits for the app, which sends
-      // the queue once the account agrees. The stored account can be behind
-      // (consent given on another device, or a session saved before the app
-      // knew of consent), so ask the server before holding the share back.
       phase = .sending
       if let user = SessionStore.shared.current()?.user, user.aiConsentAt == nil {
         let fresh = try? await APIClient.shared.profile(timeout: APIClient.shareTimeout)
@@ -70,7 +60,6 @@ final class ShareModel {
         let reason =
           switch error {
           case APIError.signedOut: "Sign in to Memory Dump and it sends."
-          // It sends once the app is updated.
           case APIError.updateRequired: error.localizedDescription
           case is ShareQueue.InProgress: "Memory Dump is sending it."
           default: "Couldn’t reach Memory Dump. It sends once it can."
@@ -78,13 +67,11 @@ final class ShareModel {
         phase = .queued(reason)
         await finish(after: .seconds(1.8))
       case .refused(let error):
-        // The server's sentence, or a general one when it sent none.
         phase = .failed(error.localizedDescription)
       }
     }
   }
 
-  /// Closes the pill. A share still sending stays queued for the app.
   func cancel() {
     task?.cancel()
     Task { await finish() }
@@ -111,18 +98,14 @@ final class ShareModel {
 
   private func finish(after delay: Duration = .zero) async {
     try? await Task.sleep(for: delay)
-    // Cancel can race a save that just finished; complete the request once.
     guard !closing else { return }
     closing = true
     shown = false
-    try? await Task.sleep(for: .milliseconds(300))  // let the pill slide out
+    try? await Task.sleep(for: .milliseconds(300))
     close()
   }
 }
 
-/// A small status pill under the Dynamic Island or notch. The extension is shown
-/// full screen over the app with a clear background (see Info.plist), so the page
-/// stays visible around it.
 struct ShareView: View {
   let model: ShareModel
 
@@ -130,7 +113,6 @@ struct ShareView: View {
 
   var body: some View {
     ZStack(alignment: .top) {
-      // Taps outside the pill dismiss a failure; while saving they do nothing.
       Color.clear
         .contentShape(.rect)
         .ignoresSafeArea()

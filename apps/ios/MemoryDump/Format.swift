@@ -1,37 +1,26 @@
 import Foundation
 
-/// Display helpers, ported from the Expo app's lib/format.ts.
 enum Format {
-  /// Subtitle for a list showing its saved copy because the server is out of reach.
   static let offline = "Offline · showing your saved copy"
 
-  /// "https://www.karpathy.github.io/2019/..." → "karpathy.github.io". Uploaded
-  /// files give their name: "file://<id>/report.pdf" → "report.pdf".
   static func domain(_ url: String) -> String {
     if isUploadedFile(url) { return url.split(separator: "/").last.map(String.init) ?? url }
     let host = url.firstMatch(of: /^[a-z]+:\/\/([^\/?#]+)/.ignoresCase()).map { String($0.1) } ?? url
     return host.replacing(/^www\./.ignoresCase(), with: "")
   }
 
-  /// Path part of a URL, for rows whose only identity is the link itself.
   static func path(_ url: String) -> String {
     let path = url.firstMatch(of: /^[a-z]+:\/\/[^\/?#]+([^?#]*)/.ignoresCase()).map { String($0.1) } ?? ""
     return path == "/" ? "" : path
   }
 
-  /// How a kind of save (a place, a recipe…) reads in the app.
   struct Kind {
-    /// One save of the kind, on its card in the reader.
     let singular: String
-    /// The Library chip: every save of the kind.
     let plural: String
     let symbol: String
-    /// What marking it done says.
     let done: String
   }
 
-  /// The kinds the Library lists by, in chip order. "other" and saves with no
-  /// kind yet have no list of their own.
   static let kinds = ["place", "recipe", "product", "media", "howto"]
 
   static func kind(_ kind: String?) -> Kind? {
@@ -45,18 +34,14 @@ enum Format {
     }
   }
 
-  /// "Been there" for a place, "Done" for a save with no kind of its own.
   static func doneLabel(_ kind: String?) -> String { Self.kind(kind)?.done ?? "Done" }
 
-  /// Whether the text's first letter is in a script written right to left
-  /// (Urdu, Arabic, Hebrew), so a line of it aligns to the right.
   static func isRightToLeft(_ text: String) -> Bool {
     guard let first = text.unicodeScalars.first(where: { $0.properties.isAlphabetic }) else { return false }
     return (0x0590...0x08FF).contains(first.value) || (0xFB1D...0xFDFF).contains(first.value)
       || (0xFE70...0xFEFF).contains(first.value)
   }
 
-  /// Apple Maps, searching for a place by its name and address.
   static func mapsURL(_ query: String) -> URL? {
     var parts = URLComponents(string: "https://maps.apple.com/")
     parts?.queryItems = [URLQueryItem(name: "q", value: query)]
@@ -80,8 +65,6 @@ enum Format {
     }
   }
 
-  /// The source a link is filed under, from its host alone: "youtube",
-  /// "twitter" or "web". For search hits and citations, which carry no source.
   static func source(ofURL url: String?) -> String {
     let host = url.map(domain) ?? ""
     if host.contains(/(^|\.)youtube\.com$|^youtu\.be$/) { return "youtube" }
@@ -89,8 +72,7 @@ enum Format {
     return "web"
   }
 
-  /// FNV-1a over UTF-16 units. Stable across launches, unlike Hasher, so a
-  /// pick or a color keyed on it stays put.
+  /// Stable across launches, unlike Hasher.
   static func fnv1a(_ s: String) -> UInt32 {
     var h: UInt32 = 0x811C_9DC5
     for unit in s.utf16 {
@@ -100,8 +82,6 @@ enum Format {
     return h
   }
 
-  /// "karpathy.github.io · Article". Shared files are stored as `file://<id>/<name>`
-  /// with the name as their title, so they get only the kind.
   static func sourceMeta(_ url: String, _ source: String) -> String {
     let kind = sourceKind(source).label
     return isUploadedFile(url) ? kind : "\(domain(url)) · \(kind)"
@@ -111,7 +91,6 @@ enum Format {
     "\(n) \(n == 1 ? singular : pluralForm ?? singular + "s")"
   }
 
-  /// "At least n" in round steps: 25+, 50+, then every 50 (100+, 150+, …).
   static func atLeast(_ n: Int) -> String {
     switch n {
     case ..<25: "\(n)+"
@@ -120,9 +99,6 @@ enum Format {
     }
   }
 
-  /// US dollars: "$0.42", "$12.50", "$0.00" for nothing, and "<$0.01" for an
-  /// amount that would round to nothing. `short` drops the cents of a whole
-  /// amount: "$3".
   static func money(_ usd: Double, short: Bool = false) -> String {
     if usd > 0, usd < 0.005 { return "<$0.01" }
     let amount = String(format: "%.2f", usd)
@@ -146,7 +122,6 @@ enum Format {
     return max(0, days)
   }
 
-  /// "just now", "3h ago", "yesterday", "5 days ago", "Apr 25".
   static func relativeTime(_ date: Date, now: Date = .now) -> String {
     let minutes = Int(now.timeIntervalSince(date) / 60)
     let days = daysAgo(date, now: now)
@@ -170,7 +145,6 @@ enum Format {
 
   private static func fixWord(_ word: String) -> String { acronyms[word.lowercased()] ?? word }
 
-  /// Topic titles come from slugs on older pages ("Llm Scaling"); fix acronym casing.
   static func topicTitle(_ titleOrSlug: String) -> String {
     let words = titleOrSlug.contains(" ") ? titleOrSlug.split(separator: " ") : titleOrSlug.split(separator: "-")
     return words.map { w in
@@ -180,7 +154,6 @@ enum Format {
     }.joined(separator: " ")
   }
 
-  /// Tags are kebab-case slugs: "neural-network-training" → "Neural network training".
   static func humanizeTag(_ tag: String) -> String {
     let words = tag.split(separator: "-").map { fixWord(String($0)) }
     guard let first = words.first else { return tag }
@@ -194,7 +167,6 @@ enum Format {
     return letters.uppercased()
   }
 
-  /// Shared PDFs and images are stored as `file://<id>/<name>` and deleted once processed.
   static func isUploadedFile(_ url: String) -> Bool { url.hasPrefix("file://") }
 
   /// A failed save whose reason is the account and not the link: the month's
@@ -218,8 +190,6 @@ enum Format {
     if let account = accountIngestError(raw) { return account.title }
     if isUploadedFile(url) { return "Couldn’t process this file" }
     let e = raw ?? ""
-    // The server only fetches addresses on the open internet, pages up to
-    // 5 MB, and waits only so long for a site.
     if e.hasPrefix("NotPublic") { return "This link points to a private network" }
     if e.hasPrefix("TooLarge") { return "This page is too large to save" }
     if e.hasPrefix("TimeoutError") { return "The site took too long to answer" }
@@ -276,9 +246,6 @@ enum Format {
   }
 }
 
-/// Picks the readable part of `raw_text`, which extractors write as sections
-/// like "Title: …", "Body:\n…", "Transcript:\n…", "User note:\n…".
-/// Ported from the Expo app's lib/readerContent.ts.
 struct ReaderContent: Equatable {
   let body: String?
   /// The section the body came from: "Body", "Transcript", "Tweet"…
@@ -286,11 +253,8 @@ struct ReaderContent: Equatable {
   /// A post's own text. Its body is the article it links to, when there is one.
   let post: String?
   let note: String?
-  /// The video's channel or the post's author.
   let author: String?
   let isStub: Bool
-  /// A reel's text read from its frames, what was said in it, and the
-  /// post's caption: what "From the reel" shows, ready to copy.
   var onScreen: String? = nil
   var transcript: String? = nil
   var caption: String? = nil

@@ -4,7 +4,6 @@ import Testing
 @testable import MemoryDump
 
 @Suite struct SSEParserTests {
-  /// The server's frames, as AsyncBytes.lines hands them over: no blank lines.
   @Test func readsTokensThenDone() throws {
     var parser = SSEParser()
     let lines = [
@@ -32,7 +31,6 @@ import Testing
     var parser = SSEParser()
     _ = try parser.feed("event: token")
     _ = try parser.feed(#"data: {"text": "a"}"#)
-    // A data line with no event line is a plain "message", which Ask ignores.
     #expect(try parser.feed(#"data: {"text": "b"}"#) == nil)
   }
 
@@ -91,7 +89,6 @@ import Testing
     #expect(try problem(#"{"status": "GENERAL_ERROR", "message": "Signups are paused"}"#) == "Signups are paused")
   }
 
-  /// `/auth/me` is a FastAPI response, read with JSONDecoder.api.
   @Test func decodesProfile() throws {
     let json = #"""
       {"id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "email": "e@x.com",
@@ -100,13 +97,11 @@ import Testing
     let user = try JSONDecoder.api.decode(User.self, from: Data(json.utf8))
     #expect(user.email == "e@x.com")
     #expect(user.displayName == nil)
-    // A server from before it sent the phone, and a session saved then.
     #expect(user.phone == nil)
     let withPhone = json.replacingOccurrences(of: #""display_name": null"#, with: #""display_name": "Jane", "phone": "+14155550132""#)
     let jane = try JSONDecoder.api.decode(User.self, from: Data(withPhone.utf8))
     #expect(jane.displayName == "Jane")
     #expect(jane.phone == "+14155550132")
-    // No consent until the server says when it was given.
     #expect(user.aiConsentAt == nil)
     let consented = json.replacingOccurrences(
       of: #""display_name": null"#, with: #""display_name": null, "ai_consent_at": "2026-11-27T10:00:00.5Z""#)
@@ -117,7 +112,6 @@ import Testing
     #expect(try JSONDecoder.api.decode(User.self, from: Data(withdrawn.utf8)).aiConsentAt == nil)
   }
 
-  /// SessionStore writes with JSONEncoder.api and reads with JSONDecoder.api.
   @Test func sessionRoundTripsThroughTheKeychainEncoding() throws {
     let user = User(id: UUID(), email: "e@x.com", displayName: nil, createdAt: Date(timeIntervalSince1970: 1_793_217_253))
     let session = Session(accessToken: "a", refreshToken: "r", user: user)
@@ -144,7 +138,6 @@ import Testing
     #expect(APIError.seconds(retryAfter: "0") == 0)
     #expect(APIError.seconds(retryAfter: nil) == nil)
     #expect(APIError.seconds(retryAfter: "-3") == nil)
-    // The HTTP-date form, which the server doesn't send.
     #expect(APIError.seconds(retryAfter: "Wed, 21 Oct 2026 07:28:00 GMT") == nil)
   }
 
@@ -159,7 +152,6 @@ import Testing
     #expect(limited.localizedDescription == "Too many attempts. Try again later.")
     #expect(limited.retryAfter == 30)
     #expect(APIError(status: 429, body: Data(), response: response(429)).localizedDescription == "Too many tries. Try again later.")
-    // A body with no sentence in it is never shown as it came.
     let proxy = APIError(status: 502, body: Data("<html>Bad Gateway</html>".utf8), response: response(502))
     #expect(proxy.localizedDescription == "Memory Dump isn’t available right now. Try again in a moment.")
     #expect(APIError(status: 400, body: Data("Bad Request".utf8), response: response(400)).localizedDescription == "Something went wrong. Try again.")
@@ -170,7 +162,6 @@ import Testing
     #expect(!APIError.http(404, "Item not found").isUnknownCursor)
   }
 
-  /// The app's own routes are under /v1; SuperTokens' stay where it serves them.
   @Test func versionsAppRoutesOnly() {
     #expect(APIClient.route("/items") == "/v1/items")
     #expect(APIClient.route("/ingest/file") == "/v1/ingest/file")
@@ -204,7 +195,6 @@ import Testing
 }
 
 @Suite struct ChatCodingTests {
-  /// GET /chats/{id} as the server sends it.
   @Test func decodesServerChatAndSettlesCutOffAnswers() throws {
     let json = #"""
       {"id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "created_at": "2026-10-29T02:10:00.123456Z",
@@ -246,7 +236,6 @@ import Testing
     #expect(history.first?.version == 4)
   }
 
-  /// A chat saved on the phone before chats had versions still opens.
   @Test func decodesChatsWithAndWithoutVersion() throws {
     let old = #"{"id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "created_at": "2026-10-29T02:10:00Z", "updated_at": "2026-10-29T02:11:00Z", "turns": []}"#
     #expect(try JSONDecoder.api.decode(Chat.self, from: Data(old.utf8)).version == nil)
@@ -273,7 +262,6 @@ import Testing
     #expect(Chat.merge(server: server, local: []).map(\.id) == [a, b, c])
   }
 
-  /// With what both copies started from, only what this device changed since stays over the server's.
   @Test func mergeLeavesTheServersTurnWhereThisDeviceChangedNothing() {
     let (a, b, c) = (UUID(), UUID(), UUID())
     let base = [
@@ -292,11 +280,9 @@ import Testing
     let merged = Chat.merge(server: server, local: local, base: base)
     #expect(merged.map(\.id) == [a, b, c])
     #expect(merged.map(\.answer) == ["tried again on the other phone", "tried again here", "asked here"])
-    // With no base, this device's copy of a turn stands, as before.
     #expect(Chat.merge(server: server, local: local).map(\.answer) == ["", "tried again here", "asked here"])
   }
 
-  /// PUT bodies go out through a plain JSONEncoder, so the keys must already be the server's.
   @Test func encodesTurnsWithTheServersKeys() throws {
     let failed = ChatTurn(id: UUID(), question: "Why?", status: .failed(title: "Offline", detail: "No network"))
     let f = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(failed)) as? [String: Any])
@@ -312,7 +298,6 @@ import Testing
 }
 
 @Suite struct AskRequestTests {
-  /// The /ask/stream body as `request` writes it, with a plain JSONEncoder.
   private func sent(_ question: String, _ earlier: [ChatTurn] = [], _ scope: AskScope? = nil) throws -> [String: Any] {
     let body = AskBody(question: question, earlier: earlier, scope: scope)
     let req = try APIClient.shared.request("/ask/stream", method: "POST", body: body, token: nil)
@@ -356,8 +341,6 @@ import Testing
   }
 }
 
-/// How long `/ask/stream` gets to start answering, apart from how long it
-/// may then go quiet.
 @Suite struct StreamStartTests {
   private func read(_ stream: AsyncThrowingStream<AskEvent, Error>) async -> (events: [AskEvent], error: Error?) {
     var events: [AskEvent] = []
@@ -386,8 +369,6 @@ import Testing
     #expect(stopped)
   }
 
-  /// It starts in the instant its time runs out: the main actor is busy
-  /// past the limit, so the limit's turn comes only after the start.
   @Test func aStreamThatStartsAsItsTimeRunsOutCarriesOn() async {
     let stream = APIClient.events(startingWithin: 0.1) { started, yield in
       let busyUntil = ContinuousClock.now + .milliseconds(250)
@@ -413,15 +394,12 @@ import Testing
   }
 }
 
-/// Ask sends a chat's saves and deletes one after another, so one the server
-/// never answers holds up the rest for as long as it may wait.
 @Suite struct ChatRequestTests {
   @Test func aChatsSaveAndDeleteGiveUpAsSoonAsAReadDoes() throws {
     let path = "/chats/\(UUID().lower)"
     let read = try APIClient.shared.request(path, token: nil).timeoutInterval
     #expect(try APIClient.shared.request(path, method: "PUT", token: nil).timeoutInterval == read)
     #expect(try APIClient.shared.request(path, method: "DELETE", token: nil).timeoutInterval == read)
-    // An answer may go quiet for longer than that while it's being written.
     #expect(try APIClient.shared.request("/ask/stream", method: "POST", token: nil).timeoutInterval > read)
   }
 }
@@ -453,12 +431,10 @@ import Testing
     #expect(ShareQueue.waits(after: URLError(.cancelled)))
     #expect(ShareQueue.waits(after: CancellationError()))
     #expect(ShareQueue.waits(after: APIError.signedOut))
-    // A proxy in front of a stopped server, a busy one, and rate limits.
     #expect(ShareQueue.waits(after: APIError.http(502, "")))
     #expect(ShareQueue.waits(after: APIError.http(500, "")))
     #expect(ShareQueue.waits(after: APIError.http(429, "slow down")))
     #expect(ShareQueue.waits(after: APIError.http(408, "")))
-    // Kept until the app is updated.
     #expect(ShareQueue.waits(after: APIError.updateRequired("Update")))
   }
 
@@ -475,7 +451,6 @@ import Testing
     #expect(ShareQueue.holdsUpQueue(APIError.http(429, "")))
     #expect(ShareQueue.holdsUpQueue(APIError.signedOut))
     #expect(ShareQueue.holdsUpQueue(APIError.updateRequired("")))
-    // One share the server chokes on, or one the other process is sending.
     #expect(!ShareQueue.holdsUpQueue(APIError.http(500, "")))
     #expect(!ShareQueue.holdsUpQueue(ShareQueue.InProgress()))
     #expect(ShareQueue.waits(after: ShareQueue.InProgress()))
@@ -509,14 +484,12 @@ import Testing
     let json = #"{"id":"79D14C05-0D65-4993-A998-D39D993620AE","queuedAt":815000000,"kind":{"link":{"_0":"https:\/\/x.com\/a\/status\/1"}}}"#
     let entry = try JSONDecoder().decode(QueuedShare.self, from: Data(json.utf8))
     #expect(entry.title == nil)
-    // Queued before entries named their account: whoever signs in sends it.
     #expect(entry.owner == nil)
     #expect(QueuedShares.label(entry) == "x.com")
   }
 }
 
 @Suite struct OfflineCopyTests {
-  /// A fresh folder per test; Swift Testing makes a new suite value for each.
   private let saves = SavedResponses(
     root: FileManager.default.temporaryDirectory.appending(path: "saved-\(UUID().uuidString)"))
 
@@ -540,8 +513,6 @@ import Testing
     #expect(saves.read("/wiki", user: b) == nil)
   }
 
-  /// The Library's pages and the offline walk's pages must land on the same
-  /// copy, and copies saved before /v1 keep their keys.
   @Test func savedKeyIgnoresQueryOrderAndMissingValues() {
     #expect(APIClient.savedKey("/items", ["limit": "25", "before": "abc", "tag": nil]) == "/items?before=abc&limit=25")
     #expect(APIClient.savedKey("/items", ["before": "abc", "limit": "25"]) == "/items?before=abc&limit=25")
@@ -580,7 +551,6 @@ import Testing
 
   @Test func startsOverWhenTheCursorRowIsGone() async throws {
     let (a, b, c) = (Row(id: UUID()), Row(id: UUID()), Row(id: UUID()))
-    // What the server answers, call by call.
     var answers: [Result<[Row], Error>] = [
       .success([a, b]), .failure(APIError.http(404, "Unknown cursor")),
       .success([a, b]), .success([b, c]), .success([]),
@@ -591,7 +561,6 @@ import Testing
       return try answers.removeFirst().get()
     }
     #expect(asked == [nil, b.id, nil, b.id, c.id])
-    // b moved between pages and came back twice.
     #expect(all == [a, b, c])
   }
 
@@ -605,7 +574,6 @@ import Testing
     #expect(!APIError.signedOut.isUnreachable)
   }
 
-  /// The walk skips what matches, so a chat's date must survive the round trip.
   @Test func syncManifestRoundTrips() throws {
     var manifest = OfflineSync.Manifest()
     manifest.items[UUID()] = "ready"

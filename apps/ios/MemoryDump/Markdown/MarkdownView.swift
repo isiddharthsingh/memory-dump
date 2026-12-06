@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// One block of a markdown document: a heading, paragraph, list item, quote,
-/// code block or rule. Inline styles and links stay in `text`.
 struct MarkdownBlock: Identifiable, Equatable {
   enum Kind: Equatable {
     case heading(Int)
@@ -18,8 +16,6 @@ struct MarkdownBlock: Identifiable, Equatable {
 }
 
 enum MarkdownBlocks {
-  /// Parses with Foundation's markdown parser, then groups runs into blocks by
-  /// their innermost block intent.
   static func parse(_ markdown: String) -> [MarkdownBlock] {
     let options = AttributedString.MarkdownParsingOptions(
       allowsExtendedAttributes: false, interpretedSyntax: .full,
@@ -66,8 +62,6 @@ enum MarkdownBlocks {
   }
 }
 
-/// Draws markdown in the reading style. Links go through the environment's
-/// `openURL`, which the Router handles (see MemoryDumpApp).
 struct MarkdownView: View {
   let blocks: [MarkdownBlock]
   var bodyFont: Font = .readingBody
@@ -131,7 +125,6 @@ private struct BlockView: View {
     }
   }
 
-  /// Citation links ("1", "2") draw as small accent numbers, not underlined text.
   private func styled(_ text: AttributedString) -> AttributedString {
     var out = text
     for run in out.runs {

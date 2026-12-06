@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// A phone number as its country, picked from every country's code, and the
-/// number typed after it. `DialCode.number` reads the two.
 struct PhoneField: View {
   @Binding var country: DialCode
   @Binding var phone: String
@@ -20,7 +18,6 @@ struct PhoneField: View {
       }
       // In a Form the row's tap would otherwise be the button's.
       .buttonStyle(.borderless)
-      // A number typed with its own code is sent as it is.
       .opacity(DialCode.hasOwnCode(phone) ? 0.35 : 1)
       .accessibilityLabel("Country code")
       .accessibilityValue(Text(verbatim: "\(country.name), +\(country.code)"))

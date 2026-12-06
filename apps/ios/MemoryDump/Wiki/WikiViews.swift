@@ -62,7 +62,6 @@ struct WikiListView: View {
         "\(Format.topicTitle(page.title)), \(Format.plural(page.sourceItemIds?.count ?? 0, "source")), updated \(Format.relativeTime(page.updatedAt))")
   }
 
-  /// The topic with the most sources, newest first on a tie.
   static func featured(_ pages: [TopicPageSummary]) -> TopicPageSummary? {
     pages.max { a, b in
       let (na, nb) = (a.sourceItemIds?.count ?? 0, b.sourceItemIds?.count ?? 0)
@@ -81,7 +80,6 @@ struct WikiListView: View {
   }
 }
 
-/// The most recently revised page: "Updated 2h ago" over its title.
 private struct RevisedRibbon: View {
   let page: TopicPageSummary
 
@@ -107,11 +105,9 @@ private struct RevisedRibbon: View {
   }
 }
 
-/// The biggest topic, full width, with a fan of cards standing in for its sources.
 private struct FeaturedTopicTile: View {
   let page: TopicPageSummary
   let showsLabel: Bool
-  /// Grows with the title's text size, so larger type isn't clipped.
   @ScaledMetric(relativeTo: .largeTitle) private var height: CGFloat = 188
 
   var body: some View {
@@ -228,7 +224,6 @@ final class WikiPageModel {
   private(set) var order: [String] = []
   private(set) var sources: [String: ItemDetail] = [:]
   private(set) var titles: [String: String] = [:]
-  /// A correction was just sent and the server is rewriting the page.
   private(set) var rewriting = false
 
   init(slug: String) { self.slug = slug }
@@ -263,10 +258,6 @@ final class WikiPageModel {
       LinkRewriter.wiki(page.bodyMd, title: title, order: order, titles: titles))
   }
 
-  /// Sends what the page gets wrong; throws when the server won't take it.
-  /// The correction shows at once. The rewrite takes the server a moment, so
-  /// the page is then fetched again until its version moves, or for about a
-  /// minute: a rewrite that changes nothing never does.
   func correct(_ text: String) async throws {
     let sent = try await APIClient.shared.addCorrection(slug, text: text)
     show(sent, list: [])
@@ -285,7 +276,6 @@ final class WikiPageModel {
     }
   }
 
-  /// Stops holding the page to a correction.
   func remove(_ correction: Correction) async {
     if let page = try? await APIClient.shared.removeCorrection(slug, id: correction.id) {
       show(page, list: [])
@@ -295,7 +285,6 @@ final class WikiPageModel {
     }
   }
 
-  /// Saved copies first, so the cards fill in at once, then the server's.
   private func loadSources() async {
     let missing = order.filter { sources[$0] == nil }.compactMap { id in UUID(uuidString: id).map { (id, $0) } }
     for (id, uuid) in missing {

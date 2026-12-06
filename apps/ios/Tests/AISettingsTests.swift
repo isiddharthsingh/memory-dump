@@ -68,7 +68,6 @@ import Testing
     #expect(ai.inUse?.name == "Amazon Bedrock")
   }
 
-  /// An admin has no free limit, and nobody has a limit of their own until they set one.
   @Test func decodesAnAdminWithNoLimits() throws {
     let json = #"""
       {"admin": true, "keys": false, "provider": null,
@@ -147,7 +146,6 @@ import Testing
     #expect(reached.footer == "You’ve reached your $10.00 limit. Memory Dump won’t use the key again until Dec 1.")
   }
 
-  /// A copy saved before the server said anything of Voyage still opens.
   @Test func decodesVoyageWhenTheServerSendsIt() throws {
     let old = try JSONDecoder.api.decode(AISettings.self, from: Data(Self.json.utf8))
     #expect(old.voyage == nil)
@@ -169,8 +167,6 @@ import Testing
     #expect(ai.usage.text == "$1.20 on your Amazon Bedrock and Voyage keys this month")
   }
 
-  /// On their own models, Memory Dump's Voyage key is free up to its own
-  /// amount; a Voyage key of their own takes its place.
   @Test func searchShowsTheFreeVoyageAmountUntilTheUserBringsAKey() {
     let help = "Create a key at dashboard.voyageai.com under API keys."
     let what = "Voyage indexes and searches what you save."
@@ -189,13 +185,10 @@ import Testing
     let own = Self.settings(provider: "openai", voyage: Self.voyage(key: true, spent: 1.004)).voyageUsage
     #expect(own == .init(text: "", footer: "\(what) Your key is stored encrypted and never shown again."))
 
-    // An admin on their own models has no cap to show.
     let admin = Self.settings(admin: true, provider: "openai", voyage: Self.voyage()).voyageUsage
     #expect(admin == .init(text: "", footer: "\(what) It runs on Memory Dump’s key. \(help)"))
   }
 
-  /// On Memory Dump's models Voyage is part of the free amount, so nothing
-  /// offers a key for it; one already saved still shows, to be removed.
   @Test func searchIsOnlyOfferedWhereAVoyageKeyChangesSomething() {
     #expect(Self.settings(voyage: Self.voyage()).voyageUsage == nil)
     #expect(Self.settings(voyage: Self.voyage(key: true)).voyageUsage != nil)
@@ -203,7 +196,6 @@ import Testing
     #expect(Self.settings(provider: "openai").voyageUsage == nil)
   }
 
-  /// With nowhere to keep keys, nothing offers one.
   @Test func aServerThatCannotStoreKeysSaysSoOnce() {
     let usage = Self.settings(keys: false).usage
     #expect(usage.footer == "Resets Dec 1. Using your own API keys isn’t available yet.")
@@ -222,7 +214,6 @@ import Testing
     #expect(AISettings.amount("ten") == nil)
   }
 
-  /// A model the provider no longer lists is still what the menu shows.
   @Test func aJobsMenuAlwaysHoldsTheModelInUse() {
     let provider = Self.provider("openai", "OpenAI", key: true)
     #expect(provider.options(including: "large").map(\.id) == ["small", "large"])

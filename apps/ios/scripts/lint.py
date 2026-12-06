@@ -1,7 +1,4 @@
 #!/usr/bin/env python3
-"""Checks the iOS sources for what the compiler can't: run by CI and by
-scripts/check.sh at the repo root. Prints `file:line: error: …` (Xcode's
-format) and exits 1 on any. No dependencies beyond Python 3.9."""
 
 from __future__ import annotations
 
@@ -44,8 +41,6 @@ def error(path: Path, line: int, message: str) -> None:
 
 
 def string_end(text: str, i: int) -> int:
-    """Index just past the string literal opening at `i` ("…" or \"\"\"…\"\"\"),
-    stepping over `\\( … )` interpolations, which may hold strings of their own."""
     quote = '"""' if text.startswith('"""', i) else '"'
     j, n = i + len(quote), len(text)
     while j < n:
@@ -65,7 +60,6 @@ def string_end(text: str, i: int) -> int:
 
 
 def comment_end(text: str, i: int) -> int:
-    """Index just past the block comment opening at `i`; Swift nests them."""
     depth, j, n = 0, i, len(text)
     while j < n:
         if text.startswith("/*", j):
@@ -80,8 +74,6 @@ def comment_end(text: str, i: int) -> int:
 
 
 def code(text: str) -> str:
-    """`text` with comments and string literals blanked (newlines kept), so
-    braces and names inside them don't count."""
     out, i, n = [], 0, len(text)
     while i < n:
         if text.startswith("//", i):
@@ -106,7 +98,6 @@ def code(text: str) -> str:
 
 
 def matching(src: str, start: int, open_: str, close: str) -> int:
-    """Index just past the bracket that closes the one at `start`."""
     depth = 0
     for i in range(start, len(src)):
         if src[i] == open_:
@@ -123,8 +114,6 @@ LABELLED_TRAILING = re.compile(r"\s*\w+\s*:\s*\{")
 
 
 def closures_end(src: str, j: int) -> int:
-    """Index past the trailing closures that start at `j`: one on the same
-    line, then any labelled ones (`content: { … }`)."""
     if k := TRAILING.match(src, j):
         j = matching(src, k.end() - 1, "{", "}")
         while k := LABELLED_TRAILING.match(src, j):
@@ -133,14 +122,10 @@ def closures_end(src: str, j: int) -> int:
 
 
 def call_end(src: str, paren: int) -> int:
-    """Index past a call whose argument list opens at `paren`, its trailing
-    closures included."""
     return closures_end(src, matching(src, paren, "(", ")"))
 
 
 def chain(src: str, end: int) -> list[tuple[str, str]]:
-    """The modifiers chained after the expression that ends at `end`, in
-    order, as (name, the modifier's whole text)."""
     out, i = [], end
     while True:
         m = re.compile(r"\s*\.(\w+)").match(src, i)
@@ -152,13 +137,12 @@ def chain(src: str, end: int) -> list[tuple[str, str]]:
         i = j
 
 
+# On an iPhone a popover or an inspector is a sheet too.
 PRESENTATION = re.compile(r"\.(sheet|fullScreenCover|popover|inspector)\(")
 NEGATIVE_SIDE_PADDING = re.compile(r"\.padding\(\s*\.(horizontal|leading|trailing)\s*,\s*-")
 
 
 def presentations(src: str) -> list[tuple[int, int, int]]:
-    """Each presentation modifier as (start, end of its content, start of its
-    content), its content being its arguments and any trailing closure."""
     return [(m.start(), call_end(src, m.end() - 1), m.end()) for m in PRESENTATION.finditer(src)]
 
 
@@ -171,17 +155,13 @@ def lint_file(path: Path) -> None:
     src = code(text)
     lines = text.splitlines()
 
-    # A row that scrolls sideways out to the screen's edge draws under iPhone
-    # Duo's trailing bar and takes taps there, unless it takes endsAtSideBars().
     for m in re.finditer(r"\bScrollView(\()\s*(\.horizontal|\[[^\]]*\.horizontal)", src):
         line = line_of(src, m.start())
         if "// sidebars:" in lines[line - 1]:
             continue
-        # Its content is a trailing closure or an argument (`content: …`).
         modifiers = chain(src, call_end(src, m.start(1)))
         names = [name for name, _ in modifiers]
         ends = names.index("endsAtSideBars") if "endsAtSideBars" in names else None
-        # The scroll view's own modifier, before any negative padding pulls it outward.
         pulled = any(NEGATIVE_SIDE_PADDING.match(text.strip()) for _, text in modifiers[: ends])
         if ends is None or pulled:
             error(
@@ -192,15 +172,11 @@ def lint_file(path: Path) -> None:
                 "`// sidebars: …` comment on this line",
             )
 
-    # A notification tap opens its save in place of whatever is on screen
-    # (Router.show), which closes every sheet that takes closesOnShow(). On an
-    # iPhone a popover or an inspector is a sheet too.
     spans = presentations(src)
     for start, end, content_start in spans:
         line = line_of(src, start)
         if "// stays open on show:" in lines[line - 1]:
             continue
-        # Its own content: a sheet presented from inside it closes on its own.
         content = list(src[content_start:end])
         for inner_start, inner_end, _ in spans:
             if start < inner_start and inner_end <= end:
@@ -218,7 +194,6 @@ def lint_file(path: Path) -> None:
 
 
 def declared(manifest: str) -> set[str]:
-    """The categories `manifest` declares with at least one reason."""
     with open(IOS / manifest, "rb") as f:
         entries = plistlib.load(f).get("NSPrivacyAccessedAPITypes", [])
     return {

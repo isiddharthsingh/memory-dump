@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// How a list's rules read: "About “system design” or “interview”",
-/// "Instagram & X", "How-tos", "Not done yet".
 enum ListWording {
   static let sources: [(key: String, label: String)] = [
     ("instagram", "Instagram"), ("twitter", "X"), ("youtube", "YouTube"), ("web", "Articles"),
@@ -26,7 +24,6 @@ enum ListWording {
   }
 }
 
-/// The row of lists above the Library's chips, ending in "New list".
 struct ListsRow: View {
   let lists: [SmartList]
   let open: (SmartList) -> Void
@@ -90,7 +87,6 @@ struct ListsRow: View {
   }
 }
 
-/// One list's saves, newest first, in the Library's wall.
 struct SmartListView: View {
   let id: UUID
   @Environment(\.dismiss) private var dismiss
@@ -167,12 +163,8 @@ struct SmartListView: View {
   }
 }
 
-/// Makes or changes a list: its name, the words its saves are about, where
-/// they came from, their kind and whether they're done, with a live count.
 struct SmartListEditor: View {
-  /// Nil makes a new list.
   let list: SmartList?
-  /// Called with the saved list, or nil once it was deleted.
   let done: (SmartList?) -> Void
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
@@ -370,7 +362,6 @@ struct SmartListEditor: View {
   }
 }
 
-/// A label with its icon after the title, for removable word chips.
 private struct TrailingIcon: LabelStyle {
   func makeBody(configuration: Configuration) -> some View {
     HStack(spacing: 6) {

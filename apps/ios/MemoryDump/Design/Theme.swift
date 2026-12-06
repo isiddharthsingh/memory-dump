@@ -1,20 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// "Moodboard" tokens: white cards on a warm grey ground, each source and
-/// topic with its own pastel, and one ink-blue accent for links, citations and
-/// AI output. Status colors are kept for item state.
-///
-/// Each color has a dark value too. In dark the ground is a warm near-black,
-/// cards sit a step lighter, ink turns off-white, and the accent turns
-/// periwinkle so it still reads on black.
 enum Palette {
   static let bg = Color(light: 0xFFFFFF, dark: 0x121211)
   static let ground = Color(light: 0xF0EEE9, dark: 0x121211)
   static let card = Color(light: 0xFFFFFF, dark: 0x1E1E1C)
-  /// Bars and fields that float over the page, a step above cards in dark.
   static let raised = Color(light: 0xFFFFFF, dark: 0x242422)
-  /// The edge of a raised bar, which a shadow alone can't show on black.
   static let raisedEdge = Color(dynamic: { $0.isDark ? .white.withAlphaComponent(0.07) : .clear })
   static let fill = Color(light: 0xEDEAE3, dark: 0x2A2A27)
   static let surfaceMuted = Color(light: 0xF7F6F2, dark: 0x191918)
@@ -22,15 +13,12 @@ enum Palette {
   static let hairlineStrong = Color(light: 0xD9D6CE, dark: 0x3C3B37)
 
   static let ink = Color(light: 0x17171B, dark: 0xF2F0EB)
-  /// Text and icons on an ink, accent or failed fill.
   static let onInk = Color(light: 0xFFFFFF, dark: 0x121211)
-  /// Text on a topic pastel, which stays light in both modes.
   static let onPastel = Color(hex: 0x17171B)
   static let ink2 = Color(light: 0x5B5B63, dark: 0xB3B1AA)
   static let ink3 = Color(light: 0x6A6A72, dark: 0xA3A19A)
   static let inkReading = Color(light: 0x1F1F23, dark: 0xE6E4DE)
 
-  /// Post cards: ink in light, black in dark, where `postEdge` outlines them.
   static let post = Color(light: 0x17171B, dark: 0x000000)
   static let postEdge = Color(dynamic: { $0.isDark ? .white.withAlphaComponent(0.1) : .clear })
 
@@ -50,9 +38,6 @@ enum Palette {
 
   private static var shadows: [Double: Color] = [:]
 
-  /// A drop shadow: soft ink in light; in dark a grey shadow vanishes, so it
-  /// is black and stronger. Kept per opacity, so a view gets the same color
-  /// on every render.
   static func shadow(_ opacity: Double) -> Color {
     if let shadow = shadows[opacity] { return shadow }
     let shadow = Color(dynamic: {
@@ -62,10 +47,8 @@ enum Palette {
     return shadow
   }
 
-  /// What covers the page behind a drawer.
   static let scrim = Color(dynamic: { .black.withAlphaComponent($0.isDark ? 0.55 : 0.18) })
 
-  /// The dot that marks a source in filters and cards.
   static func sourceDot(_ source: String) -> Color {
     switch source {
     case "youtube": video
@@ -77,9 +60,6 @@ enum Palette {
   }
 }
 
-/// A pastel fill and the darker ink that reads on it. In dark the pastels dim
-/// about 12% so they don't glare, and their inks deepen to match; titles on
-/// them use `Palette.onPastel`.
 struct Swatch: Hashable {
   let fill: Color
   let ink: Color
@@ -93,8 +73,6 @@ struct Swatch: Hashable {
 
   private static let topics: [Swatch] = [.butter, .salmon, .mint, .sky, .lilac, .pink]
 
-  /// The same topic gets the same color on every screen: FNV-1a of the slug,
-  /// then murmur3's finalizer, without which most slugs landed on one color.
   static func topic(_ slug: String) -> Swatch {
     var h = Format.fnv1a(slug)
     h ^= h >> 16
@@ -111,7 +89,6 @@ extension Color {
     self.init(uiColor: UIColor(hex: hex))
   }
 
-  /// A color that follows light and dark mode, in SwiftUI and in UIKit through `UIColor(_:)`.
   nonisolated init(light: UInt32, dark: UInt32) {
     let light = UIColor(hex: light)
     let dark = UIColor(hex: dark)
@@ -139,9 +116,6 @@ extension UITraitCollection {
   nonisolated var isDark: Bool { userInterfaceStyle == .dark }
 }
 
-/// The app's own light or dark setting, or the iPhone's. Kept in
-/// UserDefaults under `key` and set on each scene, so every window in it,
-/// with its sheets and alerts, follows it, including windows made later.
 enum Appearance: String, CaseIterable, Identifiable {
   case system, light, dark
 
@@ -183,8 +157,6 @@ enum Appearance: String, CaseIterable, Identifiable {
   }
 }
 
-/// Bricolage Grotesque is for headings and cards, Newsreader for things you
-/// read, and the system face for things you do.
 extension Font {
   enum SerifWeight: String {
     case regular = "Newsreader-Regular"
@@ -216,7 +188,7 @@ extension Font {
 }
 
 enum Theme {
-  /// Navigation titles in the display face. Set once at launch, before any bar exists.
+  /// Set once at launch, before any bar exists.
   static func styleNavigationBars() {
     let bar = UINavigationBar.appearance()
     if let large = UIFont(name: Font.DisplayWeight.heavy.rawValue, size: 36) {

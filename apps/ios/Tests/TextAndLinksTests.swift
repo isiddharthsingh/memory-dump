@@ -48,8 +48,6 @@ import Testing
     #expect(router.libraryPath == [.wiki("llm-scaling"), .item(UUID(uuidString: a)!)])
   }
 
-  /// A notification's save opens on the Library with only it on the stack,
-  /// and each opening counts, which closes any sheet left over the tabs.
   @Test func routerShowsANotificationsScreen() {
     let router = Router()
     router.tab = .wiki
@@ -62,8 +60,6 @@ import Testing
     #expect(router.shows == 2)
   }
 
-  /// A wiki link names a page only when it's a slug the server could make;
-  /// anything else would be a path of its own in the request.
   @Test func routerOpensOnlyRealSlugs() {
     let router = Router()
     _ = router.open(URL(string: "memorydump://wiki/../auth/me")!)
@@ -78,8 +74,6 @@ import Testing
     #expect(!Router.isSlug(String(repeating: "a", count: 256)))
   }
 
-  /// Only web and mail links leave the app; a model-written link to another
-  /// app's scheme, a file or a phone number goes nowhere.
   @Test func routerSendsOnlyWebAndMailLinksToTheSystem() {
     for link in ["https://example.com", "http://example.com/a", "mailto:hi@example.com", "HTTPS://EXAMPLE.COM"] {
       #expect(Router.goesToSystem(URL(string: link)!), "\(link)")
@@ -113,12 +107,9 @@ import Testing
 
   @Test func libraryCountUsesTheServersCount() {
     #expect(LibraryModel.savedCount(loaded: 12, hasMore: false, total: nil) == "12")
-    // Before the server has said: a step of the rows loaded.
     #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: nil) == "25+")
-    // A page that was exactly full.
     #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: 25) == "25")
     #expect(LibraryModel.savedCount(loaded: 25, hasMore: true, total: 201) == "200+")
-    // A count from before more rows were loaded never shows fewer.
     #expect(LibraryModel.savedCount(loaded: 75, hasMore: true, total: 60) == "50+")
   }
 
@@ -150,7 +141,6 @@ import Testing
     #expect(Format.friendlyIngestError("TooLarge: 7340032 bytes") == "This page is too large to save")
     #expect(Format.friendlyIngestError("TimeoutError: example.com") == "The site took too long to answer")
     #expect(Format.friendlyIngestError("anything", url: "file://a.pdf") == "Couldn’t process this file")
-    // The account's own trouble, whatever was being saved.
     let limit = "You've used this month's free $3.00. Add your own API key in Settings, or wait until December 1."
     #expect(Format.friendlyIngestError("SpendLimitReached: \(limit)", url: "file://a.pdf") == "This month’s limit is reached")
     #expect(Format.accountIngestError("SpendLimitReached: \(limit)")?.detail == limit)
@@ -194,8 +184,6 @@ import Testing
     #expect(post.bodySection == "Tweet")
     #expect(post.post == "Shipped my first solo iOS app last month.")
     #expect(post.author == "Maya Okafor")
-    // A post linking to a video: the post stays the post, the transcript is the body,
-    // and the byline is the post's author rather than the video's channel.
     let linked = ReaderContent(
       rawText: "Author: Simon Willison\n\nTweet:\nSpotted this\n\nLink: https://youtu.be/x\n\nChannel: De Staat\n\nTranscript:\nmusic")
     #expect(linked.post == "Spotted this")
@@ -265,7 +253,6 @@ import Testing
     #expect(columns.map { $0.map(\.id) } == [[0, 3], [1], [2]])
   }
 
-  /// A chip longer than its row wraps inside it instead of running off the edge.
   @Test func flowLayoutWrapsAChipWiderThanTheRow() {
     let row = CGSize(width: 200, height: CGFloat.infinity)
     let long = UIHostingController(rootView: FlowLayout { Chip(label: "What do I know about LLM Knowledge Base Systems?") {} })
@@ -308,7 +295,6 @@ import Testing
     return UInt32((r * 255).rounded()) << 16 | UInt32((g * 255).rounded()) << 8 | UInt32((b * 255).rounded())
   }
 
-  /// WCAG contrast of two colors in one mode.
   private func contrast(_ a: Color, _ b: Color, _ style: UIUserInterfaceStyle) -> Double {
     func luminance(_ c: Color) -> Double {
       let v = hex(c, style)
@@ -322,8 +308,6 @@ import Testing
     return (max(x, y) + 0.05) / (min(x, y) + 0.05)
   }
 
-  /// UIKit gets the color through UIColor(_:), as the navigation bar titles do,
-  /// and must still see both values.
   @Test func paletteResolvesPerMode() {
     #expect(hex(Palette.ground, .light) == 0xF0EEE9)
     #expect(hex(Palette.ground, .dark) == 0x121211)

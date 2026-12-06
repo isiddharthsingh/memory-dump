@@ -1,10 +1,6 @@
 import SwiftUI
 import UserNotifications
 
-/// The daily how-to: once a day, at a time the person picks, the phone puts
-/// one saved how-to they haven't tried in front of them. Everything here stays
-/// on the phone (the picks, what was skipped, the steps ticked) and goes at
-/// sign-out.
 @Observable
 final class TryOne {
   static let shared = TryOne()
@@ -12,23 +8,18 @@ final class TryOne {
   var enabled: Bool {
     didSet { defaults.set(enabled, forKey: Key.enabled) }
   }
-  /// Minutes after midnight, local time.
   var minutes: Int {
     didSet { defaults.set(minutes, forKey: Key.minutes) }
   }
-  /// Day ("2026-12-05") → the save picked for it.
   private(set) var picks: [String: String] {
     didSet { defaults.set(picks, forKey: Key.picks) }
   }
-  /// Saves the person said aren't for them.
   private var skipped: Set<String> {
     didSet { defaults.set(Array(skipped), forKey: Key.skipped) }
   }
-  /// Day → a save moved to that day with "Tomorrow".
   private var pinned: [String: String] {
     didSet { defaults.set(pinned, forKey: Key.pinned) }
   }
-  /// A save's steps ticked off, by index.
   private(set) var ticks: [String: [Int]] {
     didSet { defaults.set(ticks, forKey: Key.ticks) }
   }
@@ -45,8 +36,6 @@ final class TryOne {
   }
 
   static let defaultMinutes = 19 * 60
-  /// Days scheduled ahead, so the nudges keep coming for a week without the
-  /// app being opened.
   static let days = 7
 
   private init() {
@@ -58,7 +47,6 @@ final class TryOne {
     ticks = defaults.dictionary(forKey: Key.ticks) as? [String: [Int]] ?? [:]
   }
 
-  /// The time of day, as a Date today, for a DatePicker.
   var time: Date {
     get {
       Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: .now)
@@ -77,7 +65,6 @@ final class TryOne {
   /// Bumped at sign-out, so a schedule under way then writes nothing.
   private var generation = 0
 
-  /// Schedules the next week's nudges, or takes them away when it's off.
   func schedule() async {
     guard enabled, SessionStore.shared.current() != nil else {
       await LocalAlerts.replace(.tryOne, with: [])
@@ -109,7 +96,6 @@ final class TryOne {
     await LocalAlerts.replace(.tryOne, with: requests)
   }
 
-  /// "Tomorrow": this save comes back tomorrow instead of today's.
   func snooze(_ id: UUID) async {
     let today = Self.dayKey(.now)
     if let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: .now) {
@@ -119,7 +105,6 @@ final class TryOne {
     await schedule()
   }
 
-  /// "Not for me": never picked again.
   func skip(_ id: UUID) async {
     skipped.insert(id.lower)
     let today = Self.dayKey(.now)
@@ -129,7 +114,6 @@ final class TryOne {
 
   func ticked(_ id: UUID) -> Set<Int> { Set(ticks[id.lower] ?? []) }
 
-  /// Ticks a step, or unticks it; returns the steps ticked now.
   @discardableResult
   func toggle(step: Int, of id: UUID) -> Set<Int> {
     var set = ticked(id)
@@ -138,8 +122,6 @@ final class TryOne {
     return set
   }
 
-  /// A deleted save leaves the picks, and the days it was picked for get
-  /// another.
   func forget(item id: UUID) async {
     ticks[id.lower] = nil
     skipped.remove(id.lower)
@@ -149,7 +131,6 @@ final class TryOne {
     await schedule()
   }
 
-  /// Every pick, skip and tick goes with the account.
   func forget() {
     generation += 1
     enabled = false
@@ -160,17 +141,11 @@ final class TryOne {
     ticks = [:]
   }
 
-  // MARK: Planning
-
   struct Day: Equatable {
     let fire: Date
     let item: String
   }
 
-  /// One save a day for `days` days from today, at `minutes` past midnight.
-  /// A day already picked (and still eligible) keeps its pick, a pinned save
-  /// takes its day, and the rest go round the eligible saves, oldest first,
-  /// a step a day, so each day brings a different one.
   static func plan(
     _ oldestFirst: [String], from now: Date, minutes: Int, skipped: Set<String>,
     pinned: [String: String], kept: [String: String], days: Int = days, calendar: Calendar = .current
@@ -188,7 +163,6 @@ final class TryOne {
         calendar.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: day)
         ?? day.addingTimeInterval(TimeInterval(minutes * 60))
       let key = dayKey(day, calendar: calendar)
-      // A save moved to a later day isn't picked before it.
       let later = Set(pinned.filter { $0.key > key }.values)
       let start = (dayNumber + offset) % eligible.count
       let rotation = (0..<eligible.count).lazy.map { eligible[(start + $0) % eligible.count] }
@@ -205,8 +179,6 @@ final class TryOne {
   }
 }
 
-/// Above a how-to opened as the day's pick: how many have been tried, and
-/// "Tomorrow" or "Not for me" for one that won't happen today.
 struct TodaysTryBanner: View {
   let item: ItemDetail
   @Environment(\.dismiss) private var dismiss
@@ -257,8 +229,6 @@ struct TodaysTryBanner: View {
   }
 }
 
-/// A how-to's or recipe's steps as a checklist, ticked on the phone. Ticking
-/// the last one marks the save done.
 struct StepsChecklist: View {
   let item: ItemDetail
   let steps: [String]

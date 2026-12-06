@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// One older save, picked with weight on age, so forgotten items come back.
-/// Ported from the Expo app's Rediscover.tsx.
 struct Rediscover: View {
   let pool: [ItemSummary]
   @Environment(Router.self) private var router
@@ -49,12 +47,10 @@ struct Rediscover: View {
     return Self.pickAgeWeighted(pool, r01: Self.seeded(key), exclude: exclude)
   }
 
-  /// Deterministic 0..1 value from a string (FNV-1a), so the pick is stable.
   static func seeded(_ key: String) -> Double {
     Double(Format.fnv1a(key)) / 4_294_967_296
   }
 
-  /// Weight is age in days plus 1, so brand-new items still have a chance.
   static func pickAgeWeighted(_ items: [ItemSummary], r01: Double, exclude: UUID?) -> ItemSummary? {
     let pool = items.count > 1 && exclude != nil ? items.filter { $0.id != exclude } : items
     guard !pool.isEmpty else { return nil }
@@ -128,7 +124,6 @@ struct SearchResultsView: View {
   }
 }
 
-/// Manual capture for links that did not come through the share sheet.
 struct SaveLinkSheet: View {
   let onSaved: () async -> Void
   @Environment(AppModel.self) private var app
@@ -172,7 +167,6 @@ struct SaveLinkSheet: View {
 
   private func save() async {
     guard let url = Self.normalize(text), !saving else { return }
-    // The server would take it and fail it at once: say why here instead.
     guard app.session?.user.aiConsentAt != nil else {
       Haptics.error()
       error = "AI processing is off. Allow it in Settings › Privacy, then save this link."
@@ -200,7 +194,6 @@ struct SaveLinkSheet: View {
   }
 }
 
-/// Edits the note saved with an item (`share_text`). Saving re-embeds the item.
 struct NoteEditor: View {
   let itemId: UUID
   let title: String
@@ -266,9 +259,6 @@ struct NoteEditor: View {
   }
 }
 
-/// Shares the server hasn't taken yet, at the top of the Library. They go out
-/// on their own when it answers; Retry tries at once. While the account hasn't
-/// agreed to AI processing they wait for that instead, and the button asks.
 struct QueuedShares: View {
   let shares: [QueuedShare]
   let sending: Bool
@@ -281,7 +271,6 @@ struct QueuedShares: View {
         Image(systemName: "clock.arrow.circlepath")
           .font(.callout.weight(.semibold))
           .foregroundStyle(Palette.accent)
-        // The same words while it retries, so a server that's down doesn't look stuck.
         Text("\(Format.plural(shares.count, "share")) waiting \(needsConsent ? "for AI processing" : "to send")")
           .font(.subheadline.weight(.semibold))
           .foregroundStyle(Palette.ink)
@@ -317,8 +306,6 @@ struct QueuedShares: View {
   }
 }
 
-/// Date sections of cards in columns, with their actions: the Library's wall,
-/// and a smart list's.
 struct ItemWall: View {
   let model: LibraryModel
   let onNote: (ItemSummary) -> Void
@@ -335,7 +322,6 @@ struct ItemWall: View {
       }
       .padding(.top, 8)
       .accessibilityAddTraits(.isHeader)
-      // iPad and other wide layouts get three columns.
       Masonry(items: section.items, columns: sizeClass == .regular ? 3 : 2, estimate: ItemCardView.estimatedHeight) { item in
         ItemCardView(
           item: item,

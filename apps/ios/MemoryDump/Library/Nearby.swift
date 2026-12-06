@@ -3,15 +3,12 @@ import CryptoKit
 import SwiftUI
 import UserNotifications
 
-/// Which saved places to watch, and when one may alert. Pure, so it is
-/// tested without a phone moving.
 enum NearbyPlanner {
   struct Spot: Equatable {
     let id: String
     let latitude: Double
     let longitude: Double
     let done: Bool
-    /// A place found by its name alone may be another branch of it.
     let hasAddress: Bool
 
     var location: CLLocation { CLLocation(latitude: latitude, longitude: longitude) }
@@ -19,12 +16,9 @@ enum NearbyPlanner {
 
   /// iOS watches 20 regions an app; one is kept for "moved away".
   static let watched = 19
-  /// How close counts as "nearby", in meters.
   static let radius: CLLocationDistance = 200
-  /// Alerts a day, at most.
   static let perDay = 2
 
-  /// The nearest places not been to yet that have an address, nearest first.
   static func nearest(_ spots: [Spot], to here: CLLocation, limit: Int = watched) -> [Spot] {
     spots.filter { !$0.done && $0.hasAddress }
       .sorted { $0.location.distance(from: here) < $1.location.distance(from: here) }
@@ -32,19 +26,16 @@ enum NearbyPlanner {
       .map { $0 }
   }
 
-  /// Once per place, and no more than `perDay` a day.
   static func mayAlert(_ id: String, now: Date, history: [String: Date], calendar: Calendar = .current) -> Bool {
     guard history[id] == nil else { return false }
     return history.values.filter { calendar.isDate($0, inSameDayAs: now) }.count < perDay
   }
 
-  /// "300 m", or in miles where the phone uses them.
   static func distance(_ meters: CLLocationDistance) -> String {
     Measurement(value: meters, unit: UnitLength.meters)
       .formatted(.measurement(width: .abbreviated, usage: .road))
   }
 
-  /// "a post", "a video", "a page": what the save was.
   static func what(_ source: String?) -> String {
     switch source {
     case "youtube": "a video"
@@ -56,13 +47,10 @@ enum NearbyPlanner {
   }
 }
 
-/// Watches the saved places nearest the phone and says when one is close.
-/// Off until the person turns it on; the location never leaves the phone.
 @Observable
 final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
   static let shared = NearbyAlerts()
 
-  /// What an alert needs to say about a watched place.
   struct Watched: Codable {
     let item: UUID
     let name: String
@@ -74,9 +62,7 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     didSet { UserDefaults.standard.set(enabled, forKey: Key.enabled) }
   }
   private(set) var authorization: CLAuthorizationStatus = .notDetermined
-  /// Where the phone was last seen, for the map's "Near you".
   private(set) var here: CLLocation?
-  /// The fix the watched places were last picked from.
   private var pickedFrom: CLLocation?
 
   private var history: [String: Date] {
@@ -95,30 +81,23 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
   /// holds a session requiring .always, taken again as soon as it launches
   /// (CLServiceSession.h).
   private var session: CLServiceSession?
-  /// Callers waiting for the one-off fix `freshLocation` asked for.
   private var waiting: [CheckedContinuation<CLLocation?, Never>] = []
-  /// Bumped at sign-out, so a refresh under way then writes nothing.
   private var generation = 0
 
   private enum Key {
     static let enabled = "nearby.enabled"
     static let history = "nearby.history"
     static let watching = "nearby.watching"
-    // Core Location wants letters and digits in these names.
     static let monitor = "nearbyplaces"
     static let here = "here"
   }
 
-  /// A watched place's condition name: letters and digits, as Core Location
-  /// wants, and the same for the same place every time.
   static func conditionID(_ placeID: String) -> String {
     "p" + SHA256.hash(data: Data(placeID.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
   }
 
-  /// A fix older than this isn't where the phone is now.
   private static let staleFix: TimeInterval = 5 * 60
 
-  /// How far the phone moves before the nearest places are picked again.
   private static let moveRadius: CLLocationDistance = 2000
 
   private override init() {
@@ -158,8 +137,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     for waiter in waiters { waiter.resume(returning: location) }
   }
 
-  /// Where the phone is now: the last fix while it's recent, else one asked
-  /// for (which works in the background with Always). Nil when there's none.
   func freshLocation() async -> CLLocation? {
     if let fix = manager.location, -fix.timestamp.timeIntervalSinceNow < Self.staleFix { return fix }
     let status = manager.authorizationStatus
@@ -170,12 +147,10 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     }
   }
 
-  /// For the map: asks to use the location while the app is open.
   func askWhileUsing() {
     if authorization == .notDetermined { manager.requestWhenInUseAuthorization() }
   }
 
-  /// Where the phone is now, as the map follows it.
   func follow() async {
     do {
       for try await update in CLLocationUpdate.liveUpdates() {
@@ -185,8 +160,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     } catch {}
   }
 
-  /// Turns the alerts on: needs the location always (iOS asks) and
-  /// notifications. Returns whether they're on.
   func enable() async -> Bool {
     // The session asks for Always when it hasn't been given yet.
     holdSession()
@@ -194,7 +167,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
       dropSession()
       return false
     }
-    // Refused (iOS doesn't ask again) or not allowed: nothing would alert.
     let status = manager.authorizationStatus
     guard status != .denied, status != .restricted else {
       dropSession()
@@ -211,8 +183,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     await stopWatching()
   }
 
-  /// At launch: the session and the listener again, so an event that started
-  /// the app in the background arrives.
   func resume() async {
     guard enabled else { return }
     holdSession()
@@ -228,7 +198,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     session = nil
   }
 
-  /// Picks the nearest places again and watches them.
   func refresh() async {
     guard enabled, SessionStore.shared.current() != nil else { return }
     let started = generation
@@ -236,7 +205,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     here = location
     var places = try? await APIClient.shared.places()
     if places == nil { places = try? await APIClient.saved.places() }
-    // Signed out (or turned off) meanwhile: the places were the account's.
     guard started == generation, enabled else { return }
     pickedFrom = location
     var info: [String: Watched] = [:]
@@ -268,7 +236,6 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     watching = info.filter { wanted.contains($0.key) }
   }
 
-  /// Everything goes at sign-out: what was watched came from the account.
   func forget() async {
     generation += 1
     enabled = false

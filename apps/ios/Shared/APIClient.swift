@@ -1,21 +1,13 @@
 import Foundation
 import Observation
 
-/// The backend API, under /v1. Every authorized call adds the access token,
-/// and after a 401 refreshes it once (see SessionStore.refresh) and tries again.
-///
-/// Every GET's answer is saved for the signed-in account (SavedResponses).
-/// When the server can't be reached, a GET returns that saved copy instead.
-/// A copy saved with an ETag is sent as If-None-Match, and a 304 returns it.
 @Observable
 final class APIClient {
   static let shared = APIClient()
-  /// Reads only the saved copies, never the network, so a screen can show
-  /// them before the server answers. Throws APIError.notSaved when there's none.
   static let saved = APIClient(savedOnly: true)
 
-  /// No URLCache: SavedResponses is the cache, and URLSession's own would
-  /// answer a conditional GET's 304 with its copy instead of passing it on.
+  /// URLSession's own URLCache would answer a conditional GET's 304 with its copy
+  /// instead of passing it on.
   static let session: URLSession = {
     let config = URLSessionConfiguration.default
     config.urlCache = nil
@@ -23,15 +15,10 @@ final class APIClient {
     return URLSession(configuration: config)
   }()
 
-  /// This build's CFBundleVersion, sent as X-App-Build with every request.
   static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
 
-  /// The last request couldn't reach the server, so reads are saved copies.
   private(set) var isOffline = false
-  /// What a 426 said: the server no longer takes this build. Every request
-  /// fails with it, without going out, until `checkBuildAgain()`.
   private(set) var updateRequired: String?
-  /// Called once when a 426 sets `updateRequired`. The app asks for an update.
   var onUpdateRequired: ((String) -> Void)?
 
   private let savedOnly: Bool
@@ -44,10 +31,6 @@ final class APIClient {
     self.savedOnly = savedOnly
   }
 
-  // MARK: Items
-
-  /// Newest first. `before` is the last item of the previous page. With
-  /// `saves: false` it is the server's answer or an error, never a saved copy.
   func listItems(
     limit: Int? = nil, before: UUID? = nil, status: String? = nil, tag: String? = nil,
     source: String? = nil, kind: String? = nil, done: Bool? = nil, reminder: Bool? = nil,
@@ -61,14 +44,12 @@ final class APIClient {
     return try await send("/items", query: query, saves: saves)
   }
 
-  /// When to be reminded of the item; nil clears the reminder.
   func setReminder(_ id: UUID, at: Date?) async throws -> ItemDetail {
     try await send(
       "/items/\(id.lower)/reminder", method: "PUT", body: ReminderBody(at: at?.ISO8601Format()),
       saveAs: "/items/\(id.lower)")
   }
 
-  /// How many ready saves of a kind there are and how many are done.
   func progress(kind: String) async throws -> KindProgress {
     try await send("/items/progress", query: ["kind": kind])
   }
@@ -91,26 +72,18 @@ final class APIClient {
     _ = try await data("/lists/\(id.lower)", method: "DELETE")
   }
 
-  /// How many saves these rules would hold, and the newest few. Not saved.
   func previewList(_ rules: ListRules) async throws -> ListPreview {
     try await send("/lists/preview", method: "POST", body: rules)
   }
 
-  // MARK: The week
-
-  /// Drops the saved copy of the week's page, which names a save just deleted.
   func forgetLatestBrief() {
     forget("/briefs/latest")
   }
 
-  /// The newest Sunday page; APIError 404 when none has been written yet.
   func latestBrief() async throws -> Brief {
     try await send("/briefs/latest")
   }
 
-  /// The Library's first page with no filter, and how many items there are
-  /// (X-Item-Count). Saved as `listItems(limit:)`; a saved copy keeps no
-  /// headers, so the count the last answer carried is kept beside it.
   func libraryPage(limit: Int) async throws -> (items: [ItemSummary], count: Int?) {
     let user = store.current()?.user.id
     let (data, response) = try await data("/items", query: ["limit": String(limit)])
@@ -130,19 +103,15 @@ final class APIClient {
 
   private static let itemCountKey = "item-count"
 
-  /// Every place the saved items name, newest item first, for the map.
   func places() async throws -> [SavedPlace] {
     try await send("/items/places")
   }
 
-  /// Marks the item done (been there, made it, bought it) or not done.
   func setDone(_ id: UUID, _ done: Bool) async throws -> ItemDetail {
     try await send(
       "/items/\(id.lower)/done", method: "PUT", body: ["done": done], saveAs: "/items/\(id.lower)")
   }
 
-  /// What changed since the `until` of the last call; nil `since` the first time.
-  /// Not saved: each answer is good for one sync.
   func itemChanges(since: String?) async throws -> ItemChanges {
     try await send("/items/changes", query: ["since": since], saves: false)
   }
@@ -184,11 +153,7 @@ final class APIClient {
     }
   }
 
-  // MARK: Ingest
-
-  /// A share waits in the queue when the server doesn't answer, so it gives up
-  /// as soon as a read does rather than after the default minute. For an
-  /// upload this is the longest pause between bytes, not the whole upload.
+  /// URLRequest's timeout is the longest pause between bytes, not the whole upload.
   static let shareTimeout: TimeInterval = 10
 
   func ingest(_ url: URL, note: String?) async throws -> ItemSummary {
@@ -198,9 +163,6 @@ final class APIClient {
     return r.item
   }
 
-  /// Multipart upload streamed from disk, so a large PDF never sits in memory.
-  /// The server keeps `idempotencyKey` with the item, so sending the same
-  /// upload again after a timeout returns that item instead of a second one.
   func ingestFile(
     at file: URL, name: String, mimeType: String, note: String?, idempotencyKey: String? = nil
   ) async throws -> ItemSummary {
@@ -219,23 +181,13 @@ final class APIClient {
     return try decoder.decode(IngestResponse.self, from: data).item
   }
 
-  // MARK: Search and Ask
-
   func search(_ q: String, limit: Int = 25) async throws -> [SearchHit] {
     let r: SearchResponse = try await send("/search", method: "POST", body: SearchBody(q: q, limit: limit))
     return r.hits
   }
 
-  /// How long `/ask/stream` gets to start answering: to send its response
-  /// headers, after a token refresh when one is needed. The server sends
-  /// them before it searches or asks a model, so none by then means it isn't
-  /// there. The request's own timeout is how long an answer under way may go
-  /// quiet, and has to stay the default minute.
   static let askStartTimeout: TimeInterval = 10
 
-  /// `/ask/stream` as events. Cancel the consuming task to stop the request.
-  /// `history` is the chat's turns before this question (see AskBody); a
-  /// `scope` answers from that item or topic only, and is a 404 once it's gone.
   func askStream(
     _ question: String, history: [ChatTurn] = [], scope: AskScope? = nil
   ) -> AsyncThrowingStream<AskEvent, Error> {
@@ -260,9 +212,6 @@ final class APIClient {
     }
   }
 
-  /// The events `work` yields, as a stream that fails with a timeout when
-  /// `work` hasn't called `started` within `seconds`, and stops `work` then
-  /// or when its consumer is cancelled. Once started it takes as long as it takes.
   static func events(
     startingWithin seconds: TimeInterval,
     _ work: @escaping (_ started: () -> Void, _ yield: (AskEvent) -> Void) async throws -> Void
@@ -270,7 +219,6 @@ final class APIClient {
     AsyncThrowingStream { continuation in
       let deadline = Task {
         try await Task.sleep(for: .seconds(seconds))
-        // The start can come as the time runs out, ahead of this in the queue.
         try Task.checkCancellation()
         continuation.finish(throwing: URLError(.timedOut))
       }
@@ -289,11 +237,8 @@ final class APIClient {
     }
   }
 
-  // MARK: Chats
-
   static let chatPageSize = 200
 
-  /// Every chat, most recently changed first, read a page at a time.
   func chats() async throws -> [ChatSummary] {
     try await Self.everyPage(limit: Self.chatPageSize) { before in
       try await self.send("/chats", query: Self.chatsQuery(before: before))
@@ -304,10 +249,6 @@ final class APIClient {
     try await send("/chats/\(id.lower)")
   }
 
-  /// Creates or replaces the chat; the app picks the id. `chat.version` is the
-  /// server's version this copy was built on (0 for a new chat); a 409 means
-  /// another device saved it since. The answer carries the new version, and
-  /// the chat is kept as its saved copy at that version.
   func saveChat(_ chat: Chat) async throws -> ChatSummary {
     let user = store.current()?.user.id
     let saved: ChatSummary = try await send(
@@ -333,8 +274,6 @@ final class APIClient {
     try await send("/wiki/\(slug)")
   }
 
-  /// Tells the server what the page gets wrong. It keeps the correction with
-  /// the page and rewrites the page in the background.
   func addCorrection(_ slug: String, text: String) async throws -> TopicPageDetail {
     try await send(
       "/wiki/\(slug)/corrections", method: "POST", body: ["text": text], saveAs: "/wiki/\(slug)")
@@ -345,16 +284,10 @@ final class APIClient {
       "/wiki/\(slug)/corrections/\(id.lower)", method: "DELETE", saveAs: "/wiki/\(slug)")
   }
 
-  // MARK: Models & usage
-
-  /// Whose models work for this account, its saved keys and the month's spend.
   func aiSettings() async throws -> AISettings {
     try await send("/ai")
   }
 
-  /// The server checks the key with the provider, keeps it and starts using
-  /// it. A key the provider refuses is a 422 whose detail says so. A nil
-  /// `region` goes out as null (a dictionary's nil does).
   func saveKey(provider: String, key: String, region: String?) async throws -> AISettings {
     try await send(
       "/ai/keys/\(provider)", method: "PUT", body: ["key": key, "region": region], saveAs: "/ai")
@@ -364,18 +297,15 @@ final class APIClient {
     try await send("/ai/keys/\(provider)", method: "DELETE", saveAs: "/ai")
   }
 
-  /// Uses the key saved for that provider, or Memory Dump's own models for nil.
   func useProvider(_ provider: String?) async throws -> AISettings {
     try await send(
       "/ai/provider", method: "PUT", body: AISettings.ProviderBody(provider: provider), saveAs: "/ai")
   }
 
-  /// The most the user's own keys may spend in a month, in USD; nil for no limit.
   func setSpendLimit(_ limit: Double?) async throws -> AISettings {
     try await send("/ai/limit", method: "PUT", body: AISettings.LimitBody(limit: limit), saveAs: "/ai")
   }
 
-  /// The provider's model for each job: reading saves, writing the wiki, answering.
   func setModels(
     provider: String, analysis: String, synthesis: String, ask: String
   ) async throws -> AISettings {
@@ -384,19 +314,12 @@ final class APIClient {
       body: ["analysis": analysis, "synthesis": synthesis, "ask": ask], saveAs: "/ai")
   }
 
-  // MARK: Export
-
-  /// Where an export waits for the share sheet.
   private static let exports = FileManager.default.temporaryDirectory.appending(path: "export")
 
-  /// Removes the export left on the phone. It holds the whole library, so it
-  /// goes with the account's other copies at sign-out.
   static func forgetExports() {
     try? FileManager.default.removeItem(at: exports)
   }
 
-  /// Downloads the library as a zip of Markdown notes for an Obsidian vault,
-  /// and returns where it was put. It replaces the export before it.
   func exportObsidian() async throws -> URL {
     let (downloaded, resp) = try await authorized { token in
       try self.request(
@@ -411,9 +334,6 @@ final class APIClient {
     return file
   }
 
-  // MARK: Account
-
-  /// Ends this device's session on the server.
   func signOut() async throws {
     _ = try await data("/auth/signout", method: "POST")
   }
@@ -422,26 +342,17 @@ final class APIClient {
     _ = try await data("/auth/me", method: "DELETE")
   }
 
-  /// The account as the server has it now. Kept off the disk: the session
-  /// holds the copy the app shows.
-  /// `timeout` for the share extension, which can't wait the default minute.
   func profile(timeout: TimeInterval? = nil) async throws -> User {
     try await send("/auth/me", saves: false, timeout: timeout)
   }
 
-  /// Changes the name, the phone number or both. A nil one stays as it is (a
-  /// dictionary's nil goes out as null); an empty phone removes the number.
   func updateProfile(name: String?, phone: String?) async throws -> User {
     try await send("/auth/me", method: "PATCH", body: ["name": name, "phone": phone])
   }
 
-  /// Agrees to the account's content going to the AI services, or withdraws
-  /// that. The answer is the account, with `ai_consent_at` set or null.
   func setAIConsent(_ consent: Bool) async throws -> User {
     try await send("/auth/me/ai-consent", method: consent ? "PUT" : "DELETE")
   }
-
-  // MARK: Devices and health
 
   func registerDevice(token: String, apnsEnv: String) async throws {
     let _: DeviceResponse = try await send(
@@ -449,22 +360,16 @@ final class APIClient {
       body: ["push_token": token, "apns_env": apnsEnv, "platform": "ios"])
   }
 
-  /// Takes this phone's push token off the signed-in account, so its pushes
-  /// stop coming here. A 204 whether or not the server had it. Short, since
-  /// signing out waits on it.
   func unregisterDevice(token: String) async throws {
     _ = try await data("/devices/\(token)", method: "DELETE", timeout: 10)
   }
 
-  /// `/healthz` is unauthenticated and outside /v1.
   func health() async -> Bool {
     guard let req = try? request("/healthz", token: nil),
       let result = try? await http.data(for: req)
     else { return false }
     return (result.1 as? HTTPURLResponse)?.statusCode == 200
   }
-
-  // MARK: Core
 
   private struct SearchBody: Encodable {
     let q: String
@@ -501,9 +406,6 @@ final class APIClient {
     enum CodingKeys: String, CodingKey { case name }
   }
 
-  /// `saveAs` saves a write's answer as the copy of the GET at that path, for
-  /// writes that answer with the thing they changed. `saves: false` keeps a
-  /// GET's answer off the disk.
   private func send<T: Decodable>(
     _ path: String, method: String = "GET", query: [String: String?] = [:],
     body: (any Encodable)? = nil, saveAs: String? = nil, saves: Bool = true,
@@ -515,7 +417,6 @@ final class APIClient {
     return try decoder.decode(T.self, from: data)
   }
 
-  /// The body, and the server's response when it answered (nil for a saved copy).
   private func data(
     _ path: String, method: String = "GET", query: [String: String?] = [:],
     body: (any Encodable)? = nil, saveAs: String? = nil, saves keep: Bool = true,
@@ -530,7 +431,6 @@ final class APIClient {
       }
       return (saved, nil)
     }
-    // The copy a 304 stands for, and its ETag.
     var cached: (data: Data, etag: String)?
     if isRead, let key, let user, let etag = saves.etag(key, user: user),
       let data = saves.read(key, user: user)
@@ -564,9 +464,6 @@ final class APIClient {
     }
   }
 
-  /// Every page of a list that pages by `before`, the id of the previous
-  /// page's last row, until a short page. When that row is gone by the time
-  /// the next page is asked for, starts again from the top (a few times).
   static func everyPage<T: Identifiable>(
     limit: Int, _ page: (UUID?) async throws -> [T]
   ) async throws -> [T] where T.ID == UUID {
@@ -581,7 +478,6 @@ final class APIClient {
           guard next.count == limit, let last = next.last else { break }
           before = last.id
         }
-        // A row that changed while paging can show up on two pages.
         var seen = Set<UUID>()
         return rows.filter { seen.insert($0.id).inserted }
       } catch let error where error.isUnknownCursor && restarts < 3 {
@@ -590,15 +486,10 @@ final class APIClient {
     }
   }
 
-  /// Lets requests out again after a 426, to find out whether the server
-  /// still refuses this build.
   func checkBuildAgain() {
     updateRequired = nil
   }
 
-  /// What a GET is saved under: its path and sorted query, without the server
-  /// address or the /v1 prefix, so a new address or API version still finds
-  /// the copies.
   static func savedKey(_ path: String, _ query: [String: String?]) -> String {
     let items = queryItems(query)
     guard !items.isEmpty else { return path }
@@ -616,9 +507,6 @@ final class APIClient {
       .sorted { $0.name < $1.name }
   }
 
-  /// Builds the request with the current access token, and after a 401 builds it
-  /// again with a refreshed one. Throws APIError for any other non-2xx but a
-  /// 304, which only a request with If-None-Match gets.
   private func authorized<R>(
     _ make: (String) throws -> URLRequest,
     perform: (URLRequest) async throws -> (R, URLResponse),
@@ -635,7 +523,6 @@ final class APIClient {
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
-        // Refused even with fresh tokens: the account behind the session is gone.
         store.expire()
         throw APIError.signedOut
       }
@@ -649,14 +536,10 @@ final class APIClient {
     return (result, http)
   }
 
-  /// Outside the API's /v1: the routes SuperTokens serves itself, and the
-  /// health check.
   private static let unversioned: Set<String> = [
     "/auth/signin", "/auth/signup", "/auth/signout", "/auth/session/refresh", "/healthz",
   ]
 
-  /// Where a path is on the server. Callers and saved copies use the path
-  /// without /v1.
   static func route(_ path: String) -> String {
     unversioned.contains(path) ? path : "/v1" + path
   }
@@ -670,12 +553,7 @@ final class APIClient {
     if !items.isEmpty { url.append(queryItems: items) }
     var req = URLRequest(url: url)
     req.httpMethod = method
-    // The server answers builds it no longer supports with 426.
     req.setValue(Self.build, forHTTPHeaderField: "X-App-Build")
-    // A read has a saved copy to fall back on, so don't wait the default
-    // minute on a server that's asleep or off the network. Nor does a chat's
-    // save or delete: Ask sends them one after another, and a save that gets
-    // no answer is kept on the phone and sent again.
     if let timeout {
       req.timeoutInterval = timeout
     } else if method == "GET" || path.hasPrefix("/chats/") {

@@ -13,15 +13,10 @@ struct ItemSummary: Codable, Identifiable, Hashable {
   let summary: String?
   let thumbnailUrl: String?
   let tags: [String]?
-  // Optional so the app still parses servers older than this field.
   let error: String?
   let createdAt: Date
-  /// What the save is for: place, recipe, product, media, howto or other.
-  /// Nil for items analysed before kinds, and from servers older than them.
   var kind: String? = nil
-  /// When it was marked done; nil while it isn't.
   var doneAt: Date? = nil
-  /// When the person asked to be reminded of it; nil when they didn't.
   var remindAt: Date? = nil
 
   /// The statuses of a save the server hasn't finished with: waiting, then running.
@@ -58,14 +53,11 @@ struct ItemDetail: Codable, Identifiable, Hashable {
   var isDone: Bool { doneAt != nil }
 }
 
-/// What an item's kind keeps: a place's addresses, a recipe's ingredients and
-/// steps, a how-to's steps, a product's price.
 struct ItemDetails: Codable, Hashable {
   struct Place: Codable, Hashable {
     let name: String
     let address: String
 
-    /// What a map is asked for: the name, and the address when there is one.
     var query: String { address.isEmpty ? name : "\(name), \(address)" }
   }
 
@@ -75,15 +67,12 @@ struct ItemDetails: Codable, Hashable {
   var price: String? = nil
 }
 
-/// One place a saved item names, for the map (`/items/places`).
 struct SavedPlace: Codable, Hashable, Identifiable {
   let item: UUID
   let title: String?
   let name: String
   let address: String
   let done: Bool
-  /// When the save that names it was made, and where it came from. Nil from
-  /// servers older than Nearby.
   var saved: Date? = nil
   var source: String? = nil
 
@@ -91,17 +80,13 @@ struct SavedPlace: Codable, Hashable, Identifiable {
   var query: String { ItemDetails.Place(name: name, address: address).query }
 }
 
-/// A saved, named filter shown in the Library (`/lists`). The server matches
-/// items against it on every read, so it fills itself as the person saves.
 struct SmartList: Codable, Identifiable, Hashable {
   let id: UUID
   let name: String
   let words: [String]
   let sources: [String]
   let kinds: [String]
-  /// Nil for every save, false for those not done yet, true for done ones.
   let done: Bool?
-  /// How many saves match it now.
   let count: Int
   let createdAt: Date
   let updatedAt: Date
@@ -109,8 +94,6 @@ struct SmartList: Codable, Identifiable, Hashable {
   var rules: ListRules { ListRules(words: words, sources: sources, kinds: kinds, done: done) }
 }
 
-/// What a list is made of, as the editor sends it. Single-word keys, and
-/// `done` is sent as null rather than left out.
 struct ListRules: Codable, Hashable {
   var words: [String] = []
   var sources: [String] = []
@@ -130,25 +113,20 @@ struct ListRules: Codable, Hashable {
   }
 }
 
-/// How many saves a list's rules would hold, and the newest few.
 struct ListPreview: Codable, Hashable {
   let count: Int
   let items: [ItemSummary]
 }
 
-/// How many ready saves of a kind there are, and how many are done.
 struct KindProgress: Codable, Hashable {
   let total: Int
   let done: Int
 }
 
-/// The Sunday page (`/briefs/latest`): the week's saves in a few themes, the
-/// ones that repeated something saved before, and a few worth trying.
 struct Brief: Codable, Identifiable, Hashable {
   struct Theme: Codable, Hashable {
     let name: String
     let count: Int
-    /// A sentence or two citing saves as `[item:<id>]`.
     let text: String
     let items: [UUID]
   }
@@ -160,7 +138,6 @@ struct Brief: Codable, Identifiable, Hashable {
   let themes: [Theme]
   let repeats: [UUID]
   let tryItems: [UUID]
-  /// Every save the page names that still exists.
   let items: [ItemSummary]
   let createdAt: Date
 
@@ -191,7 +168,6 @@ struct TopicPageDetail: Codable, Identifiable, Hashable {
   let version: Int
   let updatedAt: Date
   let bodyMd: String
-  /// What the user said the page gets wrong, oldest first.
   var corrections: [Correction]? = nil
 }
 
@@ -222,8 +198,6 @@ struct Citation: Codable, Hashable {
   var key: String { kind == "item" ? "item:\(id.lower)" : "wiki:\(slug ?? id.lower)" }
 }
 
-/// One question in an Ask chat and its answer. The JSON keys are single
-/// words, since request bodies are encoded without snake_case conversion.
 struct ChatTurn: Codable, Identifiable, Equatable {
   enum Status: Equatable {
     case streaming
@@ -278,19 +252,13 @@ extension ChatTurn {
   }
 }
 
-/// One Ask conversation, saved on the server so it follows the account.
 struct Chat: Codable, Identifiable {
   let id: UUID
   var turns: [ChatTurn]
   var createdAt: Date
   var updatedAt: Date
-  /// The server's version these turns are built on, sent back with the next
-  /// save. Nil, sent as 0, for a new chat, and for copies saved on the phone
-  /// before chats had versions (a save from one meets a 409 and merges).
   var version: Int?
 
-  /// A turn still streaming was cut off (the app quit, or Stop). Keep what
-  /// arrived; with nothing, fail it so it shows Try again.
   mutating func settle() {
     for i in turns.indices where turns[i].isStreaming {
       turns[i].status =
@@ -299,12 +267,6 @@ struct Chat: Codable, Identifiable {
     }
   }
 
-  /// Another device saved the chat since this one's copy: the server's turns
-  /// in order, each replaced by the local turn with the same id, then the
-  /// local turns the server doesn't have, in local order. `base` is the
-  /// turns as the server had them when the local copy was read, when that is
-  /// known: a local turn still as it was there was never changed on this
-  /// device, so the server's stands, which another device may have changed.
   static func merge(server: [ChatTurn], local: [ChatTurn], base: [ChatTurn] = []) -> [ChatTurn] {
     let changed = local.filter { !base.contains($0) }
     let mine = Dictionary(changed.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
@@ -313,10 +275,6 @@ struct Chat: Codable, Identifiable {
   }
 }
 
-/// What an Ask chat is about when it's one thing ("Ask about this"): the
-/// server answers from that saved item, or from that wiki page and the items
-/// it cites, instead of searching the whole library. Held for the open chat
-/// only; a chat reopened from History has none.
 enum AskScope: Hashable {
   case item(id: UUID, title: String)
   case topic(slug: String, title: String)
@@ -328,30 +286,20 @@ enum AskScope: Hashable {
   }
 }
 
-/// The body of /ask/stream. The keys are single words, since request bodies
-/// are encoded with a plain JSONEncoder. A nil `item` or `topic` is left out.
 struct AskBody: Encodable {
   struct Exchange: Encodable, Equatable {
     let question: String
     let answer: String
   }
 
-  /// The server reads at most this many earlier exchanges.
   static let historyLimit = 6
 
   let question: String
-  /// Earlier answered questions of the chat, oldest first, so a follow-up
-  /// ("what did the second one say?") is read with them.
   let history: [Exchange]
   let item: String?
   let topic: String?
-  /// The phone's time zone (an IANA name), whose days "today" and "what did I
-  /// save yesterday" mean; the server works in UTC without it.
   let zone: String
 
-  /// `earlier` is the chat's turns before this question. Only finished ones
-  /// with an answer go, the last `historyLimit` of them: a failed turn has
-  /// nothing to follow up on.
   init(question: String, earlier: [ChatTurn], scope: AskScope?, zone: TimeZone = .current) {
     self.question = question
     self.zone = zone.identifier
@@ -373,7 +321,6 @@ struct AskBody: Encodable {
   }
 }
 
-/// A chat in History: just its questions, so the list doesn't download every answer.
 struct ChatSummary: Codable, Identifiable {
   let id: UUID
   var questions: [String]
@@ -384,13 +331,10 @@ struct ChatSummary: Codable, Identifiable {
   var title: String { questions.first ?? "New chat" }
 }
 
-/// What changed in the Library since the `until` of the last call.
 struct ItemChanges: Codable {
-  /// The server can't say what changed since `since`: walk the whole list.
   let full: Bool
   let changed: [UUID]
   let deleted: [UUID]
-  /// A UTC timestamp, kept as the server wrote it and sent back as `since`.
   let until: String
 }
 
@@ -398,27 +342,21 @@ struct ItemChanges: Codable {
 /// (`/ai`): Memory Dump's own, free up to a monthly amount, or a provider the
 /// user saved their own API key for. Every write to it answers with all of it.
 struct AISettings: Codable, Hashable {
-  /// Spend on Memory Dump's own key this calendar month, in USD.
   struct Free: Codable, Hashable {
-    /// Nil for an admin, who has no cap.
     let limit: Double?
     let spent: Double
     /// The day the month rolls over, "yyyy-MM-dd".
     let resets: String
   }
 
-  /// Spend on the user's own keys this calendar month, in USD.
   struct Own: Codable, Hashable {
-    /// The monthly limit the user set to protect their key; nil for none.
     var limit: Double?
     let spent: Double
   }
 
   struct Provider: Codable, Hashable, Identifiable {
-    /// A saved key. The key itself never comes back, only its last 4 characters.
     struct Key: Codable, Hashable {
       let hint: String
-      /// The AWS region, for a provider that needs one.
       let region: String?
       let added: Date
     }
@@ -428,7 +366,6 @@ struct AISettings: Codable, Hashable {
       let name: String
     }
 
-    /// The model in use for each of the three jobs.
     struct Chosen: Codable, Hashable {
       var analysis: String
       var synthesis: String
@@ -438,41 +375,28 @@ struct AISettings: Codable, Hashable {
     let id: String
     let name: String
     let placeholder: String
-    /// Where to get a key, in a sentence.
     let help: String
-    /// Its key form also asks for an AWS region.
     let region: Bool
     let key: Key?
     let models: [Model]
     var chosen: Chosen
   }
 
-  /// Voyage indexes and searches the library, whichever provider's models
-  /// the account uses, so its key is saved beside a provider's.
   struct Voyage: Codable, Hashable {
-    /// What the `/ai/keys` routes call it.
     let id: String
     let name: String
     let placeholder: String
     let help: String
-    /// The user's own Voyage key, which makes their Voyage calls when saved.
     let key: Provider.Key?
-    /// What the account may use of Memory Dump's Voyage key this month, when
-    /// that is capped on its own (on the user's own models, with no Voyage
-    /// key); nil when it isn't.
     let limit: Double?
     let spent: Double
   }
 
-  /// No cap on Memory Dump's own models for this account.
   let admin: Bool
-  /// False when the server isn't set up to store keys.
   let keys: Bool
-  /// The provider whose saved key is in use; nil for Memory Dump's own models.
   var provider: String?
   let free: Free
   var own: Own
-  /// Nil in a copy saved before the server said anything of Voyage.
   var voyage: Voyage? = nil
   var providers: [Provider]
 
@@ -511,18 +435,11 @@ struct User: Codable, Hashable {
   let id: UUID
   let email: String
   let displayName: String?
-  /// `+` and digits, country code first. Nil when none was given (it's
-  /// optional), and in a session saved before the server sent it.
   var phone: String? = nil
   let createdAt: Date
-  /// When the account agreed to its content going to the AI services; nil
-  /// until it does, after it withdraws, and in a session saved before the
-  /// server sent it. Saving and Ask wait for it, and ConsentView asks for it.
   var aiConsentAt: Date? = nil
 }
 
-/// A SuperTokens session: the tokens from the `st-access-token` and
-/// `st-refresh-token` response headers, and the `/auth/me` profile.
 struct Session: Codable, Equatable {
   let accessToken: String
   let refreshToken: String
@@ -543,7 +460,6 @@ struct AuthResult: Decodable {
   let message: String?
   let reason: String?
 
-  /// What to tell the person, or nil when it worked.
   var problem: String? {
     switch status {
     case "OK": nil
@@ -564,7 +480,6 @@ struct RelatedResponse: Codable {
 struct DeviceResponse: Codable { let id: String }
 
 extension UUID {
-  /// The id as the server writes it: lowercase.
   var lower: String { uuidString.lowercased() }
 }
 
@@ -596,9 +511,7 @@ extension JSONEncoder {
 
 /// Pydantic writes datetimes with microseconds ("…T19:54:13.728123Z"), with
 /// no fraction on a whole second, and with no zone when the value has none
-/// (UTC). The format styles are made once: a formatter made for each date was
-/// nearly all of the time it took to decode a list.
-/// Nonisolated: the decoder calls it from its own context.
+/// (UTC).
 nonisolated enum ISODate {
   private static let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
   private static let whole = Date.ISO8601FormatStyle()
@@ -609,8 +522,8 @@ nonisolated enum ISODate {
     return read(s, withFraction) ?? read(s, whole)
   }
 
-  /// Nil unless the timestamp is all of the string: `parse` on a style stops
-  /// reading where the timestamp ends and takes whatever follows it.
+  /// `ISO8601FormatStyle.parse` stops where the timestamp ends and takes whatever
+  /// follows it.
   private static func read(_ s: String, _ style: Date.ISO8601FormatStyle) -> Date? {
     guard let (end, date) = try? style.consuming(s, startingAt: s.startIndex, in: s.startIndex..<s.endIndex),
       end == s.endIndex

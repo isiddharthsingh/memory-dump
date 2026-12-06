@@ -1,11 +1,6 @@
 import Foundation
 import UserNotifications
 
-/// Notifications the phone schedules itself, with no server push (which a
-/// Personal Team build can't receive): reminders, the daily how-to, places
-/// nearby and the Sunday page. Each kind's requests share an identifier
-/// prefix, so one kind is replaced without touching the others, and a
-/// category that carries its buttons.
 enum LocalAlerts {
   enum Kind: String, CaseIterable {
     case reminder = "remind"
@@ -16,7 +11,6 @@ enum LocalAlerts {
     func identifier(_ suffix: String) -> String { "\(rawValue).\(suffix)" }
   }
 
-  /// The buttons a notification can carry, by identifier.
   enum Action: String {
     case remindTomorrow = "remind-tomorrow"
     case done = "done"
@@ -24,15 +18,12 @@ enum LocalAlerts {
     case skip = "skip"
   }
 
-  /// The userInfo key holding the save's id.
   nonisolated static let itemKey = "item"
 
-  /// The kind a delivered or pending request belongs to.
   static func kind(of identifier: String) -> Kind? {
     identifier.split(separator: ".", maxSplits: 1).first.flatMap { Kind(rawValue: String($0)) }
   }
 
-  /// Set once at launch, before any of these can be delivered.
   static func registerCategories() {
     let remind = UNNotificationCategory(
       identifier: Kind.reminder.rawValue,
@@ -55,7 +46,6 @@ enum LocalAlerts {
     UNUserNotificationCenter.current().setNotificationCategories([remind, tryOne, nearby, week])
   }
 
-  /// Whether alerts may be shown, asking the first time.
   static func authorize() async -> Bool {
     let center = UNUserNotificationCenter.current()
     switch await center.notificationSettings().authorizationStatus {
@@ -65,7 +55,6 @@ enum LocalAlerts {
     }
   }
 
-  /// Whether alerts may be shown, without asking.
   static func allowed() async -> Bool {
     switch await UNUserNotificationCenter.current().notificationSettings().authorizationStatus {
     case .authorized, .provisional, .ephemeral: true
@@ -73,7 +62,6 @@ enum LocalAlerts {
     }
   }
 
-  /// Replaces every pending request of the kind with these.
   static func replace(_ kind: Kind, with requests: [UNNotificationRequest]) async {
     let center = UNUserNotificationCenter.current()
     let pending = await center.pendingNotificationRequests().map(\.identifier)
@@ -81,7 +69,6 @@ enum LocalAlerts {
     for request in requests { try? await center.add(request) }
   }
 
-  /// One request at a time, firing at `date` in the phone's time zone.
   static func request(_ kind: Kind, id: String, at date: Date, content: UNMutableNotificationContent)
     -> UNNotificationRequest
   {
@@ -103,8 +90,6 @@ enum LocalAlerts {
     return content
   }
 
-  /// Every request and shown notification about a save, of any kind: the
-  /// save was deleted, and its title is in them.
   static func remove(item id: UUID) async {
     let center = UNUserNotificationCenter.current()
     let about = { (content: UNNotificationContent) in content.userInfo[itemKey] as? String == id.lower }
@@ -114,8 +99,6 @@ enum LocalAlerts {
     center.removeDeliveredNotifications(withIdentifiers: shown)
   }
 
-  /// Everything scheduled or shown for the account, at sign-out: titles of
-  /// its saves are in them.
   static func removeAll() {
     let center = UNUserNotificationCenter.current()
     center.removeAllPendingNotificationRequests()

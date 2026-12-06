@@ -3,36 +3,22 @@ import Testing
 
 @testable import MemoryDump
 
-/// The server, the account and the disk, as AskModel sees them through
-/// `AskBackend`: what it was sent, and what it gets back.
 private final class FakeServer {
   var user: UUID? = UUID()
-  /// The chats the server has.
   var chats: [UUID: Chat] = [:]
-  /// Every save tried, taken or not; every chat fetched; every delete tried.
   var puts: [Chat] = []
   var gets: [UUID] = []
   var deletes: [UUID] = []
-  /// No request gets through.
   var isDown = false
   /// The next saves fail with these, in order.
   var failures: [Error] = []
-  /// The next lists fail with these, in order.
   var listFailures: [Error] = []
-  /// Run while a save is on its way, before the server answers it.
   var duringSave: (() -> Void)?
-  /// Reads get no answer, and saves none, until these are false again: the
-  /// phone has a network and the server isn't there.
   var isSilent = false
   var savesWait = false
-  /// History's list as the phone has it saved; nil when it has none.
   var savedList: [ChatSummary]? = []
-  /// How often History's list was asked for.
   var lists = 0
-  /// A save built on another version than the server's is refused, as the
-  /// real server refuses it.
   var checksVersions = false
-  /// The wiki pages the server has, and the phone's saved copy of them.
   var wiki: [TopicPageSummary] = []
   var savedWiki: [TopicPageSummary]?
   let saves = SavedResponses(
@@ -40,7 +26,6 @@ private final class FakeServer {
 
   private var unreachable: Error { URLError(.notConnectedToInternet) }
 
-  /// A read's wait for the server, and what it gets when the server is down.
   private func reached() async throws {
     while isSilent { try? await Task.sleep(for: .milliseconds(1)) }
     if isDown { throw unreachable }
@@ -52,7 +37,6 @@ private final class FakeServer {
       version: chat.version ?? 0)
   }
 
-  /// A chat the server has, at this version, with its copy on the phone.
   func has(_ chat: Chat, version: Int, copyOnPhone: Bool = true) {
     var saved = chat
     saved.version = version
@@ -82,7 +66,6 @@ private final class FakeServer {
       },
       chat: { id in
         self.gets.append(id)
-        // The chat as it is when asked for: a slow answer is an old one.
         let found = self.chats[id]
         try await self.reached()
         guard let chat = found else { throw APIError.http(404, "Chat not found") }
@@ -102,7 +85,6 @@ private final class FakeServer {
         var saved = chat
         saved.version = (self.chats[chat.id]?.version ?? 0) + 1
         self.chats[chat.id] = saved
-        // As APIClient.saveChat does, and not for an account that left meanwhile.
         if let user, self.user == user { self.saves.keep(saved, as: self.summary(saved), user: user) }
         return self.summary(saved)
       },
@@ -131,8 +113,6 @@ private final class FakeServer {
   }
 }
 
-/// What AskModel does with a chat whose save failed, and when it reads a
-/// chat from the phone instead of the server.
 @Suite struct AskModelTests {
   private let server = FakeServer()
 
@@ -142,7 +122,6 @@ private final class FakeServer {
       createdAt: .now, updatedAt: .now, version: version)
   }
 
-  /// Chats whose save failed before the app last quit.
   private func held(_ chats: Chat...) throws {
     server.saves.keepUnsaved(Dictionary(uniqueKeysWithValues: chats.map { ($0.id, $0) }), user: try #require(server.user))
   }
@@ -151,29 +130,22 @@ private final class FakeServer {
     server.saves.unsavedChats(user: try #require(server.user))
   }
 
-  /// Waits for what the model has under way: its answer, then every save queued.
   private func settled(_ model: AskModel, puts: Int = 0) async {
     for _ in 0..<2000 where server.puts.count < puts || model.isStreaming {
       try? await Task.sleep(for: .milliseconds(1))
     }
-    // `open` waits for the queued saves; this chat isn't anywhere, so nothing else happens.
     for _ in 0..<3 { try? await model.open(UUID()) }
     server.gets.removeAll { server.chats[$0] == nil }
   }
 
-  /// Waits, a second at most, for something under way to get there.
   private func until(_ there: () -> Bool) async {
     for _ in 0..<1000 where !there() { try? await Task.sleep(for: .milliseconds(1)) }
   }
 
-  /// A tap on the chat in History: it opens whenever `open` gets to it, and
-  /// this waits a second at most for it to show.
   private func tap(_ model: AskModel, _ id: UUID) async {
     Task { try? await model.open(id) }
     await until { model.chatId == id }
   }
-
-  // MARK: Chats whose save failed
 
   @Test func heldChatsAreListedAndOpenWithNoServer() async throws {
     let a = chat(["Why?", "And then?"])
@@ -189,7 +161,6 @@ private final class FakeServer {
     #expect(try heldNow().keys.contains(a.id))
   }
 
-  /// A phone that never got History's list still has these to show.
   @Test func heldChatsAreListedWithNoListSaved() async throws {
     let a = chat()
     try held(a)
@@ -202,7 +173,6 @@ private final class FakeServer {
     #expect(model.historyError == nil)
   }
 
-  /// The save is still on its way when History opens, and fails with the list.
   @Test func aChatWhoseSaveFailsWhileHistoryLoadsIsListedWithNoListSaved() async throws {
     server.savedList = nil
     server.isDown = true
@@ -232,8 +202,6 @@ private final class FakeServer {
     #expect(try heldNow().isEmpty)
   }
 
-  /// One still failing isn't queued again behind itself, which would make
-  /// everything after it wait out a timeout per try.
   @Test func aHeldChatThatStillFailsIsTriedOncePerTurn() async throws {
     let a = chat()
     try held(a)
@@ -244,14 +212,11 @@ private final class FakeServer {
     await settled(model, puts: 1)
     #expect(server.puts.count == 1)
     #expect(try heldNow().keys.contains(a.id))
-    // Its turn is over, so it can be tried again.
     model.sendUnsaved()
     await settled(model, puts: 2)
     #expect(server.puts.count == 2)
   }
 
-  /// The question's save fails, then the chat is sent again from the held
-  /// ones: with what is held by then, not what was held when it was queued.
   @Test func aHeldChatIsSentWithItsLatestTurns() async throws {
     let a = chat(["First?"])
     try held(a)
@@ -279,7 +244,6 @@ private final class FakeServer {
     #expect(try heldNow().isEmpty)
   }
 
-  /// Another account signs in while a save is on its way.
   @Test func theHeldChatsStayOutOfAnotherAccount() async throws {
     let (x, y) = (chat(["X?"]), chat(["Y?"]))
     try held(x, y)
@@ -301,13 +265,10 @@ private final class FakeServer {
 
     await model.delete(never.id)
     #expect(try Set(heldNow().keys) == [once.id])
-    // The server has this one, so only the server can delete it.
     await model.delete(once.id)
     #expect(try Set(heldNow().keys) == [once.id])
     #expect(server.deletes == [never.id, once.id])
   }
-
-  // MARK: Opening from the phone's copy
 
   @Test func opensTheCopyAtTheVersionTheServerLists() async throws {
     let a = chat()
@@ -335,7 +296,6 @@ private final class FakeServer {
     #expect(model.turns.count == 2)
   }
 
-  /// The copy is only as good as the list it is checked against.
   @Test func fetchesUntilTheServerHasListedTheChats() async throws {
     let a = chat()
     server.has(a, version: 4)
@@ -354,10 +314,6 @@ private final class FakeServer {
     #expect(server.gets == [a.id, a.id])
   }
 
-  // MARK: With the server out of reach
-
-  /// The phone has a network and the server doesn't answer: the copy shows
-  /// now, and the server is still asked.
   @Test func aSavedCopyOpensWhileTheServerIsSilent() async throws {
     let a = chat()
     server.has(a, version: 4)
@@ -373,8 +329,6 @@ private final class FakeServer {
     await settled(model)
   }
 
-  /// The copy on the phone is written once the server takes a save, so a
-  /// chat whose save is still on its way is ahead of it.
   @Test func aChatWhoseSaveIsOnItsWayReopensWithItsLastQuestion() async throws {
     let (a, b) = (chat(["First?"]), chat(["Other?"]))
     server.has(a, version: 1)
@@ -398,9 +352,6 @@ private final class FakeServer {
     #expect(server.chats[a.id]?.turns.map(\.question) == ["First?", "Second?"])
   }
 
-  /// What the server says about the copy arrives after a question was asked
-  /// in it: the question stays, the server's turns come in under it, and the
-  /// chat is saved again with both.
   @Test func aLateAnswerKeepsTheQuestionAskedSinceOverTheServersTurns() async throws {
     var a = chat(["Old?"])
     server.has(a, version: 4)
@@ -415,21 +366,16 @@ private final class FakeServer {
     model.submit("Mine?")
     await until { !model.isStreaming }
     server.isSilent = false
-    // The question's save goes only after the server has answered about the copy.
     await until { server.puts.count == 1 }
     #expect(server.gets == [a.id])
     #expect(model.turns.map(\.question) == ["Old?", "From the other phone?", "Mine?"])
 
     server.savesWait = false
-    // Each of the question's two saves is refused once, then merged and taken.
     await settled(model, puts: 4)
     #expect(model.turns.map(\.question) == ["Old?", "From the other phone?", "Mine?"])
     #expect(server.chats[a.id]?.turns.map(\.question) == ["Old?", "From the other phone?", "Mine?"])
   }
 
-  /// The copy has a turn as it was before another phone tried it again and
-  /// got its answer. A question asked before the server says so must not
-  /// write the old turn back over that answer.
   @Test func aQuestionAskedBeforeTheServerAnswersKeepsAnotherPhonesAnswer() async throws {
     let old = ChatTurn(id: UUID(), question: "Old?", status: .failed(title: "No answer", detail: ""))
     var a = Chat(id: UUID(), turns: [old], createdAt: .now, updatedAt: .now)
@@ -450,8 +396,6 @@ private final class FakeServer {
     #expect(server.chats[a.id]?.turns.map(\.answer) == ["Answered on the other phone", "An answer"])
   }
 
-  /// The same, and the chat is left before the server says anything about
-  /// it: its saves still go, and still must not write the old turn back.
   @Test func aQuestionAskedInAChatThenLeftKeepsAnotherPhonesAnswer() async throws {
     let old = ChatTurn(id: UUID(), question: "Old?", status: .failed(title: "No answer", detail: ""))
     var a = Chat(id: UUID(), turns: [old], createdAt: .now, updatedAt: .now)
@@ -472,8 +416,6 @@ private final class FakeServer {
     #expect(server.chats[a.id]?.turns.map(\.answer) == ["Answered on the other phone", "An answer"])
   }
 
-  /// A chat left and opened again is asked about again: the answer still on
-  /// its way for the first opening is older than the copy now showing.
   @Test func anAnswerForAnEarlierOpeningIsDropped() async throws {
     var a = chat(["First?"])
     server.has(a, version: 4)
@@ -484,7 +426,6 @@ private final class FakeServer {
     await tap(model, a.id)
     await until { server.gets == [a.id] }
 
-    // Another phone saves again, and this one's sync keeps that copy.
     a.turns.append(ChatTurn(id: UUID(), question: "Third?", answer: "Yes", status: .done))
     server.has(a, version: 6)
     model.newChat()
@@ -512,13 +453,10 @@ private final class FakeServer {
     #expect(model.chatId == nil)
     #expect(model.notice == "This chat was deleted on another device.")
     #expect(model.history?.isEmpty == true)
-    // The list on the phone still names it, so the server's is asked for again.
     #expect(server.lists == 2)
     #expect(await server.backend.savedChat(a.id) == nil)
   }
 
-  /// Asked something before the server said it was gone: the question isn't
-  /// lost, and its save makes the chat again.
   @Test func aChatDeletedOnAnotherDeviceStaysOnceItIsAskedSomething() async throws {
     let a = chat(["Old?"])
     server.has(a, version: 4)
@@ -536,8 +474,6 @@ private final class FakeServer {
     #expect(server.chats[a.id]?.turns.map(\.question) == ["Old?", "Mine?"])
   }
 
-  // MARK: Suggested questions
-
   @Test func suggestionsComeFromThePhoneWhileTheServerIsSilent() async {
     server.savedWiki = [
       TopicPageSummary(
@@ -551,7 +487,6 @@ private final class FakeServer {
     await until { model.suggestions.count > 1 }
     #expect(model.suggestions.first == "What do I know about Sourdough?")
 
-    // The server turns out to be down: what the phone had stays.
     server.isDown = true
     server.isSilent = false
     await loading.value

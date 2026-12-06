@@ -7,9 +7,7 @@ import SwiftUI
 enum PlaceLocator {
   enum Answer {
     case found(CLLocationCoordinate2D)
-    /// MapKit knows no such place; asking again won't find it.
     case unknown
-    /// No answer now (offline, or too many searches): try another time.
     case later
   }
 
@@ -25,7 +23,6 @@ enum PlaceLocator {
     ((try? Data(contentsOf: file)) ?? (try? Data(contentsOf: oldFile)))
     .flatMap { try? JSONDecoder().decode([String: [Double]].self, from: $0) } ?? [:]
 
-  /// How long an answer is kept before MapKit is asked again.
   static let keep: TimeInterval = 30 * 24 * 3600
 
   static func remembered(_ query: String, now: Date = .now) -> Answer? {
@@ -35,7 +32,6 @@ enum PlaceLocator {
     return spot.count == 3 ? .found(.init(latitude: spot[0], longitude: spot[1])) : .unknown
   }
 
-  /// Bumped by `forget`, so a search that was under way then isn't remembered.
   private static var generation = 0
 
   static func locate(_ query: String) async -> Answer {
@@ -55,8 +51,6 @@ enum PlaceLocator {
     }
   }
 
-  /// Drops every remembered place, on disk and here: the queries are the
-  /// names and addresses of what the account saved. At sign-out.
   static func forget() {
     generation += 1
     known = [:]
@@ -86,7 +80,6 @@ final class PlacesModel {
   private(set) var places: [SavedPlace]?
   private(set) var pins: [Pin] = []
   private(set) var error: Error?
-  /// Still asking MapKit where the places are.
   private(set) var locating = false
 
   /// MapKit takes about 50 searches a minute and then refuses for about a
@@ -95,8 +88,6 @@ final class PlacesModel {
   private static let pause = Duration.seconds(20)
   private static let pauses = 4
 
-  /// The saved copy first, then the server's list, then the search for the
-  /// places not yet located: the fresh list never waits on MapKit.
   func load() async {
     if places == nil, let saved = try? await APIClient.saved.places() { show(saved) }
     do {
@@ -108,7 +99,6 @@ final class PlacesModel {
     await locate()
   }
 
-  /// The places already located go on the map at once.
   private func show(_ list: [SavedPlace]) {
     places = list
     pins = list.compactMap { place in
@@ -116,8 +106,6 @@ final class PlacesModel {
     }
   }
 
-  /// Asks MapKit where each place without a pin is, one after another. Two
-  /// saves naming one place share the answer.
   private func locate() async {
     locating = true
     defer { locating = false }
@@ -134,7 +122,6 @@ final class PlacesModel {
           pausesLeft = Self.pauses
           break search
         case .later:
-          // Throttled or offline: wait and ask for the same place again.
           guard pausesLeft > 0 else { return }
           pausesLeft -= 1
           try? await Task.sleep(for: Self.pause)
@@ -144,9 +131,7 @@ final class PlacesModel {
   }
 }
 
-/// Every place the saved items name, as pins. Tapping one shows its save.
 struct PlacesMapView: View {
-  /// Opens a saved item, once the map has closed.
   let open: (UUID) -> Void
   @Environment(\.dismiss) private var dismiss
   @Environment(\.openURL) private var openURL
@@ -190,7 +175,6 @@ struct PlacesMapView: View {
       nearby.askWhileUsing()
       await nearby.follow()
     }
-    // The places just located may be nearer than the ones watched.
     .onChange(of: model.locating) { _, locating in
       if !locating { Task { await nearby.refresh() } }
     }
@@ -204,7 +188,6 @@ struct PlacesMapView: View {
     }
   }
 
-  /// The undone places nearest the phone, while its location is known.
   private var nearest: [(pin: PlacesModel.Pin, meters: CLLocationDistance)] {
     guard let here = nearby.here else { return [] }
     return model.pins.filter { !$0.place.done }
@@ -214,7 +197,6 @@ struct PlacesMapView: View {
       .map { (pin: $0.0, meters: $0.1) }
   }
 
-  /// "Near you" and the switch for the alerts, under the map.
   private var nearYou: some View {
     VStack(alignment: .leading, spacing: 10) {
       if !nearest.isEmpty {
@@ -283,9 +265,6 @@ struct PlacesMapView: View {
     }
   }
 
-  /// Shows every pin there is so far, with room around the outermost ones;
-  /// a single pin gets its neighbourhood. Not once the reader has moved the
-  /// map or selected a pin: it is theirs to move by then.
   private func fit() {
     guard selected == nil, !position.positionedByUser, let first = model.pins.first else { return }
     let point = { (pin: PlacesModel.Pin) in MKMapRect(origin: MKMapPoint(pin.coordinate), size: MKMapSize()) }
@@ -294,8 +273,6 @@ struct PlacesMapView: View {
     withAnimation { position = .rect(all.insetBy(dx: -margin, dy: -margin)) }
   }
 
-  /// How many of the places are on the map, while MapKit is still looking
-  /// and when it couldn't find some.
   private var progress: String? {
     guard let places = model.places else { return nil }
     if model.locating { return "Finding \(Format.plural(places.count, "place"))…" }
@@ -315,7 +292,6 @@ struct PlacesMapView: View {
     .safeAreaInset(edge: .bottom) {
       if let pin = model.pins.first(where: { $0.id == selected }) { card(pin.place) } else { nearYou }
     }
-    // On the map, under the bar: a bar's subtitle is lost against the map.
     .overlay(alignment: .top) {
       if let progress {
         Text(progress)
@@ -327,11 +303,9 @@ struct PlacesMapView: View {
           .padding(.top, 8)
       }
     }
-    // The pins arrive one by one as MapKit finds them.
     .onChange(of: model.pins.count, initial: true) { fit() }
   }
 
-  /// The selected pin: its place, the save it came from, and where to go next.
   private func card(_ place: SavedPlace) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       VStack(alignment: .leading, spacing: 3) {

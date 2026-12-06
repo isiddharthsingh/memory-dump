@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// Settings › Models & usage: what this month has cost, whose models do the
-/// work (Memory Dump's, or a provider the user saved their own API key for),
-/// which of that provider's models, and a limit on what the key may spend.
-/// `settings` is Settings' copy, so its row says what changed here.
 struct AISettingsView: View {
   @Binding var settings: AISettings?
   @State private var loadError: String?
@@ -16,7 +12,6 @@ struct AISettingsView: View {
   @State private var checking = false
   @State private var keyError: String?
   @State private var confirmRemove = false
-  /// The toggle, which can be on before an amount is set.
   @State private var limitOn = false
   @State private var limitText = ""
   @FocusState private var limitFocused: Bool
@@ -28,7 +23,6 @@ struct AISettingsView: View {
 
   private static let defaultRegion = "us-east-1"
 
-  /// The provider the menu shows: the one waiting for a key, or the one in use.
   private var shown: AISettings.Provider? {
     settings?.providers.first { $0.id == pending ?? settings?.provider }
   }
@@ -92,8 +86,6 @@ struct AISettingsView: View {
     .scrollDismissesKeyboard(.interactively)
   }
 
-  // MARK: This month
-
   private func usageSection(_ usage: AISettings.Usage) -> some View {
     Section {
       VStack(alignment: .leading, spacing: 10) {
@@ -144,7 +136,6 @@ struct AISettingsView: View {
   }
 
   @ViewBuilder private func keyForm(_ provider: AISettings.Provider) -> some View {
-    // No content type: as a password, iOS would offer to save it.
     SecureField(provider.placeholder, text: $key)
       .textInputAutocapitalization(.never)
       .autocorrectionDisabled()
@@ -170,8 +161,6 @@ struct AISettingsView: View {
     }
     return lines.joined(separator: " ")
   }
-
-  // MARK: Models
 
   private func modelsSection(_ provider: AISettings.Provider) -> some View {
     Section("Models") {
@@ -259,7 +248,6 @@ struct AISettingsView: View {
     guard let settings, id != pending ?? settings.provider else { return }
     Haptics.selection()
     clearKeyForm()
-    // One with no key waits for it in the form.
     if let id, settings.providers.first(where: { $0.id == id })?.key == nil {
       pending = id
       return
@@ -278,9 +266,6 @@ struct AISettingsView: View {
     replacing = false
   }
 
-  /// The server checks the key with the provider before it keeps it, and
-  /// then uses that provider. What it says about a key it refuses goes under
-  /// the field.
   private func saveKey(_ provider: AISettings.Provider) async {
     checking = true
     keyError = nil
@@ -317,7 +302,6 @@ struct AISettingsView: View {
     }
   }
 
-  /// Turning it on only shows the amount field; turning it off removes the limit.
   private func toggleLimit(_ on: Bool) {
     limitOn = on
     guard !on, var next = settings, next.own.limit != nil else { return }
@@ -335,29 +319,20 @@ struct AISettingsView: View {
   }
 }
 
-// MARK: What the screen says
-
 extension AISettings {
-  /// The provider whose saved key is in use; nil on Memory Dump's own models.
   var inUse: Provider? { providers.first { $0.id == provider } }
 
-  /// The free amount for the month; nil when this account has no cap.
   private var freeLimit: Double? { admin ? nil : free.limit }
 
-  /// The value on Settings' row: "$0.42 of $3 free", "No limit", or "Your
-  /// OpenAI key".
   var summary: String {
     if let inUse { return "Your \(inUse.name) key" }
     guard let limit = freeLimit else { return "No limit" }
     return "\(Format.money(min(free.spent, limit))) of \(Format.money(limit, short: true)) free"
   }
 
-  /// What "This month" shows.
   struct Usage: Equatable {
     var text: String
-    /// How full the bar is, 0 to 1; nil when there's no limit to fill.
     var fraction: Double?
-    /// The limit is reached, so nothing more is spent until the month ends.
     var isUsedUp = false
     var footer = ""
   }
@@ -395,8 +370,7 @@ extension AISettings {
     return usage
   }
 
-  /// What was typed for a limit, as dollars; nil unless it's an amount over
-  /// zero. A decimal pad types a comma in some regions.
+  /// A decimal pad types a comma in some regions.
   static func amount(_ text: String) -> Double? {
     let typed = text.trimmingCharacters(in: .whitespaces).replacing(",", with: ".")
     guard let amount = Double(typed), amount.isFinite, amount > 0 else { return nil }
@@ -405,7 +379,6 @@ extension AISettings {
 }
 
 extension AISettings {
-  /// What a provider's models are chosen for, in the order the screen lists them.
   enum Job: CaseIterable, Identifiable {
     case analysis, synthesis, ask
 
@@ -441,8 +414,6 @@ extension AISettings.Provider.Chosen {
 }
 
 extension AISettings.Provider {
-  /// The menu for one job: the provider's models, and the model in use when
-  /// the list no longer has it, so the menu always shows what's chosen.
   func options(including chosen: String) -> [Model] {
     models.contains { $0.id == chosen } ? models : models + [Model(id: chosen, name: chosen)]
   }

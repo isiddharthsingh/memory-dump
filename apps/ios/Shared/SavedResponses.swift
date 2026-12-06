@@ -1,11 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// The last body each GET returned, kept on disk per account, so a screen can
-/// show it at once and fall back to it when the server can't be reached (see
-/// APIClient). Lives in Application Support, which the system doesn't purge,
-/// and stays out of backups because the server has all of it. A body the
-/// server sent an ETag with keeps it beside it, for If-None-Match.
 struct SavedResponses {
   static let shared = SavedResponses(
     root: URL.applicationSupportDirectory.appending(path: "Offline", directoryHint: .isDirectory))
@@ -41,7 +36,6 @@ struct SavedResponses {
     try? FileManager.default.removeItem(at: file(key, user, extension: "etag"))
   }
 
-  /// Every account's copies, for sign-out.
   func clear() {
     try? FileManager.default.removeItem(at: root)
   }

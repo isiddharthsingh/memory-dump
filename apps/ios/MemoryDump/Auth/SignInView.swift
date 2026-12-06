@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Sign in or create an account. The server is the one the app was built for.
 struct SignInView: View {
   @Environment(AppModel.self) private var app
   @State private var creating = false
@@ -13,7 +12,6 @@ struct SignInView: View {
   @State private var error: String?
 
   private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
-  /// A name is needed to create an account; a phone number isn't.
   private var canSubmit: Bool {
     guard !email.isEmpty, !password.isEmpty else { return false }
     return !creating || !trimmedName.isEmpty
@@ -22,8 +20,6 @@ struct SignInView: View {
   var body: some View {
     ScrollViewReader { proxy in
       form
-        // The notice pushes the button down, under the keyboard on the longer
-        // form, and the phone pad has no key that puts it away.
         .onChange(of: error) {
           if error != nil { withAnimation { proxy.scrollTo(Self.submitButton, anchor: .bottom) } }
         }
@@ -110,8 +106,6 @@ struct SignInView: View {
     .background(Palette.bg)
   }
 
-  /// "By creating an account, you agree to the Terms of Use and Privacy
-  /// Policy.", each a link the system opens.
   private var agreement: AttributedString {
     var terms = AttributedString("Terms of Use")
     terms.link = PublicPage.terms
@@ -142,7 +136,6 @@ struct SignInView: View {
     defer { busy = false }
     do {
       if creating {
-        // The phone is optional, but one that's typed must read as a number.
         var number: String?
         if !DialCode.digits(phone).isEmpty {
           number = country.number(phone)

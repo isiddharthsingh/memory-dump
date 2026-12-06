@@ -24,7 +24,6 @@ import Testing
     #expect(item.details?.steps == nil)
   }
 
-  /// A server from before kinds, and an item it hasn't classified yet.
   @Test func anItemWithoutAKindStillDecodes() throws {
     for tail in ["}", #", "kind": null, "done_at": null, "details": null}"#] {
       let item = try JSONDecoder.api.decode(ItemDetail.self, from: Data((Self.item + tail).utf8))
@@ -74,7 +73,6 @@ import Testing
         """#
     let decoded = try JSONDecoder.api.decode(TopicPageDetail.self, from: Data(corrected.utf8))
     #expect(decoded.corrections?.map(\.text) == ["It closed in 2025."])
-    // None yet, or a server from before corrections.
     for tail in ["}", #", "corrections": null}"#] {
       let plain = try JSONDecoder.api.decode(TopicPageDetail.self, from: Data((page + tail).utf8))
       #expect(plain.corrections == nil)
@@ -88,7 +86,6 @@ import Testing
     let lines = [
       "event: step", #"data: {"text": "Listing your places"}"#,
       "event: token", #"data: {"text": "Two places."}"#,
-      // A step that can't be read is only a missing status line.
       "event: step", #"data: {"words": 1}"#,
     ]
     let events = try lines.compactMap { try parser.feed($0) }

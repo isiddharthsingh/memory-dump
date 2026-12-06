@@ -1,7 +1,5 @@
 import SwiftUI
 
-/// Says what a wiki page gets wrong. The server keeps it with the page and
-/// rewrites the page to agree.
 struct CorrectionEditor: View {
   let title: String
   let send: (String) async throws -> Void

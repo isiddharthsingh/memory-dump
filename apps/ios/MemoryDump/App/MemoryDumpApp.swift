@@ -29,7 +29,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     UNUserNotificationCenter.current().delegate = self
     LocalAlerts.registerCategories()
     Theme.styleNavigationBars()
-    // Not before the account agrees to AI processing (AppModel.keep asks then).
     if app.session?.user.aiConsentAt != nil { Task { await app.registerForPush() } }
     // iOS starts the app in the background when a watched place is reached;
     // the watch has to be listening again for the event to arrive.
@@ -37,7 +36,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     return true
   }
 
-  // A tap on one of the phone's own notifications, or one of its buttons.
   // On the main actor, not nonisolated: Swift calls the system's completion
   // handler where this returns, and UIKit's handler aborts the app when it
   // runs off the main thread (`_performBlockAfterCATransactionCommitSynchronizes`).
@@ -58,7 +56,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     app.didReceivePushToken(deviceToken)
   }
 
-  // Show pushes while the app is open, as the Expo app did.
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification
   ) async -> UNNotificationPresentationOptions {
@@ -75,9 +72,6 @@ struct RootView: View {
       if app.session == nil {
         SignInView()
       } else {
-        // Nothing of the account's goes to the AI services before it agrees,
-        // but the library, export and account deletion don't need that, so
-        // consent is asked over the tabs rather than in their place.
         MainTabs()
           .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
             ConsentView()
@@ -134,7 +128,6 @@ private struct MainTabs: View {
     }
     .tint(Palette.ink)
     .onChange(of: router.tab) { Haptics.selection() }
-    // Above the stacks, so pushed screens get it too.
     .environment(\.openURL, OpenURLAction { router.open($0) })
   }
 }
@@ -151,9 +144,6 @@ private struct RouteLinks: ViewModifier {
           case .week: WeekView()
           }
         }
-        // Each route is a screen of its own. Without this, `Router.show`
-        // swapping the stack's one save for another (a notification's) keeps
-        // the reader in that place, with the model it made for the first.
         .id(route)
       }
   }

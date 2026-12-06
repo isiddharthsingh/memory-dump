@@ -4,7 +4,6 @@ import Testing
 
 @testable import MemoryDump
 
-/// Copy from a reel: the parts a saved reel's text is split into.
 @Suite struct ReelTextTests {
   private static let reel = """
     Author: @devreels
@@ -35,7 +34,6 @@ import Testing
   }
 }
 
-/// Remind me: the quick choices and how a time reads.
 @Suite struct ReminderChoiceTests {
   private static var calendar: Calendar = {
     var c = Calendar(identifier: .gregorian)
@@ -48,7 +46,6 @@ import Testing
   }
 
   @Test func aWeekdayAfternoonOffersTonightTomorrowTheWeekendAndNextWeek() {
-    // Wednesday, December 2, 2026, 2 PM.
     let choices = ReminderChoice.presets(now: date(2026, 12, 2, 14), calendar: Self.calendar)
     #expect(choices.map(\.label) == ["Tonight", "Tomorrow morning", "This weekend", "Next week"])
     #expect(choices.map(\.date) == [date(2026, 12, 2, 20), date(2026, 12, 3, 9), date(2026, 12, 5, 10), date(2026, 12, 7, 9)])
@@ -62,22 +59,19 @@ import Testing
   @Test func onlyTheCurrentReminderIsClearedOrMoved() {
     let monday = date(2026, 12, 7, 9)
     #expect(Reminders.isCurrent(monday, monday))
-    // Moved to Friday since Monday's rang: Monday's tap leaves it alone.
     #expect(!Reminders.isCurrent(monday, date(2026, 12, 11, 9)))
-    // Cleared since, or a notification from before the time was carried.
     #expect(!Reminders.isCurrent(monday, nil))
     #expect(!Reminders.isCurrent(nil, monday))
   }
 }
 
-/// Try One: which how-to each day brings.
 @Suite struct TryOnePlanTests {
   private static var calendar: Calendar = {
     var c = Calendar(identifier: .gregorian)
     c.timeZone = TimeZone(identifier: "UTC")!
     return c
   }()
-  private let now = Date(timeIntervalSinceReferenceDate: 820_000_000)  // a day at 00:00 + offset
+  private let now = Date(timeIntervalSinceReferenceDate: 820_000_000)
 
   @Test func eachDayBringsADifferentSave() {
     let plan = TryOne.plan(
@@ -100,7 +94,6 @@ import Testing
     let kept = TryOne.plan(
       ["a", "b", "c"], from: now, minutes: 600, skipped: [], pinned: [:], kept: [today: "c"], calendar: Self.calendar)
     #expect(kept.first?.item == "c")
-    // "Tomorrow" on today's pick: not today, but tomorrow.
     let snoozed = TryOne.plan(
       ["a", "b", "c"], from: now, minutes: 600, skipped: [], pinned: [tomorrow: "c"], kept: [today: "c"],
       calendar: Self.calendar)
@@ -114,7 +107,6 @@ import Testing
   }
 }
 
-/// Nearby: which places are watched, and when one may alert.
 @Suite struct NearbyPlannerTests {
   private func spot(_ id: String, _ lat: Double, done: Bool = false, address: Bool = true) -> NearbyPlanner.Spot {
     NearbyPlanner.Spot(id: id, latitude: lat, longitude: 0, done: done, hasAddress: address)
@@ -143,23 +135,16 @@ import Testing
   }
 }
 
-/// This Week: when the weekly alert comes, and the page's shape.
 @Suite struct WeekTests {
   @Test func theAlertComesAfterThePageIsWrittenAtAWakingHour() {
-    // Saturday, November 28, 2026 at noon UTC: the coming Sunday is the 29th.
     func fire(_ zone: String, now: Date = Date(timeIntervalSince1970: 1_795_867_200)) -> DateComponents {
       WeekAlert.fireTime(timeZone: TimeZone(identifier: zone)!, now: now)
     }
-    // Written Sunday 17:00 UTC.
     #expect(fire("Europe/London").weekday == 1 && fire("Europe/London").hour == 17)
     #expect(fire("America/New_York").weekday == 1 && fire("America/New_York").hour == 12)
     #expect(fire("America/Los_Angeles").weekday == 1 && fire("America/Los_Angeles").hour == 9)
-    // 22:30 in India: the next morning instead.
     #expect(fire("Asia/Kolkata").weekday == 2 && fire("Asia/Kolkata").hour == 9)
-    // 06:00 Monday in Auckland (UTC+13 in December): 9 AM that day.
     #expect(fire("Pacific/Auckland").weekday == 2 && fire("Pacific/Auckland").hour == 9)
-    // In summer time it is still 17:00 UTC, not an hour earlier as the
-    // server starts writing: Wednesday, July 1, 2026, the coming Sunday the 5th.
     let july = Date(timeIntervalSince1970: 1_782_907_200)
     #expect(fire("Europe/London", now: july).hour == 18)
     #expect(fire("America/New_York", now: july).hour == 13)
@@ -187,7 +172,6 @@ import Testing
   }
 }
 
-/// Smart Lists: what the editor sends and how a list reads.
 @Suite struct SmartListTests {
   @Test func decodesAList() throws {
     let json = #"""

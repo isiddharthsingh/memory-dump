@@ -1,11 +1,6 @@
 import SwiftUI
 
-/// Asks the account to agree to its content going to the AI services before
-/// anything of it is sent to one (App Review guideline 5.1.2(i)). A sheet over
-/// the tabs (`AppModel.asksForConsent`, or from Settings › Privacy) while the
-/// session's user has no `aiConsentAt`; agreeing keeps the user the server
-/// answers with and closes it. Not Now leaves the app usable without AI:
-/// saving and asking wait until the account agrees.
+/// App Review guideline 5.1.2(i): consent before anything goes to an AI service.
 struct ConsentView: View {
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
@@ -75,7 +70,6 @@ struct ConsentView: View {
       .frame(maxWidth: .infinity, alignment: .leading)
     }
     .background(Palette.bg)
-    // The choice stays in reach however long the text runs.
     .safeAreaInset(edge: .bottom) { actions }
   }
 
@@ -140,7 +134,6 @@ struct ConsentView: View {
     error = nil
     defer { agreeing = false }
     do {
-      // The server's answer carries the consent; keeping it sends the queue.
       try await app.setAIConsent(true)
       Haptics.success()
       dismiss()

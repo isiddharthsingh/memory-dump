@@ -4,7 +4,6 @@ import SwiftUI
 /// "you@example.com" and URLs into blue links. A String is shown as it is.
 func verbatim(_ s: String) -> String { s }
 
-/// Thumbnail when there is one, otherwise a quiet tile that names the source.
 struct SourceThumb: View {
   let source: String
   let url: String?
@@ -47,8 +46,6 @@ struct SourceThumb: View {
   }
 }
 
-/// A source's color, covered by its thumbnail once that loads. Takes the size
-/// it is given and crops the image to it.
 struct ThumbnailFill: View {
   let url: String?
   let fallback: Color
@@ -64,10 +61,6 @@ struct ThumbnailFill: View {
   }
 }
 
-/// AsyncImage that keeps what it downloads on disk and shows it from there,
-/// so thumbnails still show with no connection. Fills and crops like
-/// `.resizable().scaledToFill()`. `url` is a `thumbnail_url`: a picture on the
-/// web, or a path on our server for one it keeps (an upload's).
 struct CachedImage<Placeholder: View>: View {
   let url: String
   @ViewBuilder let placeholder: Placeholder
@@ -93,7 +86,6 @@ enum ImageCache {
     memoryCapacity: 32 << 20, diskCapacity: 300 << 20,
     directory: URL.cachesDirectory.appending(path: "Thumbnails"))
 
-  /// A thumbnail doesn't change once saved, so a stored copy is always used.
   static let session: URLSession = {
     let config = URLSessionConfiguration.default
     config.urlCache = cache
@@ -101,7 +93,6 @@ enum ImageCache {
     return URLSession(configuration: config)
   }()
 
-  /// The picture at a `thumbnail_url`, from disk when it's there.
   static func data(_ thumbnailURL: String) async -> Data? {
     if isServers(thumbnailURL) { return await serverData(thumbnailURL) }
     guard let url = URL(string: thumbnailURL),
@@ -115,7 +106,6 @@ enum ImageCache {
     return data
   }
 
-  /// Drops a deleted item's thumbnail: an upload's is the user's own picture.
   static func forget(_ thumbnailURL: String?) {
     guard let thumbnailURL, let key = key(thumbnailURL) else { return }
     cache.removeCachedResponse(for: key)
@@ -199,8 +189,6 @@ struct ErrorNotice: View {
   }
 }
 
-/// A card-colored pill, ink when selected. `dot` marks a source or topic color;
-/// `symbol` puts an accent icon in front, for suggested questions.
 struct Chip: View {
   let label: String
   var count: Int?
@@ -255,7 +243,6 @@ struct Eyebrow: View {
   }
 }
 
-/// A topic's icon, in the topic's own color when the slug is known.
 struct WikiTile: View {
   var slug: String?
   var size: CGFloat = 40
@@ -270,7 +257,6 @@ struct WikiTile: View {
   }
 }
 
-/// Cards shrink a little under the finger.
 struct PressableCardStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
@@ -280,17 +266,11 @@ struct PressableCardStyle: ButtonStyle {
 }
 
 extension View {
-  /// For a row that scrolls sideways out to the screen's edges. Where a bar
-  /// sits at the screen's side (iPhone Duo) the row would run on under it: this
-  /// ends it at the bar, for the eye and for taps. It goes on the ScrollView
-  /// itself, before any negative padding.
   func endsAtSideBars() -> some View {
     clipped().contentShape(.rect)
   }
 }
 
-/// Columns of cards, each item going to the shortest column, so a wall of
-/// mixed heights stays level. `estimate` guesses a card's height before layout.
 struct Masonry<Item: Identifiable, Content: View>: View {
   let items: [Item]
   var columns = 2
@@ -314,7 +294,6 @@ struct Masonry<Item: Identifiable, Content: View>: View {
     var split = [[Item]](repeating: [], count: max(columns, 1))
     var heights = [CGFloat](repeating: 0, count: split.count)
     for item in items {
-      // min(by:) returns the first of equal heights, so ties go left.
       let c = heights.indices.min { heights[$0] < heights[$1] }!
       split[c].append(item)
       heights[c] += estimate(item)
@@ -342,7 +321,6 @@ struct LinkRow<Leading: View>: View {
   }
 }
 
-/// Wrapping row of views, for chips and tags.
 struct FlowLayout: Layout {
   var spacing: CGFloat = 8
 
@@ -361,7 +339,6 @@ struct FlowLayout: Layout {
     }
   }
 
-  /// Its natural size, or wrapped to the row when it's wider than the row.
   private func size(of view: LayoutSubview, in width: CGFloat) -> CGSize {
     let ideal = view.sizeThatFits(.unspecified)
     return ideal.width <= width ? ideal : view.sizeThatFits(ProposedViewSize(width: width, height: nil))

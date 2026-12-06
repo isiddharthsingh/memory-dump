@@ -1,16 +1,11 @@
 import SwiftUI
 import UserNotifications
 
-/// A time "Remind me" offers: tonight, tomorrow morning, the weekend, next
-/// week. The person can also pick any day and time.
 struct ReminderChoice: Identifiable, Hashable {
   let label: String
   let date: Date
   var id: String { label }
 
-  /// The quick choices from `now`, soonest first. Tonight only before 7 PM;
-  /// the weekend is the coming Saturday on a weekday, the next one at the
-  /// weekend; next week is a Monday that isn't tomorrow.
   static func presets(now: Date = .now, calendar: Calendar = .current) -> [ReminderChoice] {
     func at(_ day: Date, _ hour: Int) -> Date {
       calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day) ?? day
@@ -36,13 +31,11 @@ struct ReminderChoice: Identifiable, Hashable {
     return choices.sorted { $0.date < $1.date }
   }
 
-  /// The first day after `day` that is that weekday.
   private static func next(weekday: Int, after day: Date, calendar: Calendar) -> Date? {
     calendar.nextDate(
       after: day, matching: DateComponents(weekday: weekday), matchingPolicy: .nextTime)
   }
 
-  /// "Today at 8:00 PM", "Thursday at 9:00 AM", "Dec 14 at 9:00 AM".
   static func describe(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
     let time = date.formatted(date: .omitted, time: .shortened)
     if calendar.isDate(date, inSameDayAs: now) { return "Today at \(time)" }
@@ -54,12 +47,8 @@ struct ReminderChoice: Identifiable, Hashable {
     return "\(date.formatted(.dateTime.month(.abbreviated).day())) at \(time)"
   }
 
-  /// The card's tag: "Sat, 10 AM" within the week, "Dec 25, 9 AM" past it,
-  /// or "Due" once it has passed.
   static func short(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
     if date <= now { return "Due" }
-    // "10 AM" on a 12-hour clock; on a 24-hour one "10:00" stays whole, since
-    // a bare "10" reads as nothing.
     let full = date.formatted(.dateTime.hour(.defaultDigits(amPM: .abbreviated)).minute())
     let twelveHour = full.range(of: #"[AaPp]\.?[Mm]"#, options: .regularExpression) != nil
     let hour = twelveHour ? full.replacingOccurrences(of: ":00", with: "") : full
@@ -70,31 +59,20 @@ struct ReminderChoice: Identifiable, Hashable {
   }
 }
 
-/// The saves the person asked to be reminded of, from the server, and the
-/// local notifications that remind them: every device schedules its own from
-/// the same list, so a reminder set on one rings on all of them.
 @Observable
 final class Reminders {
   static let shared = Reminders()
 
-  /// Saves with a reminder, soonest first.
   private(set) var items: [ItemSummary] = []
 
   /// iOS keeps 64 pending notifications an app; the rest are other kinds'.
   private static let maxScheduled = 48
 
-  /// The sync under way: each waits for the one before, so an answer read
-  /// before a change (becoming active while a reminder is cleared) can't
-  /// schedule after it and bring the cleared reminder back.
   private var syncing: Task<Void, Never>?
-  /// Bumped at sign-out, so a sync under way then writes nothing.
   private var generation = 0
 
-  /// The userInfo key holding the time a reminder was set for, so a tap on
-  /// an old one doesn't clear or move a newer time.
   nonisolated static let atKey = "at"
 
-  /// Fetches the list and schedules what's still ahead.
   func sync() async {
     let previous = syncing
     let next = Task {
@@ -113,31 +91,25 @@ final class Reminders {
         try await APIClient.shared.listItems(limit: 200, before: before, reminder: true)
       })
     else { return }
-    // Signed out meanwhile: these are the last account's.
     guard started == generation else { return }
     items = all.sorted { ($0.remindAt ?? .distantFuture) < ($1.remindAt ?? .distantFuture) }
     await schedule(started)
   }
 
-  /// Whether a reminder's notification, set for `scheduled`, is still the
-  /// save's reminder, which is set for `now` (nil once cleared).
   nonisolated static func isCurrent(_ scheduled: Date?, _ now: Date?) -> Bool {
     guard let scheduled, let now else { return false }
     return abs(now.timeIntervalSince(scheduled)) < 1
   }
 
-  /// The time the item's reminder is set for now, as last synced.
   func time(of id: UUID) -> Date? {
     items.first { $0.id == id }?.remindAt
   }
 
-  /// A deleted save's reminder goes from the list and the phone at once.
   func forget(_ id: UUID) async {
     items.removeAll { $0.id == id }
     await LocalAlerts.remove(item: id)
   }
 
-  /// Sets or clears the item's reminder, then schedules again.
   @discardableResult
   func set(_ id: UUID, at date: Date?) async throws -> ItemDetail {
     let item = try await APIClient.shared.setReminder(id, at: date)
@@ -167,7 +139,6 @@ final class Reminders {
   }
 }
 
-/// What the reminder sheet is about.
 struct ReminderTarget: Identifiable, Hashable {
   let id: UUID
   let title: String
@@ -195,10 +166,8 @@ struct ReminderTarget: Identifiable, Hashable {
   }
 }
 
-/// Pick when to be reminded of a save: a quick choice or any day and time.
 struct ReminderSheet: View {
   let target: ReminderTarget
-  /// Called with the chosen time, or nil to clear the reminder.
   let choose: (Date?) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var choices = ReminderChoice.presets()

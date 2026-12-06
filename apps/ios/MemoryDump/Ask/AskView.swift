@@ -1,8 +1,5 @@
 import SwiftUI
 
-/// The Ask tab: the chat, with History in a drawer on its left. Swiping right
-/// anywhere on the chat pulls the drawer open with the finger, as does the
-/// History button; tapping or dragging the chat back closes it.
 struct AskTab: View {
   @Environment(Router.self) private var router
   @State private var model = AskModel()
@@ -20,9 +17,6 @@ struct AskTab: View {
   }
 }
 
-/// Whether History is open. The drag in progress stays in DrawerSlide, which
-/// tells the chat and the list whether the drawer shows through
-/// `historyShown`, so they redraw when it opens or closes, not every frame.
 @Observable
 final class HistoryDrawer {
   var isOpen = false
@@ -33,21 +27,16 @@ final class HistoryDrawer {
 }
 
 extension EnvironmentValues {
-  /// The History drawer shows, even partly: the tab bar and the keyboard make way.
   @Entry var historyShown = false
 }
 
-/// The chat and History side by side, moved by the finger.
 private struct DrawerSlide<Chat: View, History: View>: View {
   let drawer: HistoryDrawer
-  /// Off while a pushed screen is on top, so a right swipe there goes back.
   let canOpen: Bool
   @ViewBuilder let chat: Chat
   @ViewBuilder let history: History
 
-  /// How far a swipe has pulled the closed drawer out.
   @State private var opening: CGFloat = 0
-  /// How far a drag on the chat has pushed the open drawer back.
   @State private var closing: CGFloat = 0
   @State private var screenWidth: CGFloat = 0
 
@@ -96,12 +85,7 @@ private struct DrawerSlide<Chat: View, History: View>: View {
   }
 }
 
-/// A mostly horizontal pan one way. UIKit's pan rather than DragGesture, so
-/// the chat still scrolls vertically and a row of source cards keeps its own
-/// horizontal drag. Reports how far it moved, then where a flick would have
-/// carried it; a cancelled pan reports no movement.
 private struct DrawerPan: UIGestureRecognizerRepresentable {
-  /// 1 for rightward, which opens the drawer; -1 for leftward, which closes it.
   let direction: CGFloat
   let isEnabled: Bool
   let changed: (CGFloat) -> Void
@@ -142,9 +126,6 @@ private struct DrawerPan: UIGestureRecognizerRepresentable {
       return velocity.x * direction > abs(velocity.y)
     }
 
-    /// Drags in the question field stay with it, for moving the cursor and
-    /// dragging selection handles. Only while closed: open, the field sits
-    /// under the dimmed chat.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
       guard direction > 0 else { return true }
       var view = touch.view
@@ -155,7 +136,6 @@ private struct DrawerPan: UIGestureRecognizerRepresentable {
       return true
     }
 
-    /// A row that scrolls sideways gets the drag first.
     func gestureRecognizer(
       _ recognizer: UIGestureRecognizer, shouldRequireFailureOf other: UIGestureRecognizer
     ) -> Bool {
@@ -242,8 +222,6 @@ struct AskView: View {
       presenting: voice.problem
     ) { problem in
       if problem == .denied {
-        // Not through openURL: here that's the Router, which opens only web
-        // and mail links.
         Button("Open Settings") {
           if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         }
@@ -254,9 +232,6 @@ struct AskView: View {
     }
   }
 
-  /// "Ask about this" on the reader or a topic opens this tab with a drafted
-  /// question, in a new chat so it doesn't land in an unrelated one, about
-  /// that item or topic.
   private func takeDraft() {
     guard let draft = router.askDraft else { return }
     if !model.turns.isEmpty { model.newChat() }
@@ -272,7 +247,6 @@ struct AskView: View {
       Text("Ask your library").font(.display(32, .heavy, relativeTo: .title)).foregroundStyle(Palette.ink)
       Text("Answers come only from what you’ve saved, with numbered sources you can open.")
         .font(.body).foregroundStyle(Palette.ink2)
-      // Questions about the whole library; a chat about one thing has its own.
       if model.scope == nil {
         FlowLayout(spacing: 8) {
           ForEach(model.suggestions, id: \.self) { s in
@@ -285,8 +259,6 @@ struct AskView: View {
     .padding(.top, 24)
   }
 
-  /// What the chat is about, over the box; the x drops it, so the next
-  /// question searches the whole library.
   private func scopeChip(_ scope: AskScope) -> some View {
     let symbol: String
     let tint: Color
@@ -382,7 +354,6 @@ struct AskView: View {
 
 private struct AskTurnView: View {
   let turn: AskModel.Turn
-  /// What the answer is looking up before its text starts, when the server says.
   var step: String?
   let retry: () -> Void
   @Environment(Router.self) private var router
@@ -428,7 +399,6 @@ private struct AskTurnView: View {
             waiting(step.map { "\($0)…" } ?? "Searching your library…")
           } else {
             MarkdownView(LinkRewriter.answer(turn.answer, order: numbered.order), bodyFont: .body, lineSpacing: 5)
-            // It wrote something and then went back to look further.
             if let step { waiting("\(step)…") }
           }
         }
@@ -439,7 +409,6 @@ private struct AskTurnView: View {
     }
   }
 
-  /// What the answer is waiting on, beside a spinner.
   private func waiting(_ text: String) -> some View {
     HStack(spacing: 8) {
       ProgressView()
@@ -449,8 +418,6 @@ private struct AskTurnView: View {
 
   private static let tilts: [Double] = [-4, 2, -2, 3, -1]
 
-  /// A small card per source, tilted so the row reads as a fan. Wiki pages
-  /// take their topic's color; videos and posts look like their library cards.
   private func sourceCard(_ source: LinkRewriter.NumberedSource) -> some View {
     let c = source.citation
     let isWiki = c.kind == "topic_page"

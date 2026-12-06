@@ -1,8 +1,5 @@
 import Foundation
 
-/// What the Ask tab's chats need from outside it: the account, the server and
-/// the copies on the phone. The app's is `.live`; tests put a server of their
-/// own behind it.
 struct AskBackend {
   var user: () -> UUID?
   var ask: (String, [ChatTurn], AskScope?) -> AsyncThrowingStream<AskEvent, Error>
@@ -10,10 +7,8 @@ struct AskBackend {
   var chat: (UUID) async throws -> Chat
   var saveChat: (Chat) async throws -> ChatSummary
   var deleteChat: (UUID) async throws -> Void
-  /// The copies saved on the phone; nil when there is none.
   var savedChats: () async -> [ChatSummary]?
   var savedChat: (UUID) async -> Chat?
-  /// What the suggested questions are made from, and the phone's copies of them.
   var tags: () async throws -> [TagCount]
   var wiki: () async throws -> [TopicPageSummary]
   var savedTags: () async -> [TagCount]?
@@ -36,8 +31,6 @@ struct AskBackend {
     saves: .shared)
 }
 
-/// The Ask tab: the open chat, streamed answers, and History. Chats live on
-/// the server, so they follow the account to any device.
 @Observable
 final class AskModel {
   typealias Turn = ChatTurn
@@ -48,21 +41,14 @@ final class AskModel {
     self.backend = backend
   }
 
-  /// The open chat; nil is a new chat with no question yet.
   private(set) var chat: Chat?
-  /// Every saved chat, most recent first; nil until History first loads.
   private(set) var history: [ChatSummary]?
   private(set) var historyError: Error?
   var input = ""
-  /// What the open chat is about ("Ask about this"), for every question in
-  /// it; nil asks the whole library. Not saved with the chat.
   var scope: AskScope?
   private(set) var tags: [TagCount] = []
   private(set) var wiki: [TopicPageSummary] = []
-  /// What the answer under way is looking up ("Listing your places"),
-  /// until its text starts.
   private(set) var step: String?
-  /// Something to tell the person about the chat that was open, until it's shown.
   var notice: String?
 
   private var stream: Task<Void, Never>?
@@ -106,8 +92,6 @@ final class AskModel {
   var isStreaming: Bool { turns.contains(where: \.isStreaming) }
   var canSend: Bool { !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isStreaming }
 
-  /// Wiki titles are cased phrases ("Large Language Models"); tags are slugs,
-  /// so they are only a fallback for a library with no wiki yet.
   var suggestions: [String] {
     let topics = wiki.map { Format.topicTitle($0.title) }
     let subjects = topics.isEmpty ? tags.map { Format.humanizeTag($0.tag) } : topics
@@ -115,19 +99,15 @@ final class AskModel {
   }
 
   func loadSuggestions() async {
-    // The phone's copies first: a server that can't be reached takes its
-    // time to say so, and has nothing newer to give.
     if tags.isEmpty, let saved = await backend.savedTags() { tags = saved }
     if wiki.isEmpty, let saved = await backend.savedWiki() { wiki = saved }
     let t = Task { try? await backend.tags() }
     let w = Task { try? await backend.wiki() }
-    // What it shows stays when the server can't say.
     if let fresh = await t.value { tags = fresh }
     if let fresh = await w.value { wiki = fresh }
   }
 
   func loadHistory() async {
-    // Until the server answers, a chat that's tapped is fetched, not read from its copy.
     historyIsLive = false
     if history == nil {
       history = await backend.savedChats()
@@ -196,9 +176,6 @@ final class AskModel {
     checking = nil
   }
 
-  /// Opens a chat from History: the newest copy on the phone at once, so a
-  /// server that can't be reached is never waited for. With no copy it is
-  /// fetched, and if it can't be, the open chat stays.
   func open(_ id: UUID) async throws {
     guard id != chat?.id else { return }
     // A save still on its way, or one the server never got, is newer than
@@ -207,7 +184,6 @@ final class AskModel {
       show(local)
     } else if let copy = await backend.savedChat(id) {
       show(copy)
-      // The phone's copy is the chat the server's list names: nothing to fetch.
       if historyIsLive, let listed = history?.first(where: { $0.id == id }), copy.isCurrent(for: listed) { return }
       check(id)
     } else {
@@ -294,13 +270,9 @@ final class AskModel {
       return true
     }.value
     deleted ? Haptics.success() : Haptics.error()
-    // The server's list either way; it also replaces the saved copy History
-    // shows offline, which still has a deleted chat.
     await loadHistory()
   }
 
-  /// `earlier` is the chat's turns before this one, which the server reads a
-  /// follow-up with.
   private func run(chat: UUID, turn: UUID, question: String, earlier: [Turn]) {
     stream?.cancel()
     let scope = scope
@@ -308,11 +280,9 @@ final class AskModel {
     stream = Task {
       do {
         for try await event in backend.ask(question, earlier, scope) {
-          // Stop already saved the answer; tokens still buffered must not change it.
           if Task.isCancelled { break }
           switch event {
           case .token(let text):
-            // The step is for a wait, and this one is over.
             if step != nil { step = nil }
             update(chat, turn) { $0.answer += text }
           case .step(let text): step = text
@@ -322,7 +292,6 @@ final class AskModel {
               $0.status = .done
             }
           case .error(let message):
-            // Already written for people to read.
             update(chat, turn) { $0.status = .failed(title: "Couldn’t get an answer", detail: message) }
           }
         }
@@ -337,7 +306,6 @@ final class AskModel {
     }
   }
 
-  /// A light tap when the answer lands, an error buzz when it fails.
   private func finished(_ chatId: UUID, _ turnId: UUID) {
     guard chat?.id == chatId, let turn = chat?.turns.first(where: { $0.id == turnId }) else { return }
     if case .failed = turn.status { Haptics.error() } else { Haptics.tap() }
@@ -354,8 +322,6 @@ final class AskModel {
     change(&chat!.turns[t])
   }
 
-  // MARK: Saving
-
   private func save() {
     guard var chat else { return }
     chat.updatedAt = .now
@@ -364,8 +330,6 @@ final class AskModel {
     upload(chat)
   }
 
-  /// Sends the chats whose last save failed, each once however often this is
-  /// called while one waits its turn.
   func sendUnsaved() {
     guard !unsaved.isEmpty else { return }
     let owner = backend.user()
@@ -450,7 +414,6 @@ final class AskModel {
     if open.turns.count != count { record(open) }
   }
 
-  /// Puts the chat at the top of History without waiting for the server.
   private func record(_ chat: Chat) {
     let summary = ChatSummary(
       id: chat.id, questions: chat.turns.map(\.question), createdAt: chat.createdAt,

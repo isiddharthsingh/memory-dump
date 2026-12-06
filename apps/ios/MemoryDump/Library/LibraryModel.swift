@@ -1,6 +1,5 @@
 import Foundation
 
-/// The Library list: pages of items, filters, Rediscover's pool and search.
 @Observable
 final class LibraryModel {
   enum Filter: Hashable {
@@ -8,9 +7,7 @@ final class LibraryModel {
     case source(String)
     case tag(String)
     case kind(String)
-    /// Saves with a reminder.
     case reminders
-    /// A smart list's saves; its own screen, not a chip.
     case list(UUID)
   }
 
@@ -21,15 +18,12 @@ final class LibraryModel {
   }
 
   static let pageSize = 25
-  /// The most rows `GET /items` sends at once.
   private static let maxPage = 200
   private static let poolSize = 200
   private static let sourceOrder = ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"]
 
   private(set) var items: [ItemSummary] = []
   private(set) var hasMore = false
-  /// How many items the whole Library holds, as the server last said, for
-  /// the subtitle once there's more than a page.
   private(set) var total: Int?
   private(set) var loaded = false
   private(set) var isLoadingMore = false
@@ -42,14 +36,10 @@ final class LibraryModel {
   private(set) var isSearching = false
   private(set) var searchError: Error?
 
-  /// Why the server refused the last Retry (the month's spend limit is
-  /// reached, say), for an alert.
   var retryError: String?
 
   var filter: Filter = .all
-  /// The person's smart lists, for the row above the chips.
   private(set) var lists: [SmartList] = []
-  /// The newest Sunday page, while it's from the last week.
   private(set) var week: Brief?
 
   private let api = APIClient.shared
@@ -70,7 +60,6 @@ final class LibraryModel {
     return Self.sourceOrder.filter(present.contains)
   }
 
-  /// The kinds some saved item has, in chip order.
   var kinds: [String] {
     let present = Set(pool.compactMap(\.kind))
     return Format.kinds.filter(present.contains)
@@ -85,17 +74,11 @@ final class LibraryModel {
     return s
   }
 
-  /// The rows loaded when that's all of them, or the server's count says so
-  /// (a page that was exactly full); otherwise a round step of that count, or
-  /// of the rows loaded before the server has said.
   static func savedCount(loaded: Int, hasMore: Bool, total: Int?) -> String {
     if !hasMore || total == loaded { return "\(loaded)" }
     return Format.atLeast(max(total ?? 0, loaded))
   }
 
-  // MARK: Loading
-
-  /// Runs each time the Library appears. Tags and the pool load once.
   func appeared() async {
     if !loadedExtras {
       loadedExtras = true
@@ -119,7 +102,6 @@ final class LibraryModel {
     _ = await (t, p, r, l)
   }
 
-  /// The lists and the Sunday page, on the Library's own screen only.
   private func loadListsAndWeek() async {
     guard isChip else { return }
     if let l = try? await api.lists() { lists = l }
@@ -136,7 +118,6 @@ final class LibraryModel {
     return true
   }
 
-  /// The page while it covers the last week; an older one isn't news.
   static func recent(_ brief: Brief?, now: Date = .now) -> Brief? {
     guard let brief, now.timeIntervalSince(brief.endsAt) < 7 * 24 * 3600 else { return nil }
     return brief
@@ -150,8 +131,6 @@ final class LibraryModel {
     await reload()
   }
 
-  /// Loads from the top with nothing kept: the rules changed (a list was
-  /// edited), so a row loaded under the old ones may not belong any more.
   func restart() async {
     items = []
     hasMore = false
@@ -159,12 +138,9 @@ final class LibraryModel {
     await reload()
   }
 
-  /// Reloads from the top, keeping as many rows as are loaded now. The server
-  /// sends at most 200 a page, so rows loaded past that stay as they were.
   func reload() async {
     let count = min(max(Self.pageSize, items.count), Self.maxPage)
     let requested = filter
-    // First load of this filter: last time's copy while the server is asked.
     if !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter {
       items = Self.dedupe(page.items)
       hasMore = page.items.count == count
@@ -190,7 +166,6 @@ final class LibraryModel {
     loaded = true
   }
 
-  /// The page after the last row, the same page OfflineSync saves for it.
   func loadMore() async {
     guard hasMore, !isLoadingMore, let last = items.last else { return }
     isLoadingMore = true
@@ -200,14 +175,11 @@ final class LibraryModel {
       items = Self.dedupe(items + page)
       hasMore = page.count == Self.pageSize
     } catch where error.isUnknownCursor {
-      // The last row was deleted (on another device, say): start again from the top.
       await reload()
     } catch {
     }
   }
 
-  /// Keeps polling while something is still being saved or analyzed, so rows
-  /// change from "Analyzing…" to ready with no pull to refresh.
   func pollWhileBusy() async {
     while !Task.isCancelled {
       try? await Task.sleep(for: .seconds(3))
@@ -215,8 +187,6 @@ final class LibraryModel {
     }
   }
 
-  /// The first page, and for the whole Library how many items there are
-  /// (see `APIClient.libraryPage`; nil for a filtered list).
   private func firstPage(limit: Int, from api: APIClient = .shared) async throws
     -> (items: [ItemSummary], count: Int?)
   {
@@ -245,8 +215,6 @@ final class LibraryModel {
     if let p = try? await api.listItems(limit: Self.poolSize, status: "ready") { pool = p }
   }
 
-  // MARK: Actions
-
   func retry(_ item: ItemSummary) async {
     do {
       _ = try await api.retryItem(item.id)
@@ -257,7 +225,6 @@ final class LibraryModel {
     await reload()
   }
 
-  /// Marks the item done or not done; the card shows it once the server has it.
   func setDone(_ item: ItemSummary, _ done: Bool) async {
     do {
       _ = try await api.setDone(item.id, done)
@@ -276,14 +243,11 @@ final class LibraryModel {
       Haptics.success()
       items.removeAll { $0.id == item.id }
       pool.removeAll { $0.id == item.id }
-      // Replaces the saved lists too, which still have it for offline use.
       await refreshAll()
     } catch {
       Haptics.error()
     }
   }
-
-  // MARK: Search
 
   func search(_ raw: String) async {
     let q = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -313,14 +277,11 @@ final class LibraryModel {
     isSearching = false
   }
 
-  // MARK: Helpers
-
   private static func dedupe(_ items: [ItemSummary]) -> [ItemSummary] {
     var seen = Set<UUID>()
     return items.filter { seen.insert($0.id).inserted }
   }
 
-  /// One row per item or wiki page; the retriever can return several chunks of each.
   private static func dedupe(_ hits: [SearchHit]) -> [SearchHit] {
     var seen = Set<UUID>()
     return hits.filter { seen.insert($0.id).inserted }
@@ -336,7 +297,6 @@ final class LibraryModel {
     return created.formatted(.dateTime.month(.wide).year())
   }
 
-  /// Buckets values under the `sectionLabel` of their date, keeping their order.
   static func grouped<T>(_ values: [T], by date: (T) -> Date, now: Date = .now) -> [(title: String, values: [T])] {
     var order: [String] = []
     var buckets: [String: [T]] = [:]

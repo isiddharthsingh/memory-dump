@@ -1,9 +1,5 @@
 import SwiftUI
 
-/// Models & usage › Search: Voyage indexes and searches the library for every
-/// account, on Memory Dump's key unless the user saves a Voyage key of their
-/// own. On their own models they get a small free amount of Memory Dump's a
-/// month, which this shows, and their own key lifts it.
 struct VoyageKeySection: View {
   @Binding var settings: AISettings?
   let voyage: AISettings.Voyage
@@ -23,7 +19,6 @@ struct VoyageKeySection: View {
   var body: some View {
     Section {
       if entering {
-        // No content type: as a password, iOS would offer to save it.
         SecureField(voyage.placeholder, text: $key)
           .textInputAutocapitalization(.never)
           .autocorrectionDisabled()
@@ -76,8 +71,6 @@ struct VoyageKeySection: View {
     entering = false
   }
 
-  /// The server checks the key with Voyage before it keeps it. What it says
-  /// about a key it refuses goes under the field.
   private func save() async {
     working = true
     keyError = nil
@@ -105,10 +98,6 @@ struct VoyageKeySection: View {
 }
 
 extension AISettings {
-  /// What "Search" says of Voyage; nil when there is nothing to offer: the
-  /// server says nothing of it or keeps no keys, or the account is on Memory
-  /// Dump's own models with no Voyage key, where Voyage is part of the free
-  /// amount.
   var voyageUsage: Usage? {
     guard keys, let voyage, inUse != nil || voyage.key != nil else { return nil }
     let what = "\(voyage.name) indexes and searches what you save."

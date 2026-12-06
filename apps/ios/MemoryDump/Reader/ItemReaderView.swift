@@ -8,12 +8,9 @@ final class ItemReaderModel {
   private(set) var related: RelatedResponse?
   private(set) var reader = ReaderContent(rawText: nil)
   private(set) var fullBlocks: [MarkdownBlock] = []
-  /// Set when the body is long: the first part, cut at a paragraph or sentence.
   private(set) var previewBlocks: [MarkdownBlock]?
   private(set) var readMinutes = 0
   var retrying = false
-  /// Why the server refused the last Retry (the month's spend limit is
-  /// reached, say), shown in place of the usual hint.
   private(set) var retryError: String?
 
   private static let previewMaxChars = 1200
@@ -33,7 +30,6 @@ final class ItemReaderModel {
     }
   }
 
-  /// Polls every 2 seconds while the item is pending or processing.
   func pollWhileBusy() async {
     while !Task.isCancelled {
       try? await Task.sleep(for: .seconds(2))
@@ -53,7 +49,6 @@ final class ItemReaderModel {
     }
   }
 
-  /// Marks the item done or not done.
   func setDone(_ done: Bool) async {
     if let item = try? await APIClient.shared.setDone(id, done) {
       apply(item)
@@ -75,7 +70,6 @@ final class ItemReaderModel {
     self.item = item
     guard rawChanged else { return }
     reader = ReaderContent(rawText: item.rawText)
-    // Extracted bodies often open with the page title, which is already the heading.
     var body = reader.body
     if let b = body, let t = item.title?.trimmingCharacters(in: .whitespaces), !t.isEmpty, b.hasPrefix(t) {
       body = String(b.dropFirst(t.count)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -86,9 +80,6 @@ final class ItemReaderModel {
     previewBlocks = body.flatMap(Self.preview).map(MarkdownBlocks.parse)
   }
 
-  /// Extractors put one newline between paragraphs, which markdown would
-  /// join into one: each line becomes its own paragraph, except inside a
-  /// fenced code block, whose lines stay together.
   static func paragraphs(_ body: String) -> String {
     var out: [String] = []
     var fence: Substring?
@@ -105,7 +96,6 @@ final class ItemReaderModel {
     return out.joined(separator: "\n\n")
   }
 
-  /// Cuts a long article at a paragraph or sentence, so it never ends mid-word.
   static func preview(of body: String) -> String? {
     guard body.count > collapseThreshold else { return nil }
     let slice = String(body.prefix(previewMaxChars))
@@ -129,10 +119,7 @@ struct ItemReaderView: View {
   @State private var expanded = false
   @State private var noteOpen = false
   @State private var confirmDelete = false
-  /// Status bar plus navigation bar, which the hero runs underneath.
   @State private var topInset: CGFloat = 0
-  /// The bars' fade would wash out the hero; it's needed only once text
-  /// scrolls up under them.
   @State private var heroUnderBars = true
 
   private static let maxTags = 3
@@ -161,7 +148,6 @@ struct ItemReaderView: View {
     .toolbar(.hidden, for: .tabBar)
     .task { await model.load() }
     .task { await model.pollWhileBusy() }
-    // A reminder set or cleared, or a notification's button marking it done.
     .onChange(of: app.libraryVersion) { Task { await model.load() } }
   }
 
@@ -170,8 +156,6 @@ struct ItemReaderView: View {
     let note = it.shareText ?? model.reader.note
     let style = ItemCardView.style(source: it.source, url: it.url, hasImage: it.thumbnailUrl != nil)
     let isPost = if case .post = style { true } else { false }
-    // A post's text is its card. Below it goes the article or video it links
-    // to, and nothing when the post (or its photo) is all there is.
     let post = it.source == "twitter" ? model.reader.post : nil
     let hasArticle = it.source != "twitter" || (model.reader.bodySection.map { $0 != "Tweet" } ?? false)
     return ScrollView {
@@ -219,8 +203,6 @@ struct ItemReaderView: View {
       }
       .padding(.bottom, 24)
     }
-    // The hero runs to the top edge, so the status bar picks its text color
-    // from the hero rather than from the ground above it.
     .ignoresSafeArea(edges: .top)
     .contentMargins(.top, topInset, for: .scrollIndicators)
     .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top < 150 } action: {
@@ -249,7 +231,6 @@ struct ItemReaderView: View {
           ShareLink(item: it.url, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
           Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
         }
-        // The app's ink tint vanishes on the dark post card while it is under the bar.
         .tint(isPost && heroUnderBars ? .white : nil)
       }
     }
@@ -267,7 +248,6 @@ struct ItemReaderView: View {
     if let url = URL(string: it.url) { openURL(url) }
   }
 
-  /// "By Dana Whitlock · Saved 3 days ago"; a video names its channel.
   private func byline(_ it: ItemDetail) -> some View {
     let saved = "Saved \(Format.relativeTime(it.createdAt))"
     let name = (model.reader.author ?? it.people?.first).map {
@@ -288,7 +268,6 @@ struct ItemReaderView: View {
     .padding(.top, 10)
   }
 
-  /// Tags in their topic colors, like the Wiki tiles.
   @ViewBuilder private func tags(_ tags: [String]) -> some View {
     if !tags.isEmpty {
       FlowLayout(spacing: 8) {
@@ -324,7 +303,6 @@ struct ItemReaderView: View {
     }
   }
 
-  /// The note as a mint sticky, tilted like a note pinned to a board.
   private func noteCard(_ note: String) -> some View {
     Button {
       noteOpen = true
@@ -364,7 +342,6 @@ struct ItemReaderView: View {
     .padding(.top, 22)
   }
 
-  /// The extracted text on a white sheet, cut short when it is long.
   private var article: some View {
     let readable = !model.fullBlocks.isEmpty && !model.reader.isStub
     return VStack(alignment: .leading, spacing: 12) {
@@ -437,7 +414,6 @@ struct ItemReaderView: View {
     }
   }
 
-  /// What the analyzer pulled out, as pills.
   @ViewBuilder private func details(_ it: ItemDetail) -> some View {
     let people = it.people ?? []
     let mentions = (it.handles ?? []) + (it.brandsProducts ?? [])
@@ -478,8 +454,6 @@ struct ItemReaderView: View {
     .padding(.top, 30)
   }
 
-  /// One floating bar: open the original (or watch it), then note, Ask and
-  /// Share. Uploaded files can't be reopened, so Ask takes the wide slot.
   private func actionBar(_ it: ItemDetail, title: String) -> some View {
     let uploaded = Format.isUploadedFile(it.url)
     let ask = { router.ask("What are the key ideas in “\(title)”?", scope: .item(id: it.id, title: title)) }
@@ -533,7 +507,6 @@ struct ItemReaderView: View {
   }
 }
 
-/// A round icon button in the reader's action bar.
 private struct BarIconStyle: ButtonStyle {
   var tint = Palette.ink2
   var fill = Color.clear

@@ -1,11 +1,5 @@
 import SwiftUI
 
-/// One saved item on the Library wall. Its shape follows the source: videos
-/// get a play frame, posts a dark quote card, reels a lilac card, articles an
-/// image or a pull quote. A long press opens the system menu: Remind me, Add
-/// note, mark done, Share, Delete. There is no swipe to delete (commit 3988179
-/// removed it). A done item carries a check in its corner, and one with a
-/// reminder a bell and its time.
 struct ItemCardView: View {
   let item: ItemSummary
   let onOpen: () -> Void
@@ -24,7 +18,6 @@ struct ItemCardView: View {
     item.isFailed ? .failed : style(source: item.source, url: item.url, hasImage: item.thumbnailUrl != nil)
   }
 
-  /// The shape a source takes, on the wall and at the top of the reader.
   static func style(source: String, url: String, hasImage: Bool) -> Style {
     if Format.isUploadedFile(url) { return .file }
     switch source {
@@ -36,7 +29,6 @@ struct ItemCardView: View {
     }
   }
 
-  /// Rough card heights at half the screen width, for balancing the columns.
   static func estimatedHeight(_ item: ItemSummary) -> CGFloat {
     switch style(of: item) {
     case .video: 190
@@ -49,7 +41,6 @@ struct ItemCardView: View {
   }
 
   private var title: String { item.title ?? Format.domain(item.url) }
-  /// Untitled items show the link's path, so two saves from one site differ.
   private var meta: String {
     item.title != nil
       ? Format.sourceMeta(item.url, item.source)
@@ -111,8 +102,6 @@ struct ItemCardView: View {
     case .article(false): quoteArticle
     }
   }
-
-  // MARK: Styles
 
   private var video: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -252,8 +241,6 @@ struct ItemCardView: View {
     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.failed.opacity(0.25)) }
   }
 
-  // MARK: Parts
-
   private func thumbnail(height: CGFloat, fallback: Color) -> some View {
     ThumbnailFill(url: item.thumbnailUrl, fallback: fallback).frame(height: height)
   }
@@ -266,7 +253,6 @@ struct ItemCardView: View {
     .padding(EdgeInsets(top: 11, leading: 13, bottom: 14, trailing: 13))
   }
 
-  /// "Saving…" or "Analyzing…" while the worker runs, else the given meta line.
   @ViewBuilder private func status(or meta: Text) -> some View {
     if item.isBusy {
       StatusBadge(status: item.status)
@@ -276,7 +262,6 @@ struct ItemCardView: View {
   }
 }
 
-/// A bell and when it rings ("Sat, 10 AM", or "Due"), on a card with a reminder.
 struct ReminderTag: View {
   let date: Date
 
@@ -292,7 +277,6 @@ struct ReminderTag: View {
   }
 }
 
-/// The white play button over video and reel thumbnails, the same in both modes.
 struct PlayBadge: View {
   let size: CGFloat
 

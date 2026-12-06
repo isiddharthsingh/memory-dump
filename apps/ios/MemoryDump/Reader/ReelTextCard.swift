@@ -1,9 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// What a saved reel or post carried as text: the words on screen (read from
-/// its frames), what was said, and its caption. Each line can be copied, and
-/// the text selected, so a setting shown for a second can be typed on a Mac.
 struct ReelTextCard: View {
   enum Part: String, CaseIterable, Identifiable {
     case onScreen = "On screen"
@@ -23,10 +20,8 @@ struct ReelTextCard: View {
 
   let content: ReaderContent
   @State private var part: Part?
-  /// The line just copied, for a moment, so its button says so.
   @State private var copied: String?
 
-  /// The parts this save has, in tab order.
   static func parts(_ content: ReaderContent) -> [Part] {
     Part.allCases.filter { text($0, in: content) != nil }
   }
@@ -39,7 +34,6 @@ struct ReelTextCard: View {
     }
   }
 
-  /// One row per line of the text; blank lines dropped.
   static func lines(_ text: String) -> [String] {
     text.split(whereSeparator: \.isNewline)
       .map { $0.trimmingCharacters(in: .whitespaces) }

@@ -13,13 +13,10 @@ enum ShareError: LocalizedError {
   }
 }
 
-/// What a share sheet item holds, reduced to the one thing to save.
 enum SharePayload {
   case link(url: URL, note: String?, title: String?)
   case file(url: URL, name: String, mimeType: String, note: String?)
 
-  /// Files first: for a PDF or image share, the file is what the user wants,
-  /// even when a URL comes with it. Then a URL, then a URL found in the text.
   static func extract(from items: [NSExtensionItem]) async throws -> SharePayload {
     let providers = items.flatMap { $0.attachments ?? [] }
     let pageTitle = items.lazy.compactMap { $0.attributedContentText?.string }
@@ -43,7 +40,7 @@ enum SharePayload {
   }
 
   /// The system deletes the provider's file when the handler returns, so copy it
-  /// into the App Group first. It must outlive the sheet if it goes to the queue.
+  /// into the App Group first.
   private static func copyFile(from provider: NSItemProvider, type: UTType) async throws -> URL {
     let folder = ShareQueue.inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -53,7 +50,6 @@ enum SharePayload {
           continuation.resume(throwing: error ?? ShareError.nothingToSave)
           return
         }
-        // The server refuses a bigger file: say so now, before copying or queueing it.
         if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > ShareQueue.maxFileBytes {
           try? FileManager.default.removeItem(at: folder)
           continuation.resume(throwing: ShareError.tooLarge)

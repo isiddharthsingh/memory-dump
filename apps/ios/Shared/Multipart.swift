@@ -1,8 +1,6 @@
 import Foundation
 
 enum Multipart {
-  /// Writes a multipart/form-data body to a temporary file: the file part,
-  /// copied in 1 MB chunks, then an optional `share_text` field.
   static func write(file: URL, name: String, mimeType: String, note: String?, boundary: String)
     throws -> URL
   {

@@ -1,5 +1,3 @@
-# XcodeGen spec. Run `xcodegen` in this folder to (re)generate
-# MemoryDump.xcodeproj, which is gitignored.
 name: MemoryDump
 options:
   bundleIdPrefix: com.siddharthsingh
@@ -14,20 +12,11 @@ settings:
     SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
     SWIFT_APPROACHABLE_CONCURRENCY: YES
     MARKETING_VERSION: "1.0.0"
-    # 2: the first build that asks for AI consent. With the backend that
-    # requires it, set MIN_APP_BUILD=2 so older builds, which can't give it
-    # and would see every save fail, are told to update.
     CURRENT_PROJECT_VERSION: "2"
     CODE_SIGN_STYLE: Automatic
-    # Free Personal Team for now: device builds expire after 7 days, and push
-    # is off (see aps-environment below). Swap in the paid team ID later.
     DEVELOPMENT_TEAM: L53NYQQX76
     ENABLE_USER_SCRIPT_SANDBOXING: YES
 
-# Pinned to a commit, the one tagged 5.0.15: the generated project, and the
-# Package.resolved inside it, are gitignored, and a tag can be moved. This is
-# the maintained home of the library; marmelroy/PhoneNumberKit is frozen at
-# 4.3.0 and points here.
 packages:
   PhoneNumberKit:
     url: https://github.com/PhoneNumberKit/PhoneNumberKit
@@ -42,8 +31,6 @@ targets:
       - Shared
       - path: Generated/MemoryDump/Server.swift
         optional: true
-      # What the app collects and which required-reason APIs it calls, for
-      # App Review. Kept outside MemoryDump/ so it isn't picked up twice.
       - path: Privacy/App/PrivacyInfo.xcprivacy
         buildPhase: resources
     settings:
@@ -78,23 +65,17 @@ targets:
         NSLocalNetworkUsageDescription: Memory Dump uses your local network only to reach a development server on your Wi-Fi.
         NSLocationWhenInUseUsageDescription: Memory Dump shows where you are on the map of your saved places. It never sends your location to its server.
         NSLocationAlwaysAndWhenInUseUsageDescription: To tell you when you’re near a place you saved, Memory Dump checks your location in the background, on your iPhone. It never sends your location to its server.
-        # Plain http:// to *.local and unqualified hosts, for a server on your Wi-Fi.
-        # Same exception the Expo app had.
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         KeychainAccessGroup: $(AppIdentifierPrefix)com.siddharthsingh.memorydump.shared
     entitlements:
       path: MemoryDump/MemoryDump.entitlements
       properties:
-        # Personal Teams can't sign push. With a paid team, add back:
-        #   aps-environment: development
+        # Personal Teams can't sign push.
         com.apple.security.application-groups:
           - group.com.siddharthsingh.memorydump
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.siddharthsingh.memorydump.shared
-    # The server address is API_DOMAIN from the repo's .env, the backend's own
-    # public address, compiled in as Server.url from the gitignored Generated/
-    # folder. The extension runs the same step into its own file.
     preBuildScripts: &serverAddress
       - name: Server address
         script: |
@@ -104,18 +85,13 @@ targets:
             "$SCRIPT_INPUT_FILE_0" 2>/dev/null | tail -n 1 | tr -d "\"'\r" \
             | sed -e 's/[[:space:]]#.*//' -e 's/[[:space:]]*$//' -e 's:/*$::')
           if [ -z "$url" ]; then
-            # The backend's default too.
             url=http://localhost:8000
             echo "warning: API_DOMAIN isn't set in the repo's .env, so this build talks to $url."
           fi
-          # A scheme, a host and an optional path, with nothing that would break
-          # the Swift string below.
           if ! printf '%s' "$url" | grep -Eq '^https?://[^/[:space:]?#"\\]+(/[^[:space:]?#"\\]*)?$'; then
             echo "error: API_DOMAIN in .env must be an http:// or https:// address, not $url"
             exit 1
           fi
-          # A release build goes to people's phones, and its traffic to the
-          # backend must be encrypted.
           if [ "$CONFIGURATION" = Release ] && [ "${url%%:*}" = http ]; then
             echo "error: API_DOMAIN in .env is $url. Release builds need an https:// API_DOMAIN."
             exit 1
@@ -183,10 +159,7 @@ targets:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
           NSExtensionAttributes:
-            # Links, text, images and PDFs; the same rule the Expo extension used.
             NSExtensionActivationRule: 'SUBQUERY(extensionItems, $extensionItem, SUBQUERY($extensionItem.attachments, $attachment, ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.url" || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.text" || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" || ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.file-url").@count > 0).@count > 0'
-            # Present over the app instead of in a sheet: no dimming, shadow or
-            # white background, so only the status pill shows.
             NSExtensionShareWantsFullScreenPresentation: true
     entitlements:
       path: ShareExtension/ShareExtension.entitlements
@@ -208,11 +181,9 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         PRODUCT_BUNDLE_IDENTIFIER: com.siddharthsingh.memorydump.tests
 
-# What the compiler can't check (scripts/lint.py): side-bar clipping, sheets a
-# notification tap closes, required-reason APIs in the privacy manifests. The
-# app builds after it, so its errors stop the build. A target of its own,
-# because Xcode's script sandbox lets a script read only the files it lists,
-# not what's inside a folder it lists, and the lint reads every Swift file.
+# A target of its own, because Xcode's script sandbox lets a script read only
+# the files it lists, not what's inside a folder it lists, and the lint reads
+# every Swift file.
 aggregateTargets:
   Lint:
     buildScripts:

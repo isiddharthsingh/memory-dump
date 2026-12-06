@@ -1,8 +1,6 @@
 import Foundation
 import Security
 
-/// Generic-password items in the shared Keychain group, so the share extension
-/// reads the session the app wrote.
 enum Keychain {
   private static let service = "com.siddharthsingh.memorydump"
 
@@ -17,10 +15,6 @@ enum Keychain {
     return status == errSecSuccess ? out as? Data : nil
   }
 
-  /// Readable once the phone has been unlocked after a restart, so the share
-  /// extension and a refresh in the background still find the session, and
-  /// never restored to another device from a backup. An update sets it too,
-  /// so items saved with the older setting move to this one on their next save.
   static func set(_ data: Data, for key: String) {
     let attrs: [String: Any] = [
       kSecValueData as String: data,
@@ -48,8 +42,6 @@ enum Keychain {
     return q
   }
 
-  /// Uses the shared group, and falls back to the app's own Keychain when the
-  /// build has no Keychain group entitlement (an unsigned simulator build).
   @discardableResult
   private static func withGroup(_ op: (String?) -> OSStatus) -> OSStatus {
     let status = op(AppGroup.keychainAccessGroup)
