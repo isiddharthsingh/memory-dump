@@ -35,7 +35,7 @@ from app.extractors.webpage import NotPublic, TooLarge, _CappedClient
 from app.main import app
 from app.storage import LocalStorage
 from app.workers.jobs import MAX_DELAY_S, last_try, later
-from tests.conftest import alive, form, signup, unique_email
+from tests.conftest import alive, form, signup, streamed, unique_email
 
 REQUEST = httpx.Request("GET", "https://example.com/")
 
@@ -260,7 +260,7 @@ async def test_page_bodies_are_capped_after_decompression() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=body, headers={"Content-Encoding": "gzip"})
 
-    transport = httpx.MockTransport(handler)
+    transport = streamed(handler)
     async with _CappedClient(transport=transport, max_bytes=1000) as client:
         with pytest.raises(TooLarge):
             await client.get("https://example.com/")
@@ -279,7 +279,7 @@ async def test_a_compression_bomb_never_expands_past_the_cap() -> None:
             200, stream=httpx.ByteStream(bomb), headers={"Content-Encoding": "gzip"}
         )
 
-    transport = httpx.MockTransport(handler)
+    transport = streamed(handler)
     tracemalloc.start()
     try:
         async with _CappedClient(transport=transport, max_bytes=100_000) as client:
@@ -298,7 +298,7 @@ async def test_codings_it_did_not_ask_for_are_refused(coding: str) -> None:
             200, stream=httpx.ByteStream(b"whatever"), headers={"Content-Encoding": coding}
         )
 
-    async with _CappedClient(transport=httpx.MockTransport(handler), max_bytes=1000) as client:
+    async with _CappedClient(transport=streamed(handler), max_bytes=1000) as client:
         with pytest.raises(httpx.DecodingError):
             await client.get("https://example.com/")
 
@@ -310,7 +310,7 @@ async def test_a_content_encoding_that_compresses_nothing_is_ignored(coding: str
             200, stream=httpx.ByteStream(b"plain page"), headers={"Content-Encoding": coding}
         )
 
-    async with _CappedClient(transport=httpx.MockTransport(handler), max_bytes=1000) as client:
+    async with _CappedClient(transport=streamed(handler), max_bytes=1000) as client:
         assert (await client.get("https://example.com/")).text == "plain page"
 
 
@@ -333,7 +333,7 @@ async def test_deflate_bodies_read_wrapped_or_raw(wbits: int, first: int | None)
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=Split(), headers={"Content-Encoding": "deflate"})
 
-    async with _CappedClient(transport=httpx.MockTransport(handler), max_bytes=1000) as client:
+    async with _CappedClient(transport=streamed(handler), max_bytes=1000) as client:
         assert (await client.get("https://example.com/")).text == "hello " * 100
 
 
@@ -348,7 +348,7 @@ async def test_redirect_bodies_are_never_read() -> None:
             return httpx.Response(302, headers={"Location": "/to"}, stream=Endless())
         return httpx.Response(200, content=b"landed")
 
-    transport = httpx.MockTransport(handler)
+    transport = streamed(handler)
     async with _CappedClient(transport=transport, max_bytes=100, follow_redirects=True) as client:
         resp = await client.get("https://example.com/from")
     assert resp.text == "landed"

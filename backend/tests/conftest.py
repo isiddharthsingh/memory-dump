@@ -19,9 +19,15 @@ PASSWORD = "super-secret-pw-123"
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-class Jobs(list[tuple[Any, ...]]):
-    """Jobs queued during a test, as (function, *args, kwargs), instead of
-    going to Redis, so a running worker can't change an item mid-test."""
+class Jobs(list[tuple[Any, ...]]): ...
+
+
+def streamed(handler: Handler) -> httpx.MockTransport:
+    def respond(request: httpx.Request) -> httpx.Response:
+        answer = handler(request)
+        return httpx.Response(answer.status_code, headers=answer.headers, stream=answer.stream)
+
+    return httpx.MockTransport(respond)
 
 
 @pytest.fixture
@@ -58,7 +64,7 @@ def serve(monkeypatch: pytest.MonkeyPatch) -> Callable[[Handler], None]:
     def use(handler: Handler) -> None:
         def client(**kwargs: Any) -> httpx.AsyncClient:
             return webpage._CappedClient(
-                transport=httpx.MockTransport(handler),
+                transport=streamed(handler),
                 max_bytes=get_settings().extract_max_bytes,
                 **kwargs,
             )

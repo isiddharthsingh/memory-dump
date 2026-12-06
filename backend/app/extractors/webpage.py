@@ -151,12 +151,6 @@ class _CappedClient(httpx.AsyncClient):
 
 async def _read_capped(response: httpx.Response, max_bytes: int) -> bytearray:
     url = str(response.request.url)
-    if response.is_stream_consumed:
-        # Built in memory with its body already read (a test's mock
-        # transport); a response off the network never arrives this way.
-        if len(response.content) > max_bytes:
-            raise TooLarge(url)
-        return bytearray(response.content)
     decoder = _decoder(response)
     body = bytearray()
     raw = 0
