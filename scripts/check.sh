@@ -2,6 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 python3 scripts/check_docs.py
+python3 scripts/check_shared.py
 python3 apps/ios/scripts/lint.py
 sh scripts/check_lock.sh
 cd backend
