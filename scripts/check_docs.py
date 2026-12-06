@@ -21,6 +21,10 @@ def tracked() -> list[str]:
     return [f for f in out.stdout.split("\0") if f and (ROOT / f).is_file()]
 
 
+def setting_field(env_name: str) -> str:
+    return env_name.lower()
+
+
 def code_like(name: str) -> bool:
     bare = name.removesuffix("()")
     return "_" in bare or "." in bare or bool(re.search(r"[a-z][A-Z]", bare))
@@ -50,8 +54,7 @@ def main(docs: list[str]) -> int:
                         problems.append(f"{doc}:{n}: `{token}` names no file or folder")
                 elif NAME.match(token) and code_like(token):
                     parts = token.removesuffix("()").split(".")
-                    # Settings are read from env names: CLAUDE_ASK_MODEL is claude_ask_model.
-                    missing = [p for p in parts if p not in words and p.lower() not in words]
+                    missing = [p for p in parts if p not in words and setting_field(p) not in words]
                     if missing:
                         problems.append(f"{doc}:{n}: `{token}`: no {', '.join(missing)} in the code")
     if problems:
