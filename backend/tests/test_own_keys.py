@@ -53,8 +53,8 @@ def secret(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
@@ -230,7 +230,7 @@ def test_a_saved_key_is_checked_sealed_put_in_use_and_never_returned(
         assert theirs["provider"] is None
         assert all(p["key"] is None for p in theirs["providers"])
     finally:
-        client.delete("/auth/me", headers=other)
+        client.delete("/v1/auth/me", headers=other)
 
 
 def test_a_key_the_provider_turns_down_is_not_saved(

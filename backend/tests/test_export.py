@@ -150,7 +150,7 @@ def test_the_export_is_a_zip_of_the_users_ready_items_and_written_pages(
     mine, stranger = signup(client), signup(client)
     try:
         user_id, stranger_id = (
-            uuid.UUID(client.get("/auth/me", headers=h).json()["id"]) for h in (mine, stranger)
+            uuid.UUID(client.get("/v1/auth/me", headers=h).json()["id"]) for h in (mine, stranger)
         )
         ids = [uuid.uuid4() for _ in range(5)]
         rows = [
@@ -209,4 +209,4 @@ def test_the_export_is_a_zip_of_the_users_ready_items_and_written_pages(
         assert client.get("/v1/export/obsidian").status_code == 401
     finally:
         for headers in (mine, stranger):
-            client.delete("/auth/me", headers=headers)
+            client.delete("/v1/auth/me", headers=headers)

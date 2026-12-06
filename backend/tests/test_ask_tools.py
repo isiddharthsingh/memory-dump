@@ -31,15 +31,15 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
 def other(client: TestClient) -> Iterator[uuid.UUID]:
     headers = signup(client)
-    yield uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture

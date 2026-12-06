@@ -32,8 +32,8 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
@@ -397,7 +397,7 @@ def test_asking_about_someone_elses_item_or_page_is_a_404(
     auth, _ = account
     other = signup(client)
     try:
-        other_id = uuid.UUID(client.get("/auth/me", headers=other).json()["id"])
+        other_id = uuid.UUID(client.get("/v1/auth/me", headers=other).json()["id"])
         theirs = _item(db, other_id)
         _page(db, other_id, "their-page", [theirs])
         for path in ("/v1/ask", "/v1/ask/stream"):
@@ -406,7 +406,7 @@ def test_asking_about_someone_elses_item_or_page_is_a_404(
                 assert resp.status_code == 404, (path, scope)
         assert claude.asked == [] and claude.planned == []
     finally:
-        client.delete("/auth/me", headers=other)
+        client.delete("/v1/auth/me", headers=other)
 
 
 def test_an_item_and_a_topic_together_are_a_422(

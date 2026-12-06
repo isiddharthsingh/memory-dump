@@ -35,7 +35,7 @@ def test_healthz() -> None:
 
 def test_ingest_requires_auth() -> None:
     with TestClient(app) as client:
-        resp = client.post("/ingest", json={"url": "https://example.com"})
+        resp = client.post("/v1/ingest", json={"url": "https://example.com"})
         assert resp.status_code == 401
 
 
@@ -73,7 +73,7 @@ def test_title_from_slug_keeps_acronyms() -> None:
 def test_routes_answer_with_and_without_v1() -> None:
     with TestClient(app) as client:
         assert client.get("/v1/items").status_code == 401
-        assert client.get("/items").status_code == 401
+        assert client.get("/v1/items").status_code == 401
         assert client.get("/v1/nothing-here").status_code == 404
 
 

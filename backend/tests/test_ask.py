@@ -88,13 +88,13 @@ async def test_min_score_keeps_only_keyword_hits_when_rerank_fails(
 
 def test_ask_requires_auth() -> None:
     with TestClient(app) as client:
-        resp = client.post("/ask", json={"question": "anything?"})
+        resp = client.post("/v1/ask", json={"question": "anything?"})
         assert resp.status_code == 401
 
 
 def test_search_requires_auth() -> None:
     with TestClient(app) as client:
-        resp = client.post("/search", json={"q": "anything?"})
+        resp = client.post("/v1/search", json={"q": "anything?"})
         assert resp.status_code == 401
 
 
@@ -140,4 +140,4 @@ def test_an_unavailable_provider_is_a_503_with_retry_after(
             assert stream.text.startswith("event: error\n")
             assert "slow down" not in stream.text
         finally:
-            client.delete("/auth/me", headers=auth)
+            client.delete("/v1/auth/me", headers=auth)

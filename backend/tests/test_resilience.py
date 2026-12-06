@@ -691,7 +691,7 @@ def test_search_is_rate_limited_per_user(
         assert limited.status_code == 429
         assert "retry-after" in limited.headers
     finally:
-        client.delete("/auth/me", headers=auth)
+        client.delete("/v1/auth/me", headers=auth)
 
 
 async def test_jobs_go_to_redis_as_json_never_pickle() -> None:

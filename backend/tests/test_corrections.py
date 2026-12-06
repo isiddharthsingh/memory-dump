@@ -31,8 +31,8 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
@@ -147,7 +147,7 @@ def test_a_page_keeps_a_limited_number_of_corrections_and_only_its_owners(
         resp = client.delete(f"/v1/wiki/ramen/corrections/{full[0]['id']}", headers=stranger)
         assert resp.status_code == 404
     finally:
-        client.delete("/auth/me", headers=stranger)
+        client.delete("/v1/auth/me", headers=stranger)
 
 
 def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_moved(

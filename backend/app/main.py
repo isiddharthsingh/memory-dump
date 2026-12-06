@@ -165,7 +165,4 @@ for router in (
     briefs.router,
 ):
     app.include_router(router, prefix="/v1")
-    # The same routes unversioned, for app builds from before /v1.
-    app.include_router(router, include_in_schema=False)
-# The privacy policy, terms and support page, for browsers: no /v1, no sign-in.
 app.include_router(legal.router)

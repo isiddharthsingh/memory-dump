@@ -44,8 +44,8 @@ def test_wikilink_regex() -> None:
 
 def test_wiki_requires_auth() -> None:
     with TestClient(app) as client:
-        assert client.get("/wiki").status_code == 401
-        assert client.get("/wiki/anything").status_code == 401
+        assert client.get("/v1/wiki").status_code == 401
+        assert client.get("/v1/wiki/anything").status_code == 401
 
 
 def test_forget_in_body_drops_the_items_claims_and_links_to_deleted_pages() -> None:
@@ -108,8 +108,8 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
@@ -227,7 +227,7 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
 
     monkeypatch.setattr(synthesize_worker, "remove_from_page", remove_from_page)
 
-    assert client.delete(f"/items/{x}", headers=auth).status_code == 204
+    assert client.delete(f"/v1/items/{x}", headers=auth).status_code == 204
     assert jobs == [("forget_item", str(user_id), str(x), {"_job_id": f"forget:{x}"})]
     result = client.portal.call(forget_item, {}, str(user_id), str(x))
     assert result == "removed:1,rewrote:2,stubs:1"
@@ -236,16 +236,16 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
         (f"Mentions [[only-x]] in passing [item:{y}].", ["only-x"]),
     ]
 
-    wiki = {p["slug"]: p for p in client.get("/wiki", headers=auth).json()}
+    wiki = {p["slug"]: p for p in client.get("/v1/wiki", headers=auth).json()}
     assert set(wiki) == {"shared", "linker", "untouched"}
-    shared = client.get("/wiki/shared", headers=auth).json()
+    shared = client.get("/v1/wiki/shared", headers=auth).json()
     assert shared["body_md"] == (
         f"## Overview\n\nAbout y [item:{y}].\n\n## From x\n\nJoint claim [item:{y}]."
     )
     assert shared["source_item_ids"] == [str(y)]
     assert shared["backlinks"] is None
     assert shared["version"] == 2
-    linker = client.get("/wiki/linker", headers=auth).json()
+    linker = client.get("/v1/wiki/linker", headers=auth).json()
     assert linker["body_md"] == f"Mentions Only X in passing [item:{y}]."
     assert linker["version"] == 2
     assert wiki["untouched"]["version"] == 1
@@ -258,10 +258,10 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
         )
     assert chunks and not any(str(x) in text or "only-x" in text for text in chunks)
 
-    turn = client.get(f"/chats/{x_chat}", headers=auth).json()["turns"][0]
+    turn = client.get(f"/v1/chats/{x_chat}", headers=auth).json()["turns"][0]
     assert turn["answer"] == f"From x and y [item:{y}], see."
     assert [c["id"] for c in turn["citations"]] == [str(y)]
-    assert client.get(f"/chats/{y_chat}", headers=auth).json()["turns"] == [y_turn]
+    assert client.get(f"/v1/chats/{y_chat}", headers=auth).json()["turns"] == [y_turn]
 
     again = client.portal.call(forget_item, {}, str(user_id), str(x))
     assert again == "removed:0,rewrote:0,stubs:0"
@@ -316,7 +316,7 @@ def test_synthesis_keeps_nothing_of_an_item_deleted_while_claude_writes(
 
     result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "deleted"
-    page = client.get("/wiki/soon-deleted", headers=auth).json()
+    page = client.get("/v1/wiki/soon-deleted", headers=auth).json()
     assert (page["body_md"], page["version"]) == ("Before.", 1)
 
 
@@ -377,10 +377,9 @@ def test_forget_retries_after_a_rate_limit_and_keeps_what_it_finished(
     monkeypatch.setattr(synthesize_worker, "embed_page_chunks", embed_page_chunks)
 
     with pytest.raises(Retry):
-        client.portal.call(forget_item, {}, str(user_id), str(x))  # type: ignore[union-attr]
-    # The page only x supported is already gone; the rewrite waits for the retry.
-    assert [p["slug"] for p in client.get("/wiki", headers=auth).json()] == ["shared"]
-    page = client.get("/wiki/shared", headers=auth).json()
+        client.portal.call(forget_item, {}, str(user_id), str(x))
+    assert [p["slug"] for p in client.get("/v1/wiki", headers=auth).json()] == ["shared"]
+    page = client.get("/v1/wiki/shared", headers=auth).json()
     assert page["body_md"] == shared
     assert page["source_item_ids"] == [str(y)]
 
@@ -440,7 +439,7 @@ def test_a_new_topic_one_item_proposes_is_held_and_gets_no_page(
     result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "held:sourdough"
     assert calls == []
-    assert client.get("/wiki", headers=auth).json() == []
+    assert client.get("/v1/wiki", headers=auth).json() == []
     assert _held(db, item_id) == (["sourdough"], "done")
 
 
@@ -475,7 +474,7 @@ def test_a_link_stub_doesnt_become_a_page_for_one_item(
     result = client.portal.call(synthesize_topics, {}, str(item_id))
     assert result == "held:vector-databases"
     assert calls == []
-    page = client.get("/wiki/vector-databases", headers=auth).json()
+    page = client.get("/v1/wiki/vector-databases", headers=auth).json()
     assert (page["body_md"], page["source_item_ids"]) == ("_pending_", None)
     assert _held(db, item_id) == (["vector-databases"], "done")
 
@@ -504,7 +503,7 @@ def test_a_second_item_on_a_held_topic_writes_the_page_from_both(
     assert result == "ok:sourdough"
     assert asked["held_slugs"] == ["rye", "sourdough"]
     assert calls == [("", first, "First"), (f"Claim [item:{first}].", second, "Second")]
-    page = client.get("/wiki/sourdough", headers=auth).json()
+    page = client.get("/v1/wiki/sourdough", headers=auth).json()
     assert page["body_md"] == f"Claim [item:{first}]. Claim [item:{second}]."
     assert page["source_item_ids"] == [str(first), str(second)]
     assert page["version"] == 1
@@ -539,7 +538,7 @@ def test_a_hold_that_goes_while_claude_drafts_leaves_the_topic_held(
 
     result = client.portal.call(synthesize_topics, {}, str(second))
     assert result == "held:sourdough"
-    assert client.get("/wiki", headers=auth).json() == []
+    assert client.get("/v1/wiki", headers=auth).json() == []
     assert _held(db, second) == (["sourdough"], "done")
 
 

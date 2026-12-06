@@ -34,8 +34,8 @@ def db() -> Iterator[Any]:
 @pytest.fixture
 def newcomer(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client, consent=False)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 def test_consent_starts_unset_and_can_be_given_and_withdrawn(
@@ -213,7 +213,7 @@ def test_the_phone_is_optional_and_can_be_removed(client: TestClient) -> None:
         bad = client.patch("/v1/auth/me", json={"phone": "12"}, headers=headers)
         assert bad.status_code == 422
     finally:
-        client.delete("/auth/me", headers=headers)
+        client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.mark.parametrize("path", ["/privacy", "/terms", "/support"])

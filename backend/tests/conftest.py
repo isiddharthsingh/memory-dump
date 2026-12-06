@@ -117,6 +117,6 @@ def signup(
     assert resp.status_code == 200 and resp.json()["status"] == "OK", resp.text
     auth = {"Authorization": f"Bearer {resp.headers['st-access-token']}"}
     if consent:
-        agreed = client.put("/auth/me/ai-consent", headers=auth)
+        agreed = client.put("/v1/auth/me/ai-consent", headers=auth)
         assert agreed.status_code == 200, agreed.text
     return auth

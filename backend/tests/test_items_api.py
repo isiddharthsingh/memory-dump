@@ -25,7 +25,7 @@ def client() -> Iterator[TestClient]:
 def auth(client: TestClient) -> Iterator[dict[str, str]]:
     headers = signup(client)
     yield headers
-    client.delete("/auth/me", headers=headers)
+    client.delete("/v1/auth/me", headers=headers)
 
 
 def _set_failed(item_id: str) -> None:
@@ -40,24 +40,26 @@ def _set_failed(item_id: str) -> None:
 
 def test_list_tags_requires_auth() -> None:
     with TestClient(app) as client:
-        assert client.get("/items/tags").status_code == 401
+        assert client.get("/v1/items/tags").status_code == 401
 
 
 def test_retry_requires_auth() -> None:
     with TestClient(app) as client:
-        assert client.post("/items/00000000-0000-0000-0000-000000000000/retry").status_code == 401
+        assert (
+            client.post("/v1/items/00000000-0000-0000-0000-000000000000/retry").status_code == 401
+        )
 
 
 def test_sharing_a_saved_link_again_returns_it(
     client: TestClient, auth: dict[str, str], jobs: Jobs
 ) -> None:
     url = f"https://example.com/again/{uuid.uuid4().hex[:8]}"
-    first = client.post("/ingest", json={"url": url}, headers=auth)
-    second = client.post("/ingest", json={"url": url}, headers=auth)
+    first = client.post("/v1/ingest", json={"url": url}, headers=auth)
+    second = client.post("/v1/ingest", json={"url": url}, headers=auth)
     assert first.status_code == 202, first.text
     assert second.status_code == 202, second.text
     assert second.json()["item"]["id"] == first.json()["item"]["id"]
-    assert len([i for i in client.get("/items", headers=auth).json() if i["url"] == url]) == 1
+    assert len([i for i in client.get("/v1/items", headers=auth).json() if i["url"] == url]) == 1
     assert len(jobs) == 1
 
 
@@ -65,8 +67,8 @@ def test_sharing_a_post_again_with_new_share_parameters_returns_it(
     client: TestClient, auth: dict[str, str], jobs: Jobs
 ) -> None:
     reel = f"https://www.instagram.com/reel/{uuid.uuid4().hex[:11]}/"
-    first = client.post("/ingest", json={"url": reel + "?exln=MXY4bnFw"}, headers=auth)
-    second = client.post("/ingest", json={"url": reel + "?dlrf=MXY4bnFw"}, headers=auth)
+    first = client.post("/v1/ingest", json={"url": reel + "?exln=MXY4bnFw"}, headers=auth)
+    second = client.post("/v1/ingest", json={"url": reel + "?dlrf=MXY4bnFw"}, headers=auth)
     assert first.status_code == 202, first.text
     assert second.status_code == 202, second.text
     assert second.json()["item"]["id"] == first.json()["item"]["id"]
@@ -78,9 +80,9 @@ def test_sharing_a_failed_link_again_retries_it(
     client: TestClient, auth: dict[str, str], jobs: Jobs
 ) -> None:
     url = f"https://example.com/failed/{uuid.uuid4().hex[:8]}"
-    item_id = client.post("/ingest", json={"url": url}, headers=auth).json()["item"]["id"]
+    item_id = client.post("/v1/ingest", json={"url": url}, headers=auth).json()["item"]["id"]
     _set_failed(item_id)
-    again = client.post("/ingest", json={"url": url}, headers=auth)
+    again = client.post("/v1/ingest", json={"url": url}, headers=auth)
     assert again.status_code == 202, again.text
     item = again.json()["item"]
     assert item["id"] == item_id
@@ -98,7 +100,7 @@ def test_files_with_the_same_name_are_separate_items(
     ids = []
     for _ in range(2):
         resp = client.post(
-            "/ingest/file", files={"file": ("image.png", PNG, "image/png")}, headers=auth
+            "/v1/ingest/file", files={"file": ("image.png", PNG, "image/png")}, headers=auth
         )
         assert resp.status_code == 202, resp.text
         assert resp.json()["item"]["title"] == "image.png"
@@ -168,8 +170,7 @@ def test_the_first_page_says_how_many_items_there_are(
         {"limit": 2, "source": "webpage"},
     ):
         assert "x-item-count" not in client.get("/v1/items", params=params, headers=auth).headers
-    # The cascade deletes the items through the trigger too.
-    assert client.delete("/auth/me", headers=auth).status_code == 204
+    assert client.delete("/v1/auth/me", headers=auth).status_code == 204
 
 
 def test_changes_lists_what_changed_and_what_was_deleted(

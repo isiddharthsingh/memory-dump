@@ -19,12 +19,12 @@ def two_users(client: TestClient) -> Iterator[tuple[dict[str, str], dict[str, st
     a = signup(client, unique_email("dev"))
     b = signup(client, unique_email("dev"))
     yield a, b
-    client.delete("/auth/me", headers=a)
-    client.delete("/auth/me", headers=b)
+    client.delete("/v1/auth/me", headers=a)
+    client.delete("/v1/auth/me", headers=b)
 
 
 def _count(client: TestClient, auth: dict[str, str]) -> int:
-    resp = client.get("/devices/count", headers=auth)
+    resp = client.get("/v1/devices/count", headers=auth)
     assert resp.status_code == 200, resp.text
     return resp.json()["count"]
 
@@ -32,7 +32,7 @@ def _count(client: TestClient, auth: dict[str, str]) -> int:
 def test_register_apns_token(client: TestClient, two_users: tuple) -> None:
     a, _ = two_users
     body = {"push_token": secrets.token_hex(32), "apns_env": "sandbox", "platform": "ios"}
-    resp = client.post("/devices/register", json=body, headers=a)
+    resp = client.post("/v1/devices/register", json=body, headers=a)
     assert resp.status_code == 200, resp.text
     assert _count(client, a) == 1
 
@@ -49,7 +49,7 @@ def test_register_apns_token(client: TestClient, two_users: tuple) -> None:
 )
 def test_register_rejects_bad_input(client: TestClient, two_users: tuple, body: dict) -> None:
     a, _ = two_users
-    resp = client.post("/devices/register", json=body, headers=a)
+    resp = client.post("/v1/devices/register", json=body, headers=a)
     assert resp.status_code == 422, resp.text
     assert _count(client, a) == 0
 
@@ -57,9 +57,11 @@ def test_register_rejects_bad_input(client: TestClient, two_users: tuple, body: 
 def test_same_token_moves_to_the_new_user(client: TestClient, two_users: tuple) -> None:
     a, b = two_users
     token = secrets.token_hex(32)
-    client.post("/devices/register", json={"push_token": token, "apns_env": "sandbox"}, headers=a)
+    client.post(
+        "/v1/devices/register", json={"push_token": token, "apns_env": "sandbox"}, headers=a
+    )
     resp = client.post(
-        "/devices/register", json={"push_token": token, "apns_env": "production"}, headers=b
+        "/v1/devices/register", json={"push_token": token, "apns_env": "production"}, headers=b
     )
     assert resp.status_code == 200, resp.text
     assert _count(client, a) == 0
@@ -70,12 +72,10 @@ def test_signing_out_unregisters_only_your_own_token(client: TestClient, two_use
     a, b = two_users
     token = secrets.token_hex(32)
     body = {"push_token": token, "apns_env": "sandbox", "platform": "ios"}
-    assert client.post("/devices/register", json=body, headers=a).status_code == 200
-    # Someone else can't take it off a's account.
-    assert client.delete(f"/devices/{token}", headers=b).status_code == 204
+    assert client.post("/v1/devices/register", json=body, headers=a).status_code == 200
+    assert client.delete(f"/v1/devices/{token}", headers=b).status_code == 204
     assert _count(client, a) == 1
     assert client.delete(f"/v1/devices/{token}", headers=a).status_code == 204
     assert _count(client, a) == 0
-    # Already gone, and a malformed token, the same as ever.
-    assert client.delete(f"/devices/{token}", headers=a).status_code == 204
-    assert client.delete("/devices/not-a-token", headers=a).status_code == 422
+    assert client.delete(f"/v1/devices/{token}", headers=a).status_code == 204
+    assert client.delete("/v1/devices/not-a-token", headers=a).status_code == 422

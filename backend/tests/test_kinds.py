@@ -25,8 +25,8 @@ def client() -> Iterator[TestClient]:
 @pytest.fixture
 def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
     headers = signup(client)
-    yield headers, uuid.UUID(client.get("/auth/me", headers=headers).json()["id"])
-    client.delete("/auth/me", headers=headers)
+    yield headers, uuid.UUID(client.get("/v1/auth/me", headers=headers).json()["id"])
+    client.delete("/v1/auth/me", headers=headers)
 
 
 @pytest.fixture
@@ -124,7 +124,7 @@ def test_the_map_gets_every_place_of_the_users_items_only(
 
     stranger = signup(client)
     try:
-        stranger_id = uuid.UUID(client.get("/auth/me", headers=stranger).json()["id"])
+        stranger_id = uuid.UUID(client.get("/v1/auth/me", headers=stranger).json()["id"])
         theirs = _item(
             db,
             stranger_id,
@@ -157,7 +157,7 @@ def test_the_map_gets_every_place_of_the_users_items_only(
             == 404
         )
     finally:
-        client.delete("/auth/me", headers=stranger)
+        client.delete("/v1/auth/me", headers=stranger)
     assert client.get("/v1/items/places").status_code == 401
 
     detail = client.get(f"/v1/items/{crawl}", headers=auth).json()
