@@ -25,9 +25,9 @@ struct AskBackend {
     savedChats: { try? await APIClient.saved.chats() },
     savedChat: { try? await APIClient.saved.chat($0) },
     tags: { try await APIClient.shared.tags() },
-    wiki: { try await APIClient.shared.wiki() },
+    wiki: { try await APIClient.shared.wiki(limit: APIClient.wikiLimit) },
     savedTags: { try? await APIClient.saved.tags() },
-    savedWiki: { try? await APIClient.saved.wiki() },
+    savedWiki: { try? await APIClient.saved.wiki(limit: APIClient.wikiLimit) },
     saves: .shared)
 }
 

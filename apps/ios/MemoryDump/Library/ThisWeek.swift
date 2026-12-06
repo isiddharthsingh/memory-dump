@@ -29,8 +29,11 @@ enum WeekAlert {
     await LocalAlerts.replace(.week, with: [request])
   }
 
-  /// Sunday 17:00 UTC in the phone's time zone, moved into 9 AM–9 PM: a
-  /// weekday, hour and minute for a weekly trigger.
+  private static let sunday = 1
+  private static let pageWritingStartHourUTC = 16
+  private static let alertHourUTC = pageWritingStartHourUTC + 1
+  private static let localAlertHours = 9..<21
+
   static func fireTime(timeZone: TimeZone = .current, now: Date = .now) -> DateComponents {
     var utc = Calendar(identifier: .gregorian)
     utc.timeZone = TimeZone(identifier: "UTC")!
@@ -38,14 +41,14 @@ enum WeekAlert {
     local.timeZone = timeZone
     let written =
       utc.nextDate(
-        after: now, matching: DateComponents(hour: 17, minute: 0, second: 0, weekday: 1),
+        after: now, matching: DateComponents(hour: alertHourUTC, minute: 0, second: 0, weekday: sunday),
         matchingPolicy: .nextTime) ?? now
     var fire = written
     let hour = local.component(.hour, from: written)
-    if hour < 9 {
-      fire = local.date(bySettingHour: 9, minute: 0, second: 0, of: written) ?? written
-    } else if hour >= 21, let next = local.date(byAdding: .day, value: 1, to: written) {
-      fire = local.date(bySettingHour: 9, minute: 0, second: 0, of: next) ?? written
+    if hour < localAlertHours.lowerBound {
+      fire = local.date(bySettingHour: localAlertHours.lowerBound, minute: 0, second: 0, of: written) ?? written
+    } else if hour >= localAlertHours.upperBound, let next = local.date(byAdding: .day, value: 1, to: written) {
+      fire = local.date(bySettingHour: localAlertHours.lowerBound, minute: 0, second: 0, of: next) ?? written
     } else if local.component(.minute, from: written) > 0 {
       fire = local.nextDate(after: written, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? written
     }

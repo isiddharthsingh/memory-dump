@@ -40,7 +40,7 @@ final class AppModel {
   init() {
     session = store.current()
     store.onSignedOut = { [weak self] in
-      Self.forgetSavedCopies(queue: false)
+      Self.forgetSavedCopies(droppingUnsentShares: false)
       self?.session = nil
       self?.stopSendingQueue()
     }
@@ -78,7 +78,7 @@ final class AppModel {
     }
     stopSendingQueue()
     store.clear()
-    Self.forgetSavedCopies(queue: true)
+    Self.forgetSavedCopies(droppingUnsentShares: true)
     queued = []
     session = nil
   }
@@ -87,7 +87,7 @@ final class AppModel {
     try await APIClient.shared.deleteAccount()
     stopSendingQueue()
     store.clear()
-    Self.forgetSavedCopies(queue: true)
+    Self.forgetSavedCopies(droppingUnsentShares: true)
     queued = []
     session = nil
   }
@@ -140,11 +140,7 @@ final class AppModel {
     Task { await OfflineSync.run() }
   }
 
-  /// Nothing from an account stays on the phone after it signs out. Its
-  /// unsent shares go too when the person signs out or deletes the account
-  /// (`queue`); when the session just ended (refused, or the account deleted
-  /// elsewhere) they wait for the next sign-in, as the share extension says.
-  private static func forgetSavedCopies(queue: Bool) {
+  private static func forgetSavedCopies(droppingUnsentShares: Bool) {
     SavedResponses.shared.clear()
     ImageCache.clear()
     APIClient.forgetExports()
@@ -154,9 +150,8 @@ final class AppModel {
     TryOne.shared.forget()
     WeekAlert.forget()
     Task { await NearbyAlerts.shared.forget() }
-    // A session that ended on its own may end while the extension is copying.
-    ShareQueue.clearInbox(keepingRecent: !queue)
-    if queue { ShareQueue.clear() }
+    ShareQueue.clearInbox(keepingRecent: !droppingUnsentShares)
+    if droppingUnsentShares { ShareQueue.clear() }
   }
 
   func becameActive() async {
@@ -164,8 +159,7 @@ final class AppModel {
     APIClient.shared.checkBuildAgain()
     if session != nil {
       session = store.current()
-      // Or ended it, when the server refused its refresh there.
-      if session == nil { Self.forgetSavedCopies(queue: false) }
+      if session == nil { Self.forgetSavedCopies(droppingUnsentShares: false) }
     }
     guard session != nil else { return }
     Task { await refreshProfile() }
@@ -231,31 +225,27 @@ final class AppModel {
     if tapped {
       if kind == .week { router.show(.week) } else if let item { router.show(.item(item)) }
     }
-    // A reminder's buttons act only while it is still the save's reminder: one
-    // that rang Monday doesn't clear or move the Friday one set since.
-    var current = false
+    var isStillTheReminder = false
     if kind == .reminder, let item {
       await Reminders.shared.sync()
-      current = Reminders.isCurrent(at, Reminders.shared.time(of: item))
+      isStillTheReminder = Reminders.isCurrent(at, Reminders.shared.time(of: item))
     }
     switch (kind, LocalAlerts.Action(rawValue: action)) {
     case (.week, _):
       break
     case (_, _) where tapped:
-      // Opened from its reminder: it has done its job.
-      guard current, let item else { return }
+      guard isStillTheReminder, let item else { return }
       _ = try? await Reminders.shared.set(item, at: nil)
       libraryVersion += 1
     case (.reminder, .remindTomorrow?):
-      guard current, let item,
+      guard isStillTheReminder, let item,
         let tomorrow = ReminderChoice.presets().first(where: { $0.label == "Tomorrow morning" })
       else { return }
       _ = try? await Reminders.shared.set(item, at: tomorrow.date)
     case (_, .done?):
       guard let item else { return }
       _ = try? await APIClient.shared.setDone(item, true)
-      if current { _ = try? await Reminders.shared.set(item, at: nil) }
-      // The coming days' nudges may name it again; plan them without it.
+      if isStillTheReminder { _ = try? await Reminders.shared.set(item, at: nil) }
       if kind == .tryOne { await TryOne.shared.schedule() }
       libraryVersion += 1
     case (.tryOne, .snooze?):
@@ -272,14 +262,19 @@ final class AppModel {
     if !isSendingQueue { stopSendingQueue() }
   }
 
-  // MARK: Share queue
+  private static let firstQueueRetry: Double = 5
+  private static let longestQueueRetry: Double = 30
+
+  private var canSendQueue: Bool {
+    isActive && session?.user.aiConsentAt != nil && !queued.isEmpty && APIClient.shared.updateRequired == nil
+  }
 
   func sendQueue() {
     queued = ShareQueue.pending()
-    guard isActive, session?.user.aiConsentAt != nil, !queued.isEmpty, !isSendingQueue else { return }
+    guard canSendQueue, !isSendingQueue else { return }
     queueTask?.cancel()
     queueTask = Task {
-      var pause = 5
+      var pause = Self.firstQueueRetry
       while true {
         isSendingQueue = true
         let result = await ShareQueue.flush()
@@ -293,15 +288,11 @@ final class AppModel {
         if result.refused > 0 {
           show("\(Format.plural(result.refused, "share")) couldn’t be sent and were removed.", ok: false)
         }
-        if queued.isEmpty || session?.user.aiConsentAt == nil || !isActive
-          || APIClient.shared.updateRequired != nil
-        {
-          return
-        }
+        guard canSendQueue else { return }
         let retryAfter = ShareQueue.notBefore?.timeIntervalSinceNow ?? 0
-        try? await Task.sleep(for: .seconds(max(Double(pause), retryAfter)))
+        try? await Task.sleep(for: .seconds(max(pause, retryAfter)))
         guard !Task.isCancelled else { return }
-        pause = min(pause * 2, 30)
+        pause = min(pause * 2, Self.longestQueueRetry)
       }
     }
   }

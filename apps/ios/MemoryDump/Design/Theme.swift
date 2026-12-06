@@ -36,14 +36,14 @@ enum Palette {
   static let failedSoft = Color(light: 0xFDEDED, dark: 0x3D1A18)
   static let ready = Color(light: 0x1F7A47, dark: 0x4CC27E)
 
-  private static var shadows: [Double: Color] = [:]
+  private static var stableShadows: [Double: Color] = [:]
 
   static func shadow(_ opacity: Double) -> Color {
-    if let shadow = shadows[opacity] { return shadow }
+    if let shadow = stableShadows[opacity] { return shadow }
     let shadow = Color(dynamic: {
       $0.isDark ? .black.withAlphaComponent(min(1, opacity * 3.5)) : UIColor(hex: 0x17171B).withAlphaComponent(opacity)
     })
-    shadows[opacity] = shadow
+    stableShadows[opacity] = shadow
     return shadow
   }
 
@@ -74,13 +74,17 @@ struct Swatch: Hashable {
   private static let topics: [Swatch] = [.butter, .salmon, .mint, .sky, .lilac, .pink]
 
   static func topic(_ slug: String) -> Swatch {
-    var h = Format.fnv1a(slug)
+    topics[Int(murmur3Finalize(Format.fnv1a(slug)) % UInt32(topics.count))]
+  }
+
+  private static func murmur3Finalize(_ hash: UInt32) -> UInt32 {
+    var h = hash
     h ^= h >> 16
     h = h &* 0x85EB_CA6B
     h ^= h >> 13
     h = h &* 0xC2B2_AE35
     h ^= h >> 16
-    return topics[Int(h % UInt32(topics.count))]
+    return h
   }
 }
 

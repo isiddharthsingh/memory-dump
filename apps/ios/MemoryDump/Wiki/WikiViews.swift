@@ -70,9 +70,9 @@ struct WikiListView: View {
   }
 
   private func load() async {
-    if pages == nil { pages = try? await APIClient.saved.wiki() }
+    if pages == nil { pages = try? await APIClient.saved.wiki(limit: APIClient.wikiLimit) }
     do {
-      pages = try await APIClient.shared.wiki()
+      pages = try await APIClient.shared.wiki(limit: APIClient.wikiLimit)
       error = nil
     } catch {
       if pages == nil { self.error = error }
@@ -228,18 +228,20 @@ final class WikiPageModel {
 
   init(slug: String) { self.slug = slug }
 
+  private static let rewritePolls = 20
+  private static let rewritePollInterval: Duration = .seconds(3)
+
   var title: String { page.map { Format.topicTitle($0.title) } ?? "" }
 
   func load() async {
     if page == nil, let saved = try? await APIClient.saved.wikiPage(slug) {
-      show(saved, list: (try? await APIClient.saved.wiki()) ?? [])
+      show(saved, list: try? await APIClient.saved.wiki(limit: APIClient.wikiLimit))
     }
     do {
       async let pageResult = APIClient.shared.wikiPage(slug)
-      // The list gives wikilinks and linked topics their real titles.
-      async let list = try? APIClient.shared.wiki()
+      async let list = try? APIClient.shared.wiki(limit: APIClient.wikiLimit)
       let page = try await pageResult
-      show(page, list: await list ?? [])
+      show(page, list: await list)
       error = nil
     } catch {
       if page == nil { self.error = error }
@@ -247,9 +249,8 @@ final class WikiPageModel {
     await loadSources()
   }
 
-  /// An empty `list` keeps the titles already known.
-  private func show(_ page: TopicPageDetail, list: [TopicPageSummary]) {
-    if !list.isEmpty {
+  private func show(_ page: TopicPageDetail, list: [TopicPageSummary]? = nil) {
+    if let list {
       titles = Dictionary(list.map { ($0.slug, $0.title) }, uniquingKeysWith: { a, _ in a })
     }
     self.page = page
@@ -260,15 +261,15 @@ final class WikiPageModel {
 
   func correct(_ text: String) async throws {
     let sent = try await APIClient.shared.addCorrection(slug, text: text)
-    show(sent, list: [])
+    show(sent)
     rewriting = true
     Task {
       defer { rewriting = false }
-      for _ in 0..<20 {
-        try? await Task.sleep(for: .seconds(3))
+      for _ in 0..<Self.rewritePolls {
+        try? await Task.sleep(for: Self.rewritePollInterval)
         guard let now = try? await APIClient.shared.wikiPage(slug) else { continue }
         if now.version != sent.version {
-          show(now, list: [])
+          show(now)
           await loadSources()
           return
         }
@@ -278,7 +279,7 @@ final class WikiPageModel {
 
   func remove(_ correction: Correction) async {
     if let page = try? await APIClient.shared.removeCorrection(slug, id: correction.id) {
-      show(page, list: [])
+      show(page)
       Haptics.success()
     } else {
       Haptics.error()

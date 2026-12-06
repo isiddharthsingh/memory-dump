@@ -225,14 +225,14 @@ struct Chip: View {
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
       .frame(minHeight: 40)
-      // A capsule on one line; a label long enough to wrap keeps round corners
-      // instead of turning into a stadium.
-      .background(selected ? Palette.ink : Palette.card, in: .rect(cornerRadius: 20))
-      .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(selected ? .clear : Palette.hairline) }
-      .contentShape(.rect(cornerRadius: 20))
+      .background(selected ? Palette.ink : Palette.card, in: Self.wrappingCapsule)
+      .overlay { Self.wrappingCapsule.strokeBorder(selected ? .clear : Palette.hairline) }
+      .contentShape(Self.wrappingCapsule)
     }
     .buttonStyle(.plain)
   }
+
+  private static let wrappingCapsule = RoundedRectangle(cornerRadius: 20)
 }
 
 struct Eyebrow: View {

@@ -42,14 +42,10 @@ final class ShareModel {
         return
       }
       phase = .sending
-      if let user = SessionStore.shared.current()?.user, user.aiConsentAt == nil {
-        let fresh = try? await APIClient.shared.profile(timeout: APIClient.shareTimeout)
-        if let fresh { _ = await SessionStore.shared.setUser(fresh) }
-        if fresh?.aiConsentAt == nil {
-          phase = .queued("Open Memory Dump and allow AI processing, and it sends.")
-          await finish(after: .seconds(1.8))
-          return
-        }
+      if await lacksAIConsent() {
+        phase = .queued("Open Memory Dump and allow AI processing, and it sends.")
+        await finish(after: .seconds(1.8))
+        return
       }
       switch await ShareQueue.send(entry) {
       case .sent:
@@ -75,6 +71,13 @@ final class ShareModel {
   func cancel() {
     task?.cancel()
     Task { await finish() }
+  }
+
+  private func lacksAIConsent() async -> Bool {
+    guard let user = SessionStore.shared.current()?.user, user.aiConsentAt == nil else { return false }
+    let fresh = try? await APIClient.shared.profile(timeout: APIClient.shareTimeout)
+    if let fresh { _ = await SessionStore.shared.setUser(fresh) }
+    return fresh?.aiConsentAt == nil
   }
 
   private func enqueue(_ payload: SharePayload) throws -> QueuedShare {

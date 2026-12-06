@@ -97,8 +97,7 @@ final class APIClient {
       return (items, saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
     }
     let count = response.value(forHTTPHeaderField: "X-Item-Count").flatMap { Int($0) }
-    // Not if the account signed out while this was on its way.
-    if let count, store.current()?.user.id == user {
+    if let count, isStillSignedIn(user) {
       saves.write(Data(String(count).utf8), Self.itemCountKey, user: user)
     }
     return (items, count)
@@ -257,8 +256,7 @@ final class APIClient {
     let saved: ChatSummary = try await send(
       "/chats/\(chat.id.lower)", method: "PUT",
       body: ChatBody(turns: chat.turns, version: chat.version ?? 0))
-    // Not if the account signed out while this was on its way.
-    if let user, store.current()?.user.id == user { saves.keep(chat, as: saved, user: user) }
+    if let user, isStillSignedIn(user) { saves.keep(chat, as: saved, user: user) }
     return saved
   }
 
@@ -267,10 +265,10 @@ final class APIClient {
     forget("/chats/\(id.lower)")
   }
 
-  // MARK: Wiki
+  static let wikiLimit = 100
 
-  func wiki() async throws -> [TopicPageSummary] {
-    try await send("/wiki")
+  func wiki(limit: Int) async throws -> [TopicPageSummary] {
+    try await send("/wiki", query: ["limit": String(limit)])
   }
 
   func wikiPage(_ slug: String) async throws -> TopicPageDetail {
@@ -433,19 +431,14 @@ final class APIClient {
       } perform: { req in
         try await self.http.data(for: req)
       }
-      // Set only on a change: every set re-renders the views that show it.
-      if isOffline { isOffline = false }
-      // Unchanged since the saved copy; the server did answer, so not offline.
+      isOffline = false
       if resp.statusCode == 304, let cached { return (cached.data, resp) }
-      // Not if the account signed out while this was on its way.
-      if let key, let user, store.current()?.user.id == user {
+      if let key, let user, isStillSignedIn(user) {
         saves.write(data, key, user: user, etag: resp.value(forHTTPHeaderField: "ETag"))
       }
       return (data, resp)
     } catch let error where error.isUnreachable {
-      // Reads are what show saved copies; a write that fails changes none.
-      if isRead, !isOffline { isOffline = true }
-      // A read falls back to the saved copy; a write has to fail.
+      if isRead { isOffline = true }
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
       throw error
     }
@@ -483,7 +476,10 @@ final class APIClient {
     return path + "?" + items.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
   }
 
-  /// Drops the saved copy of something deleted, so it can't be opened offline.
+  private func isStillSignedIn(_ user: UUID) -> Bool {
+    store.current()?.user.id == user
+  }
+
   private func forget(_ path: String) {
     guard let user = store.current()?.user.id else { return }
     saves.remove(Self.savedKey(path, [:]), user: user)
@@ -531,6 +527,12 @@ final class APIClient {
     unversioned.contains(path) ? path : "/v1" + path
   }
 
+  private static let localFallbackTimeout: TimeInterval = 10
+
+  private static func hasLocalFallback(method: String, path: String) -> Bool {
+    method == "GET" || path.hasPrefix("/chats/")
+  }
+
   func request(
     _ path: String, method: String = "GET", query: [String: String?] = [:],
     body: (any Encodable)? = nil, token: String?, timeout: TimeInterval? = nil
@@ -543,8 +545,8 @@ final class APIClient {
     req.setValue(Self.build, forHTTPHeaderField: "X-App-Build")
     if let timeout {
       req.timeoutInterval = timeout
-    } else if method == "GET" || path.hasPrefix("/chats/") {
-      req.timeoutInterval = 10
+    } else if Self.hasLocalFallback(method: method, path: path) {
+      req.timeoutInterval = Self.localFallbackTimeout
     }
     if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
     if let body {

@@ -62,23 +62,20 @@ final class TryOne {
     enabled && picks[Self.dayKey(.now)] == id.lower
   }
 
-  /// Bumped at sign-out, so a schedule under way then writes nothing.
-  private var generation = 0
+  private var signOuts = 0
 
   func schedule() async {
     guard enabled, SessionStore.shared.current() != nil else {
       await LocalAlerts.replace(.tryOne, with: [])
       return
     }
-    let started = generation
-    // Every page, so the oldest how-tos, which come first, are in the round.
+    let signOutsBefore = signOuts
     guard await LocalAlerts.allowed(),
       let howtos = try? await APIClient.everyPage(limit: 200, { before in
         try await APIClient.shared.listItems(limit: 200, before: before, status: .ready, kind: "howto", done: false)
       })
     else { return }
-    // Signed out (or turned off) meanwhile: these are the last account's.
-    guard started == generation, enabled else { return }
+    guard signOuts == signOutsBefore, enabled else { return }
     let byID = Dictionary(howtos.map { ($0.id.lower, $0) }, uniquingKeysWith: { a, _ in a })
     let oldestFirst = howtos.sorted { $0.createdAt < $1.createdAt }.map(\.id.lower)
     let plan = Self.plan(
@@ -132,7 +129,7 @@ final class TryOne {
   }
 
   func forget() {
-    generation += 1
+    signOuts += 1
     enabled = false
     minutes = Self.defaultMinutes
     picks = [:]

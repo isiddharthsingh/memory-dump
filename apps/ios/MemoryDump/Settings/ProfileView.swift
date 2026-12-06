@@ -95,28 +95,38 @@ struct ProfileView: View {
     phone = number.text
   }
 
+  private enum PhoneEdit {
+    case keep
+    case remove
+    case set(String)
+
+    var sent: String? {
+      switch self {
+      case .keep: nil
+      case .remove: ""
+      case .set(let number): number
+      }
+    }
+  }
+
   private func save() async {
     guard !saving else { return }
-    var number: String?
+    var edit = PhoneEdit.keep
     if hasPhone, !phoneUntouched {
-      number = country.number(phone)
-      guard number != nil else {
+      guard let number = country.number(phone) else {
         error = DialCode.refusal
         Haptics.error()
         return
       }
+      if number != loaded.phone { edit = .set(number) }
     } else if phoneRemoved {
-      // An empty number is how the server is told to remove it.
-      number = ""
+      edit = .remove
     }
     saving = true
     error = nil
     defer { saving = false }
     do {
-      // Nil for a number that wasn't touched or reads as the saved one; ""
-      // for one that was removed.
-      try await app.updateProfile(
-        name: nameChanged ? trimmedName : nil, phone: number == loaded.phone ? nil : number)
+      try await app.updateProfile(name: nameChanged ? trimmedName : nil, phone: edit.sent)
       Haptics.success()
       dismiss()
     } catch is URLError {

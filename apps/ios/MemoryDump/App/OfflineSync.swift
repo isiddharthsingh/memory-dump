@@ -48,7 +48,7 @@ enum OfflineSync {
         if !changes.changed.isEmpty || !changes.deleted.isEmpty { _ = try await walkLibrary(api) }
       }
 
-      let pages = try await live(api) { try await api.wiki() }
+      let pages = try await live(api) { try await api.wiki(limit: APIClient.wikiLimit) }
       let slugs = Set(pages.map(\.slug))
       for slug in manifest.wiki.keys where !slugs.contains(slug) {
         do {

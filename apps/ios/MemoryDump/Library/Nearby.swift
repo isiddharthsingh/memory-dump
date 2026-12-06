@@ -272,19 +272,14 @@ final class NearbyAlerts: NSObject, CLLocationManagerDelegate {
     return made
   }
 
+  private func hasMovedAway(to fix: CLLocation) -> Bool {
+    guard let from = pickedFrom else { return true }
+    return fix.timestamp > from.timestamp && fix.distance(from: from) >= Self.moveRadius / 2
+  }
+
   private func handle(_ id: String, state: CLMonitor.Event.State) async {
     if id == Key.here {
-      // Moved away from where the places were picked: pick again from a fix
-      // asked for now. Only a real "left" (a new condition first reports
-      // unknown), and only from a fix that is newer and actually away from
-      // the last pick: picking again from the same spot would put the region
-      // back where iOS says it was left, round and round.
-      guard state == .unsatisfied, let fix = await freshLocation() else { return }
-      if let from = pickedFrom,
-        fix.timestamp <= from.timestamp || fix.distance(from: from) < Self.moveRadius / 2
-      {
-        return
-      }
+      guard state == .unsatisfied, let fix = await freshLocation(), hasMovedAway(to: fix) else { return }
       await refresh()
       return
     }
