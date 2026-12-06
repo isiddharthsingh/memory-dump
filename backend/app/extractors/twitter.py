@@ -7,7 +7,14 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.extractors.base import ExtractedContent, detect_source, flatten, get_extractor
+from app.extractors.base import (
+    ExtractedContent,
+    Spliced,
+    detect_source,
+    flatten,
+    get_extractor,
+    sections,
+)
 from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
 log = logging.getLogger(__name__)
@@ -84,37 +91,32 @@ def compose(
     author = tweet.get("author") or {}
     name = author.get("name") or author.get("screen_name")
     article = tweet.get("article")
-    parts: list[str] = []
-    if name:
-        parts.append(f"Author: {name}")
-    if text := flatten(tweet.get("text")):
-        parts.append("Tweet:\n" + text)
-    if quoted := _quoted(tweet.get("quote")):
-        parts.append("Quoted post:\n" + quoted)
-    if media := _media_line(tweet):
-        parts.append("Media: " + media)
+    about: list[tuple[str, str | None] | Spliced] = []
     if article:
-        if title := article.get("title"):
-            parts.append(f"Title: {title}")
-        if body := article_markdown(article) or flatten(article.get("preview_text")):
-            parts.append("Body:\n" + body)
+        about.append(("Title: ", article.get("title")))
+        about.append(("Body:\n", article_markdown(article) or article.get("preview_text")))
     elif link and linked and linked.raw_text and not linked.raw_text.startswith("URL:"):
         # Anything but the stub a bot-walled page leaves.
-        parts.append(f"Link: {link}")
-        parts.append(linked.raw_text)
+        about.append(("Link: ", link))
+        about.append(Spliced(linked.raw_text))
     elif card := tweet.get("card"):
         summary = " — ".join(s for s in (card.get("title"), card.get("description")) if s)
         if summary:
-            parts.append(f"Link: {card.get('url')}\n{summary}")
-    if share_text:
-        parts.append("User note:\n" + share_text)
+            about.append(("Link: ", "\n".join(s for s in (card.get("url"), summary) if s)))
 
     return ExtractedContent(
         title=(article or {}).get("title") or (f"Post by {name}" if name else "Post on X"),
         author=name,
         site_name="X",
         thumbnail_url=_thumbnail(tweet) or (linked.thumbnail_url if linked else None),
-        raw_text="\n\n".join(parts) or None,
+        raw_text=sections(
+            ("Author: ", name),
+            ("Tweet:\n", tweet.get("text")),
+            ("Quoted post:\n", _quoted(tweet.get("quote"))),
+            ("Media: ", _media_line(tweet)),
+            *about,
+            ("User note:\n", share_text),
+        ),
     )
 
 
@@ -215,22 +217,20 @@ async def _from_oembed(
         resp.raise_for_status()
         data = resp.json()
     except (httpx.HTTPError, ValueError):
-        return ExtractedContent(raw_text=share_text or url, site_name="X")
+        return ExtractedContent(
+            raw_text=sections(("URL: ", url), ("User note:\n", share_text)), site_name="X"
+        )
 
     author = data.get("author_name")
-    text = _oembed_text(data.get("html") or "")
-    parts: list[str] = []
-    if author:
-        parts.append(f"Author: {author}")
-    if text:
-        parts.append("Tweet:\n" + text)
-    if share_text:
-        parts.append("User note:\n" + share_text)
     return ExtractedContent(
         title=f"Post by {author}" if author else "Post on X",
         author=author,
         site_name="X",
-        raw_text="\n\n".join(parts) or None,
+        raw_text=sections(
+            ("Author: ", author),
+            ("Tweet:\n", _oembed_text(data.get("html") or "")),
+            ("User note:\n", share_text),
+        ),
     )
 
 

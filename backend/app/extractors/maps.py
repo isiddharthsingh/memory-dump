@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, unquote_plus, urlsplit
 
-from app.extractors.base import ExtractedContent, flatten
+from app.extractors.base import ExtractedContent, flatten, sections
 
 _GOOGLE = re.compile(r"^(www\.|maps\.)?google\.(com|[a-z]{2}|com?\.[a-z]{2})$")
 # A point on the map, not a place's name.
@@ -59,16 +59,15 @@ def page(url: str, meta: dict[str, str], share_text: str | None) -> ExtractedCon
         about = bool(name) and title.casefold().startswith(name)
         if not about:
             title = text
-    sections = [f"Title: {title}"] if title else []
-    if text is not None:
-        sections.append(f"Place: {text}")
-    if about and (summary := flatten(meta.get("og:description") or meta.get("description"))):
-        sections.append(f"Summary: {summary}")
-    if note := flatten(share_text):
-        sections.append("User note:\n" + note)
+    summary = meta.get("og:description") or meta.get("description") if about else None
     return ExtractedContent(
         title=title or None,
         thumbnail_url=(meta.get("og:image") or None) if about else None,
         site_name="Google Maps",
-        raw_text="\n\n".join(sections) or None,
+        raw_text=sections(
+            ("Title: ", title),
+            ("Place: ", text),
+            ("Summary: ", summary),
+            ("User note:\n", share_text),
+        ),
     )

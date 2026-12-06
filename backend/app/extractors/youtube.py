@@ -5,7 +5,7 @@ import logging
 import re
 from urllib.parse import parse_qs, urlparse
 
-from app.extractors.base import ExtractedContent
+from app.extractors.base import ExtractedContent, sections
 
 log = logging.getLogger(__name__)
 
@@ -40,7 +40,7 @@ class YouTubeExtractor:
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
         video_id = extract_video_id(url)
         if not video_id:
-            return ExtractedContent(raw_text=share_text or url)
+            return ExtractedContent(raw_text=sections(("URL: ", url), ("User note:\n", share_text)))
 
         metadata, transcript = await asyncio.gather(
             # The video's own address, rebuilt from its id: yt-dlp parses URLs
@@ -55,24 +55,18 @@ class YouTubeExtractor:
         description = metadata.get("description") or ""
         thumbnail = metadata.get("thumbnail")
 
-        text_parts: list[str] = []
-        if title:
-            text_parts.append(f"Title: {title}")
-        if author:
-            text_parts.append(f"Channel: {author}")
-        if transcript:
-            text_parts.append("Transcript:\n" + transcript)
-        elif description:
-            text_parts.append("Description:\n" + description)
-        if share_text:
-            text_parts.append("User note:\n" + share_text)
-
         return ExtractedContent(
             title=title,
             author=author,
             thumbnail_url=thumbnail,
             site_name="YouTube",
-            raw_text="\n\n".join(p for p in text_parts if p) or None,
+            raw_text=sections(
+                ("Title: ", title),
+                ("Channel: ", author),
+                ("Transcript:\n", transcript),
+                ("Description:\n", None if transcript else description),
+                ("User note:\n", share_text),
+            ),
             extra={
                 "video_id": video_id,
                 "duration": str(metadata.get("duration") or ""),

@@ -12,7 +12,7 @@ import httpx
 
 from app.config import get_settings
 from app.extractors import maps
-from app.extractors.base import ExtractedContent, flatten
+from app.extractors.base import ExtractedContent, flatten, sections
 
 # Tried in order. The Safari UA is the default; if a site walls it off
 # (Medium, some Substack tier links, Cloudflare bot challenges), we retry
@@ -341,21 +341,16 @@ class WebpageExtractor:
         thumb = meta.get("og:image") or meta.get("twitter:image")
         site = meta.get("og:site_name")
 
-        text_parts: list[str] = []
-        if title:
-            text_parts.append(f"Title: {title}")
-        if description:
-            text_parts.append("Summary: " + description)
-        if body:
-            text_parts.append("Body:\n" + body)
-        if note := flatten(share_text):
-            text_parts.append("User note:\n" + note)
-
         return ExtractedContent(
             title=title,
             thumbnail_url=thumb,
             site_name=site,
-            raw_text="\n\n".join(text_parts) or None,
+            raw_text=sections(
+                ("Title: ", title),
+                ("Summary: ", description),
+                ("Body:\n", body),
+                ("User note:\n", share_text),
+            ),
         )
 
     async def _from_reader(
@@ -379,21 +374,11 @@ class WebpageExtractor:
             # still has the link in their inbox.
             return _stub(url, share_text)
 
-        # The reader's markdown keeps paragraphs apart with blank lines.
-        body = flatten(body)
-        text_parts: list[str] = []
-        if title:
-            text_parts.append(f"Title: {title}")
-        if body:
-            text_parts.append("Body:\n" + body)
-        if note := flatten(share_text):
-            text_parts.append("User note:\n" + note)
-
         return ExtractedContent(
             title=title,
             thumbnail_url=None,
             site_name=None,
-            raw_text="\n\n".join(text_parts) or None,
+            raw_text=sections(("Title: ", title), ("Body:\n", body), ("User note:\n", share_text)),
         )
 
     @staticmethod
@@ -467,10 +452,9 @@ def _from_pdf(resp: httpx.Response, share_text: str | None) -> ExtractedContent:
     (after redirects) until the analysis names it."""
     # httpx has decoded the path already.
     name = " ".join(PurePosixPath(resp.url.path).name.split())[:120]
-    note = flatten(share_text)
     return ExtractedContent(
         title=name or None,
-        raw_text="User note:\n" + note if note else None,
+        raw_text=sections(("User note:\n", share_text)),
         pdf=resp.content,
     )
 
@@ -496,14 +480,11 @@ def _looks_like_challenge(title: str | None, body: str | None) -> bool:
 
 
 def _stub(url: str, share_text: str | None) -> ExtractedContent:
-    parts = [f"URL: {url}"]
-    if note := flatten(share_text):
-        parts.append("User note:\n" + note)
     return ExtractedContent(
         title=None,
         thumbnail_url=None,
         site_name=None,
-        raw_text="\n\n".join(parts),
+        raw_text=sections(("URL: ", url), ("User note:\n", share_text)),
     )
 
 

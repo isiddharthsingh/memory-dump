@@ -4,7 +4,7 @@ import base64
 
 from app.config import get_settings
 from app.extractors import reel
-from app.extractors.base import ExtractedContent, flatten
+from app.extractors.base import ExtractedContent, flatten, sections
 from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
 
@@ -57,14 +57,6 @@ class InstagramExtractor:
         title = flatten(meta.get("og:title")) or None
         description = flatten(meta.get("og:description"))
 
-        parts: list[str] = []
-        if title:
-            parts.append(f"Title: {title}")
-        if description:
-            parts.append(f"Description: {description}")
-        if note := flatten(share_text):
-            parts.append("User note:\n" + note)
-
         extra: dict[str, str] = {}
         if image_b64:
             extra["image_b64"] = image_b64
@@ -74,7 +66,9 @@ class InstagramExtractor:
             title=title or "Instagram post",
             thumbnail_url=image_url,
             site_name="Instagram",
-            raw_text="\n\n".join(parts) or None,
+            raw_text=sections(
+                ("Title: ", title), ("Description: ", description), ("User note:\n", share_text)
+            ),
             extra=extra,
         )
 
@@ -111,20 +105,16 @@ def _from_reel(found: reel.Reel, share_text: str | None) -> ExtractedContent:
     handle = f"@{found.handle}" if found.handle else None
     by = found.author or handle
     author = f"{found.author} ({handle})" if found.author and handle else by
-    parts: list[str] = []
-    if author:
-        parts.append(f"Author: {author}")
-    if caption := flatten(found.caption):
-        parts.append("Description:\n" + caption)
-    if found.transcript:
-        parts.append("Transcript:\n" + found.transcript)
-    if note := flatten(share_text):
-        parts.append("User note:\n" + note)
     return ExtractedContent(
         title=f"Reel by {by}" if by else "Instagram reel",
         author=author,
         site_name="Instagram",
         thumbnail_url=found.thumbnail_url,
-        raw_text="\n\n".join(parts) or None,
+        raw_text=sections(
+            ("Author: ", author),
+            ("Description:\n", found.caption),
+            ("Transcript:\n", found.transcript),
+            ("User note:\n", share_text),
+        ),
         frames=found.frames,
     )

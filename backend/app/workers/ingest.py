@@ -32,7 +32,7 @@ from app.db.models import Item, ItemChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient, user_message
 from app.extractors import webpage
-from app.extractors.base import flatten, get_extractor
+from app.extractors.base import Spliced, get_extractor, sections
 from app.notifications import send_to_user
 from app.queue import enqueue, synthesize_job_id
 from app.workers.jobs import job, last_try, later
@@ -121,15 +121,13 @@ def _with_on_screen(raw_text: str | None, on_screen: str | None) -> str | None:
     """A video's raw text with the text its frames show, as its own section."""
     if not on_screen:
         return raw_text
-    return "\n\n".join(part for part in (raw_text, "On screen:\n" + on_screen) if part)
+    return sections(Spliced(raw_text), ("On screen:\n", on_screen))
 
 
 def _with_pdf_text(pdf_text: str | None, raw_text: str | None) -> str | None:
     """A linked PDF's text as the reader's Body section, before the
     extractor's own sections (the user's note)."""
-    body = flatten(pdf_text)
-    parts = ("Body:\n" + body if body else None, raw_text)
-    return "\n\n".join(part for part in parts if part) or None
+    return sections(("Body:\n", pdf_text), Spliced(raw_text))
 
 
 async def _save(

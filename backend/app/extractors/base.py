@@ -31,6 +31,31 @@ def flatten(text: str | None) -> str:
     return "\n".join(line for line in lines if line).strip()
 
 
+@dataclass(frozen=True)
+class Spliced:
+    """Text already in the section layout (another extraction's raw_text),
+    put into `sections` as it is."""
+
+    text: str | None
+
+
+def sections(*parts: tuple[str, str | None] | Spliced) -> str | None:
+    """raw_text in the layout the app's reader parses: `Label: value` sections
+    separated by blank lines. Each part is a label with its separator
+    (`"Title: "`, or `"Body:\\n"` for a value on lines of its own) and a value,
+    flattened so it stays one section; an empty value leaves its section out.
+    Build raw_text only with this: tests/test_conventions.py refuses a
+    hand-joined one."""
+    out: list[str] = []
+    for part in parts:
+        if isinstance(part, Spliced):
+            if part.text and (text := part.text.strip()):
+                out.append(text)
+        elif text := flatten(part[1]):
+            out.append(part[0] + text)
+    return "\n\n".join(out) or None
+
+
 class Extractor(Protocol):
     source: str
 

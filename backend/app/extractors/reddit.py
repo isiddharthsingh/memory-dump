@@ -5,7 +5,7 @@ from urllib.parse import urlparse, urlunparse
 
 import httpx
 
-from app.extractors.base import ExtractedContent
+from app.extractors.base import ExtractedContent, sections
 from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
 MAX_COMMENTS = 10
@@ -47,7 +47,7 @@ class RedditExtractor:
                 data = resp.json()
         except Exception:
             return ExtractedContent(
-                raw_text=share_text or url,
+                raw_text=sections(("URL: ", url), ("User note:\n", share_text)),
                 site_name="Reddit",
             )
 
@@ -100,15 +100,12 @@ def _parse(data: Any, share_text: str | None) -> ExtractedContent:
         ]
         if titles:
             body = "\n".join(f"- {t}" for t in titles[:MAX_LISTING_TITLES])
-            parts = ["Subreddit posts:", body]
-            if share_text:
-                parts.append("User note:\n" + share_text)
             return ExtractedContent(
                 site_name="Reddit",
-                raw_text="\n\n".join(parts),
+                raw_text=sections(("Subreddit posts:\n", body), ("User note:\n", share_text)),
             )
 
-    return ExtractedContent(site_name="Reddit", raw_text=share_text)
+    return ExtractedContent(site_name="Reddit", raw_text=sections(("User note:\n", share_text)))
 
 
 def _first_child(listing: Any) -> dict[str, Any] | None:
@@ -141,30 +138,21 @@ def _post_to_content(
     if thumb in {None, "", "self", "default", "nsfw", "spoiler", "image"}:
         thumb = None
 
-    parts: list[str] = []
-    if title:
-        parts.append(f"Title: {title}")
-    if subreddit:
-        parts.append(f"Subreddit: r/{subreddit}")
-    if author and author != "[deleted]":
-        parts.append(f"Author: u/{author}")
-    if selftext:
-        parts.append("Body:\n" + selftext)
-    elif link_url and not is_self:
-        parts.append(f"Link: {link_url}")
-
-    top_comments = _format_comments(comment_children)
-    if top_comments:
-        parts.append("Top comments:\n" + top_comments)
-    if share_text:
-        parts.append("User note:\n" + share_text)
-
+    known = author if author and author != "[deleted]" else None
     return ExtractedContent(
         title=title,
-        author=author if author and author != "[deleted]" else None,
+        author=known,
         site_name=f"r/{subreddit}" if subreddit else "Reddit",
         thumbnail_url=thumb,
-        raw_text="\n\n".join(parts) or None,
+        raw_text=sections(
+            ("Title: ", title),
+            ("Subreddit: ", f"r/{subreddit}" if subreddit else None),
+            ("Author: ", f"u/{known}" if known else None),
+            ("Body:\n", selftext),
+            ("Link: ", None if selftext or is_self else link_url),
+            ("Top comments:\n", _format_comments(comment_children)),
+            ("User note:\n", share_text),
+        ),
     )
 
 
