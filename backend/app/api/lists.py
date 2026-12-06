@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Sequence
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import (
-    ColumnClause,
     ColumnElement,
     Text,
     and_,
@@ -29,9 +28,7 @@ router = APIRouter(prefix="/lists", tags=["lists"])
 MAX_LISTS = 50
 PREVIEW_ITEMS = 3
 
-# The generated tsvector over an item's title, summary, text, people, handles
-# and brands (alembic 0001); not mapped on the model.
-_FTS_DOC: ColumnClause[Any] = literal_column("items.fts_doc")
+_FTS_DOC = Item.__table__.c.fts_doc
 
 
 def _word(word: str) -> ColumnElement[bool]:

@@ -10,6 +10,7 @@ from sqlalchemy import (
     ARRAY,
     BigInteger,
     Boolean,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -21,9 +22,17 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    Unmapped,
+    mapped_column,
+    relationship,
+    unmapped_column,
+)
 
 EMBED_DIM = 1024  # voyage-3-large
 
@@ -71,6 +80,21 @@ class Item(Base):
         UniqueConstraint("user_id", "idempotency_key", name="uq_items_user_idempotency_key"),
         Index("ix_items_user_created", "user_id", "created_at", "id"),
         Index("ix_items_user_updated", "user_id", "updated_at"),
+        Index("ix_items_created_at", "created_at"),
+        Index("ix_items_status", "status"),
+        Index("ix_items_tags", "tags", postgresql_using="gin"),
+        Index("ix_items_people", "people", postgresql_using="gin"),
+        Index("ix_items_handles", "handles", postgresql_using="gin"),
+        Index("ix_items_brands_products", "brands_products", postgresql_using="gin"),
+        Index("ix_items_fts", "fts_doc", postgresql_using="gin"),
+        Index(
+            "ix_items_unsettled",
+            "updated_at",
+            postgresql_where=text("status IN ('pending', 'processing')"),
+        ),
+        Index(
+            "ix_items_wiki_pending", "updated_at", postgresql_where=text("wiki_status = 'pending'")
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -109,6 +133,14 @@ class Item(Base):
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    fts_doc: Unmapped[str | None] = unmapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english'::regconfig, "
+            "mdmp_item_fts_text(title, summary, raw_text, people, handles, brands_products))",
+            persisted=True,
+        ),
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -124,11 +156,20 @@ class Item(Base):
 
 class ItemChunk(Base):
     __tablename__ = "item_chunks"
-    __table_args__ = (UniqueConstraint("item_id", "ord", name="uq_item_chunks_item_ord"),)
+    __table_args__ = (
+        UniqueConstraint("item_id", "ord", name="uq_item_chunks_item_ord"),
+        Index("ix_item_chunks_fts", "fts", postgresql_using="gin"),
+        Index(
+            "ix_item_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     item_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False
+        UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False, index=True
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -139,13 +180,19 @@ class ItemChunk(Base):
     ord: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    fts: Unmapped[str | None] = unmapped_column(
+        TSVECTOR, Computed("to_tsvector('english'::regconfig, text)", persisted=True)
+    )
 
     item: Mapped[Item] = relationship(back_populates="chunks")
 
 
 class TopicPage(Base):
     __tablename__ = "topic_pages"
-    __table_args__ = (UniqueConstraint("user_id", "slug", name="uq_topic_pages_user_slug"),)
+    __table_args__ = (
+        UniqueConstraint("user_id", "slug", name="uq_topic_pages_user_slug"),
+        Index("ix_topic_pages_fts", "fts_doc", postgresql_using="gin"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -161,6 +208,10 @@ class TopicPage(Base):
     source_item_ids: Mapped[list[uuid.UUID] | None] = mapped_column(ARRAY(UUID(as_uuid=True)))
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     corrections: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    fts_doc: Unmapped[str | None] = unmapped_column(
+        TSVECTOR,
+        Computed("to_tsvector('english'::regconfig, title || ' ' || body_md)", persisted=True),
+    )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
     )
@@ -257,6 +308,13 @@ class TopicPageChunk(Base):
     __tablename__ = "topic_page_chunks"
     __table_args__ = (
         UniqueConstraint("topic_page_id", "ord", name="uq_topic_page_chunks_page_ord"),
+        Index("ix_topic_page_chunks_fts", "fts", postgresql_using="gin"),
+        Index(
+            "ix_topic_page_chunks_embedding",
+            "embedding",
+            postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_cosine_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -264,6 +322,7 @@ class TopicPageChunk(Base):
         UUID(as_uuid=True),
         ForeignKey("topic_pages.id", ondelete="CASCADE"),
         nullable=False,
+        index=True,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -274,6 +333,9 @@ class TopicPageChunk(Base):
     ord: Mapped[int] = mapped_column(Integer, nullable=False)
     text: Mapped[str] = mapped_column(Text, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBED_DIM))
+    fts: Unmapped[str | None] = unmapped_column(
+        TSVECTOR, Computed("to_tsvector('english'::regconfig, text)", persisted=True)
+    )
 
     topic_page: Mapped[TopicPage] = relationship(back_populates="chunks")
 
