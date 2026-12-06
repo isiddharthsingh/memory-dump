@@ -22,7 +22,8 @@ def job_serializer(data: Any) -> bytes:
     repr.
 
     Jobs queued as pickle by a build from before this can't be read: arq
-    fails each one, so drain the queue before upgrading (see AGENTS.md)."""
+    fails each one, so before upgrading from such a build, stop the api and
+    let the worker empty the queue (`arq:queue` in Redis)."""
     return json.dumps(data, default=_json_default, separators=(",", ":")).encode()
 
 

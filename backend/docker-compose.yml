@@ -22,7 +22,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-memory}
       # Used when the volume is first created; changing it later needs
-      # ALTER USER as well (see AGENTS.md).
+      # ALTER USER as well (see POSTGRES_PASSWORD in ../.env.example).
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in backend/.env}
       POSTGRES_DB: ${POSTGRES_DB:-memory_dump}
     volumes:
