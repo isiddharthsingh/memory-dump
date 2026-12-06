@@ -180,7 +180,7 @@ struct PlacesMapView: View {
     }
     .alert("Nearby alerts need two permissions", isPresented: $alertsRefused) {
       Button("Open Settings") {
-        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        SystemSettings.open()
       }
       Button("Not now", role: .cancel) {}
     } message: {

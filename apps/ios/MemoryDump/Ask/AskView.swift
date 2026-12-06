@@ -223,7 +223,7 @@ struct AskView: View {
     ) { problem in
       if problem == .denied {
         Button("Open Settings") {
-          if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+          SystemSettings.open()
         }
       }
       Button("OK", role: .cancel) {}

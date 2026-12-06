@@ -89,9 +89,7 @@ struct SettingsView: View {
             LabeledContent("Being analyzed", value: analyzing == 0 ? "None" : Format.plural(analyzing, "save"))
           }
           Button("Notifications") {
-            // Not through openURL: in the tabs that's the Router, which opens
-            // only web and mail links.
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            SystemSettings.open()
           }
         } header: {
           Text("Saving")
@@ -121,7 +119,7 @@ struct SettingsView: View {
         .tint(Palette.ready)
         .alert("Turn on notifications", isPresented: $nudgesRefused) {
           Button("Open Settings") {
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+            SystemSettings.open()
           }
           Button("Not now", role: .cancel) {}
         } message: {
