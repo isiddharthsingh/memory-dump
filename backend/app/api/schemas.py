@@ -114,17 +114,16 @@ def _unique[T](values: list[T]) -> list[T]:
     return list(dict.fromkeys(values))
 
 
-ListWord = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+LIST_WORDS = 10
+LIST_WORD_CHARS = 40
+
+ListWord = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LIST_WORD_CHARS)
+]
 
 
 class ListFilter(BaseModel):
-    """What a smart list holds: ready items matching any of `words` (in their
-    text or tags), from one of `sources`, of one of `kinds`, done or not.
-    Empty means any. Keys are single words because the app sends request
-    bodies without snake_case conversion; a filter left out is empty, `done`
-    null, as the app's encoder drops nils."""
-
-    words: Annotated[list[ListWord], Field(max_length=10), AfterValidator(_unique)] = Field(
+    words: Annotated[list[ListWord], Field(max_length=LIST_WORDS), AfterValidator(_unique)] = Field(
         default_factory=list
     )
     sources: Annotated[

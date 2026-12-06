@@ -147,6 +147,12 @@ def _sizes(frames: list[str]) -> set[tuple[int, int]]:
     return {Image.open(io.BytesIO(base64.b64decode(f))).size for f in frames}
 
 
+def test_the_image_holds_the_whisper_model_reels_transcribe_with() -> None:
+    import faster_whisper
+
+    faster_whisper.download_model(reel.WHISPER_MODEL, local_files_only=True)
+
+
 def test_the_child_writes_frames_and_a_transcript_beside_the_video(tmp_path: Path) -> None:
     info = {
         "uploader": "Arjay McCandless",
