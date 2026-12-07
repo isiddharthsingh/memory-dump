@@ -55,6 +55,7 @@ final class AskModel {
   var notice: String?
 
   private var stream: Task<Void, Never>?
+  private var batch: TokenBatch?
   @ObservationIgnored private var historyIsLive = false
   @ObservationIgnored private var opening: Task<Void, Never>?
 
@@ -127,6 +128,8 @@ final class AskModel {
   func stop() {
     stream?.cancel()
     stream = nil
+    batch?.flush()
+    batch = nil
     guard var chat, chat.turns.contains(where: \.isStreaming) else { return }
     chat.settle()
     self.chat = chat
@@ -196,8 +199,11 @@ final class AskModel {
 
   private func run(chat: UUID, turn: UUID, question: String, earlier: [Turn]) {
     stream?.cancel()
+    batch?.discard()
     let scope = scope
     step = nil
+    let batch = TokenBatch { text in self.update(chat, turn) { $0.answer += text } }
+    self.batch = batch
     stream = Task {
       do {
         for try await event in backend.ask(question, earlier, scope) {
@@ -205,21 +211,28 @@ final class AskModel {
           switch event {
           case .token(let text):
             if step != nil { step = nil }
-            update(chat, turn) { $0.answer += text }
-          case .step(let text): step = text
+            batch.add(text)
+          case .step(let text):
+            batch.flush()
+            step = text
           case .done(let citations):
+            batch.flush()
             update(chat, turn) {
               $0.citations = citations
               $0.status = .done
             }
           case .error(let message):
+            batch.flush()
             update(chat, turn) { $0.status = .failed(title: "Couldn’t get an answer", detail: message) }
           }
         }
+        guard !Task.isCancelled else { return }
+        batch.flush()
         update(chat, turn) { if $0.isStreaming { $0.status = .done } }
       } catch is CancellationError {
       } catch let error as URLError where error.code == .cancelled {
       } catch {
+        batch.flush()
         update(chat, turn) { $0.status = Self.failure(error, scoped: scope != nil) }
       }
       guard !Task.isCancelled else { return }
@@ -231,6 +244,52 @@ final class AskModel {
     guard chat?.id == chatId, let turn = chat?.turns.first(where: { $0.id == turnId }) else { return }
     if case .failed = turn.status { Haptics.error() } else { Haptics.tap() }
     save()
+  }
+
+  static let tokenBatch = Duration.milliseconds(50)
+
+  /// Answer text waiting to be drawn. Drawing each token lays the whole answer
+  /// out again, so tokens show at most once per `tokenBatch`; the ones that
+  /// arrive just before a pause show when their batch is up, not with the next token.
+  private final class TokenBatch {
+    private var pending = ""
+    private var shown = ContinuousClock.now
+    private var trailing: Task<Void, Never>?
+    private let show: (String) -> Void
+
+    init(show: @escaping (String) -> Void) {
+      self.show = show
+    }
+
+    func add(_ text: String) {
+      pending += text
+      let due = shown + AskModel.tokenBatch
+      if ContinuousClock.now >= due {
+        flush()
+      } else if trailing == nil {
+        trailing = Task { [weak self] in
+          try? await Task.sleep(until: due, clock: .continuous)
+          guard !Task.isCancelled else { return }
+          self?.flush()
+        }
+      }
+    }
+
+    func discard() {
+      trailing?.cancel()
+      trailing = nil
+      pending = ""
+    }
+
+    func flush() {
+      trailing?.cancel()
+      trailing = nil
+      guard !pending.isEmpty else { return }
+      let text = pending
+      pending = ""
+      shown = .now
+      show(text)
+    }
   }
 
   private static func failure(_ error: Error, scoped: Bool) -> Turn.Status {
