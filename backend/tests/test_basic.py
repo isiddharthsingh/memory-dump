@@ -33,6 +33,17 @@ def test_healthz() -> None:
         assert resp.json() == {"status": "ok"}
 
 
+def test_large_responses_are_compressed() -> None:
+    with TestClient(app) as client:
+        big = client.get("/openapi.json", headers={"Accept-Encoding": "gzip"})
+        small = client.get("/healthz", headers={"Accept-Encoding": "gzip"})
+        plain = client.get("/openapi.json", headers={"Accept-Encoding": "identity"})
+    assert big.headers["content-encoding"] == "gzip"
+    assert big.json() == plain.json()
+    assert "content-encoding" not in small.headers
+    assert "content-encoding" not in plain.headers
+
+
 def test_ingest_requires_auth() -> None:
     with TestClient(app) as client:
         resp = client.post("/v1/ingest", json={"url": "https://example.com"})

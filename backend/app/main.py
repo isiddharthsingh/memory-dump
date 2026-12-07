@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 
 import anthropic
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from supertokens_python.framework.fastapi import get_middleware
@@ -82,6 +83,8 @@ app.add_middleware(
         path: ingest.MAX_UPLOAD_BYTES + 1024 * 1024 for path in ("/ingest/file", "/v1/ingest/file")
     },
 )
+# Starlette leaves JPEGs and Ask's event streams uncompressed.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=6)
 app.add_middleware(RequestContext)
 
 
