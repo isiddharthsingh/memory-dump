@@ -7,8 +7,9 @@ pages) is in place; this is the part done by hand.
 ## Before the first upload
 
 - **Backend live on https.** `API_DOMAIN` in the root `.env` must be
-  `https://<your domain>` (a Release build refuses plain http). Use a hostname,
-  not an IP address: App Review tests on IPv6-only networks.
+  `https://<your domain>` (an archive refuses plain http; other Release builds
+  allow it only to a `.local` name, `localhost` or a private IP address). Use a
+  hostname, not an IP address: App Review tests on IPv6-only networks.
 - **Operator details.** Set `OPERATOR_NAME` and `SUPPORT_EMAIL` (and optionally
   `GOVERNING_LAW`) in `.env`, then check `https://<domain>/privacy`, `/terms` and
   `/support` read right. Have the privacy policy and terms read by someone

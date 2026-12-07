@@ -11,14 +11,18 @@ enum OfflineSync {
   private static let manifestKey = "offline-sync"
   private static var isRunning = false
 
-  static func run(using api: APIClient = .shared) async {
-    guard !isRunning, let user = SessionStore.shared.current()?.user.id else { return }
+  /// True when it reached the server and walked everything; false when it was
+  /// offline, failed partway or another run was already going.
+  @discardableResult
+  static func run(using api: APIClient = .shared) async -> Bool {
+    guard !isRunning, let user = SessionStore.shared.current()?.user.id else { return false }
     isRunning = true
     defer { isRunning = false }
     let saves = SavedResponses.shared
     var manifest =
       saves.read(manifestKey, user: user).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
       ?? Manifest()
+    var synced = false
     do {
       let changes = try await live(api) { try await api.itemChanges(since: manifest.itemsUntil) }
       var missed = false
@@ -77,12 +81,14 @@ enum OfflineSync {
         manifest.chats[chat.id] = try await fetch(api) { try await api.chat(chat.id).updatedAt }
       }
       if !missed { manifest.itemsUntil = changes.until }
+      synced = true
     } catch {
     }
     guard SessionStore.shared.current()?.user.id == user,
       let data = try? JSONEncoder().encode(manifest)
-    else { return }
+    else { return false }
     saves.write(data, manifestKey, user: user)
+    return synced
   }
 
   private static func walkLibrary(_ api: APIClient) async throws -> [ItemSummary] {

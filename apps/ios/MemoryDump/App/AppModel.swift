@@ -35,6 +35,7 @@ final class AppModel {
   private var toastTask: Task<Void, Never>?
   private var queueTask: Task<Void, Never>?
   private var isActive = false
+  private var foreground = ForegroundWork()
   private let network = NWPathMonitor()
 
   init() {
@@ -42,6 +43,7 @@ final class AppModel {
     store.onSignedOut = { [weak self] in
       Self.forgetSavedCopies(droppingUnsentShares: false)
       self?.session = nil
+      self?.foreground.forgetRuns()
       self?.stopSendingQueue()
     }
     APIClient.shared.onUpdateRequired = { [weak self] message in
@@ -77,8 +79,10 @@ final class AppModel {
       try? await APIClient.shared.signOut()
     }
     stopSendingQueue()
+    UserDefaults.standard.removeObject(forKey: Self.registeredPushKey)
     store.clear()
     Self.forgetSavedCopies(droppingUnsentShares: true)
+    foreground.forgetRuns()
     queued = []
     session = nil
   }
@@ -88,6 +92,7 @@ final class AppModel {
     stopSendingQueue()
     store.clear()
     Self.forgetSavedCopies(droppingUnsentShares: true)
+    foreground.forgetRuns()
     queued = []
     session = nil
   }
@@ -137,6 +142,7 @@ final class AppModel {
     asksForConsent = false
     if session.user.aiConsentAt != nil { Task { await registerForPush() } }
     askForConsentIfNeeded()
+    Task { await scheduleAlerts() }
     Task { await OfflineSync.run() }
   }
 
@@ -157,16 +163,26 @@ final class AppModel {
   func becameActive() async {
     isActive = true
     APIClient.shared.checkBuildAgain()
-    if session != nil {
-      session = store.current()
+    let arrival = foreground.arrive()
+    // On .launch too: a location event can start the app in the background
+    // hours before it opens, and the share extension may have signed out since.
+    if arrival != .resume, session != nil {
+      session = store.reload()
       if session == nil { Self.forgetSavedCopies(droppingUnsentShares: false) }
     }
     guard session != nil else { return }
-    Task { await refreshProfile() }
     sendQueue()
-    libraryVersion += 1
-    Task { await scheduleAlerts() }
-    await OfflineSync.run()
+    guard arrival != .resume else { return }
+    Task { await refreshProfile() }
+    if arrival == .back { libraryVersion += 1 }
+    if foreground.start(.alerts) {
+      Task {
+        await scheduleAlerts()
+        foreground.finish(.alerts)
+      }
+    }
+    guard foreground.start(.sync) else { return }
+    foreground.finish(.sync, done: await OfflineSync.run())
   }
 
   func scheduleAlerts() async {
@@ -259,6 +275,7 @@ final class AppModel {
 
   func wentToBackground() {
     isActive = false
+    foreground.leave()
     if !isSendingQueue { stopSendingQueue() }
   }
 
@@ -310,23 +327,43 @@ final class AppModel {
   }
 
   private static let pushTokenKey = "push-token"
+  private static let registeredPushKey = "push-registered"
+  /// The server drops a device it can't deliver to, and a restored database
+  /// loses it, so a registration is sent again once it's this old.
+  private static let pushRegistrationLifetime: TimeInterval = 24 * 60 * 60
 
   func registerForPush() async {
     let center = UNUserNotificationCenter.current()
+    let asking = await center.notificationSettings().authorizationStatus == .notDetermined
     let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
-    if granted { UIApplication.shared.registerForRemoteNotifications() }
+    guard granted else { return }
+    UIApplication.shared.registerForRemoteNotifications()
+    // Closing the prompt is only a resume, so alerts scheduled while it was up wait otherwise.
+    if asking { await scheduleAlerts() }
   }
 
   func didReceivePushToken(_ token: Data) {
     let hex = token.map { String(format: "%02x", $0) }.joined()
     UserDefaults.standard.set(hex, forKey: Self.pushTokenKey)
-    guard session != nil else { return }
+    guard let user = session?.user.id else { return }
     #if DEBUG
       let env = "sandbox"
     #else
       let env = "production"
     #endif
-    Task { try? await APIClient.shared.registerDevice(token: hex, apnsEnv: env) }
+    let registration = "\(user.lower) \(env) \(hex)"
+    let last = UserDefaults.standard.dictionary(forKey: Self.registeredPushKey)
+    if last?["id"] as? String == registration, let at = last?["at"] as? Date,
+      Date.now.timeIntervalSince(at) < Self.pushRegistrationLifetime
+    {
+      return
+    }
+    Task {
+      guard (try? await APIClient.shared.registerDevice(token: hex, apnsEnv: env)) != nil,
+        session?.user.id == user
+      else { return }
+      UserDefaults.standard.set(["id": registration, "at": Date.now], forKey: Self.registeredPushKey)
+    }
   }
 
   func show(_ message: String, ok: Bool, symbol: String? = nil, action: Toast.Action? = nil) {
@@ -337,5 +374,49 @@ final class AppModel {
       try? await Task.sleep(for: .seconds(action == nil ? 4 : 6))
       if !Task.isCancelled { toast = nil }
     }
+  }
+}
+
+/// iOS makes the scene active again, without a trip to the background, when
+/// Control Center, Notification Center or a permission alert closes.
+struct ForegroundWork {
+  enum Arrival { case launch, back, resume }
+  enum Chore { case alerts, sync }
+
+  /// Measured on ContinuousClock, which keeps counting while the phone sleeps
+  /// and doesn't jump when the date is set back.
+  static let rest = Duration.seconds(5 * 60)
+
+  private var launched = false
+  private var away = false
+  private var finished: [Chore: ContinuousClock.Instant] = [:]
+  private var running: Set<Chore> = []
+
+  mutating func arrive() -> Arrival {
+    defer { (launched, away) = (true, false) }
+    return !launched ? .launch : away ? .back : .resume
+  }
+
+  mutating func leave() {
+    away = true
+  }
+
+  func isDue(_ chore: Chore, now: ContinuousClock.Instant = .now) -> Bool {
+    finished[chore].map { now - $0 >= Self.rest } ?? true
+  }
+
+  mutating func start(_ chore: Chore, now: ContinuousClock.Instant = .now) -> Bool {
+    guard isDue(chore, now: now), !running.contains(chore) else { return false }
+    running.insert(chore)
+    return true
+  }
+
+  mutating func finish(_ chore: Chore, done: Bool = true, at now: ContinuousClock.Instant = .now) {
+    running.remove(chore)
+    if done { finished[chore] = now }
+  }
+
+  mutating func forgetRuns() {
+    finished = [:]
   }
 }

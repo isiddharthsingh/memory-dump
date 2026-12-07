@@ -5,21 +5,32 @@ final class SessionStore {
 
   var onSignedOut: (() -> Void)?
 
-  private enum Key {
-    static let session = "session"
+  private let key: String
+  private lazy var session: Session? = read()
+
+  init(key: String = "session") {
+    self.key = key
   }
 
   func current() -> Session? {
-    Keychain.data(Key.session).flatMap { try? JSONDecoder.api.decode(Session.self, from: $0) }
+    session
+  }
+
+  @discardableResult
+  func reload() -> Session? {
+    session = read()
+    return session
   }
 
   func save(_ session: Session) {
+    self.session = session
     guard let data = try? JSONEncoder.api.encode(session) else { return }
-    Keychain.set(data, for: Key.session)
+    Keychain.set(data, for: key)
   }
 
   func clear() {
-    Keychain.delete(Key.session)
+    session = nil
+    Keychain.delete(key)
   }
 
   func expire() {
@@ -29,7 +40,7 @@ final class SessionStore {
 
   func setUser(_ user: User) async -> Session? {
     try? await AppGroup.withFileLock("session.lock") {
-      guard let now = current(), now.user.id == user.id else { return nil }
+      guard let now = reload(), now.user.id == user.id else { return nil }
       let updated = Session(accessToken: now.accessToken, refreshToken: now.refreshToken, user: user)
       save(updated)
       return updated
@@ -41,8 +52,16 @@ final class SessionStore {
   /// wrote instead of refreshing again.
   func refresh(after stale: Session) async throws -> Session {
     try await AppGroup.withFileLock("session.lock") {
-      guard let now = current() else { throw APIError.signedOut }
-      if now.refreshToken != stale.refreshToken { return now }
+      guard let now = reload() else {
+        // The other process signed out; without this the app keeps showing a
+        // signed-in screen whose every request fails.
+        onSignedOut?()
+        throw APIError.signedOut
+      }
+      if now.refreshToken != stale.refreshToken {
+        guard now.user.id == stale.user.id else { throw APIError.signedOut }
+        return now
+      }
       do {
         let fresh = try await AuthAPI.refresh(session: now)
         save(fresh)
@@ -52,5 +71,9 @@ final class SessionStore {
         throw APIError.signedOut
       }
     }
+  }
+
+  private func read() -> Session? {
+    Keychain.data(key).flatMap { try? JSONDecoder.api.decode(Session.self, from: $0) }
   }
 }
