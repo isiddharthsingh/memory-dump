@@ -92,6 +92,7 @@ final class LibraryModel {
   func appeared() async {
     if !loadedExtras {
       loadedExtras = true
+      await showSaved(Self.pageSize)
       tags = (try? await APIClient.saved.tags()) ?? []
       pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: .ready)) ?? []
       lists = (try? await APIClient.saved.lists()) ?? []
@@ -151,12 +152,7 @@ final class LibraryModel {
   func reload() async {
     let count = min(max(Self.pageSize, items.count), Self.maxPage)
     let requested = filter
-    if !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter {
-      items = Self.dedupe(page.items)
-      hasMore = page.items.count == count
-      if requested == .all, let n = page.count { total = n }
-      loaded = true
-    }
+    await showSaved(count)
     do {
       let page = try await firstPage(limit: count)
       guard requested == filter else { return }
@@ -173,6 +169,15 @@ final class LibraryModel {
     } catch {
       if items.isEmpty { self.error = error }
     }
+    loaded = true
+  }
+
+  private func showSaved(_ count: Int) async {
+    let requested = filter
+    guard !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter else { return }
+    items = Self.dedupe(page.items)
+    hasMore = page.items.count == count
+    if requested == .all, let n = page.count { total = n }
     loaded = true
   }
 
