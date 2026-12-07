@@ -3,6 +3,71 @@ import Testing
 
 @testable import MemoryDump
 
+@Suite struct ForegroundWorkTests {
+  private let start = ContinuousClock.now
+
+  @Test func launchSizedWorkRunsAtLaunchAndAfterATripToTheBackground() {
+    var work = ForegroundWork()
+    #expect(work.arrive() == .launch)
+    #expect(work.arrive() == .resume)
+    work.leave()
+    #expect(work.arrive() == .back)
+    #expect(work.arrive() == .resume)
+    work.leave()
+    work.leave()
+    #expect(work.arrive() == .back)
+  }
+
+  @Test func aLaunchInTheBackgroundIsStillTheLaunchWhenTheAppOpens() {
+    var work = ForegroundWork()
+    work.leave()
+    #expect(work.arrive() == .launch)
+    #expect(work.arrive() == .resume)
+  }
+
+  @Test func aChoreWaitsFiveMinutesAfterItFinished() {
+    var work = ForegroundWork()
+    #expect(work.isDue(.sync, now: start))
+    work.finish(.sync, at: start)
+    #expect(!work.isDue(.sync, now: start + .seconds(299)))
+    #expect(work.isDue(.sync, now: start + .seconds(300)))
+  }
+
+  @Test func eachChoreWaitsOnItsOwnLastRun() {
+    var work = ForegroundWork()
+    work.finish(.alerts, at: start)
+    #expect(!work.isDue(.alerts, now: start + .seconds(60)))
+    #expect(work.isDue(.sync, now: start + .seconds(60)))
+  }
+
+  @Test func aChoreAlreadyRunningIsNotStartedAgain() {
+    var work = ForegroundWork()
+    let first = work.start(.sync, now: start)
+    let again = work.start(.sync, now: start + .seconds(1))
+    let other = work.start(.alerts, now: start + .seconds(1))
+    #expect(first)
+    #expect(!again)
+    #expect(other)
+  }
+
+  @Test func aChoreThatDidNotFinishIsTriedAgainNextTime() {
+    var work = ForegroundWork()
+    _ = work.start(.sync, now: start)
+    work.finish(.sync, done: false, at: start + .seconds(1))
+    let retried = work.start(.sync, now: start + .seconds(2))
+    #expect(retried)
+  }
+
+  @Test func signingOutForgetsTheLastRuns() {
+    var work = ForegroundWork()
+    _ = work.start(.sync, now: start)
+    work.finish(.sync, at: start)
+    work.forgetRuns()
+    let restarted = work.start(.sync, now: start + .seconds(1))
+    #expect(restarted)
+  }
+}
+
 @Suite struct SessionStoreTests {
   private let key = "test-session-\(UUID())"
   private static let user = User(
