@@ -25,7 +25,9 @@ final class LibraryModel {
   private(set) var items: [ItemSummary] = []
   private(set) var hasMore = false
   private(set) var total: Int?
-  private(set) var loaded = false
+  private(set) var loaded = false {
+    didSet { if loaded { Self.markShown() } }
+  }
   private(set) var isLoadingMore = false
   private(set) var error: Error?
   private(set) var tags: [TagCount] = []
@@ -77,6 +79,14 @@ final class LibraryModel {
   static func savedCount(loaded: Int, hasMore: Bool, total: Int?) -> String {
     if !hasMore || total == loaded { return "\(loaded)" }
     return Format.atLeast(max(total ?? 0, loaded))
+  }
+
+  private static var shown = false
+
+  private static func markShown() {
+    guard !shown else { return }
+    shown = true
+    Signpost.event("Library shown")
   }
 
   func appeared() async {

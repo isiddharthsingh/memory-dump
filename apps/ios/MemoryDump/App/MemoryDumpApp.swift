@@ -1,5 +1,6 @@
 import SwiftUI
 import UserNotifications
+import os
 
 @main
 struct MemoryDumpApp: App {
@@ -26,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    Signpost.event("Launched")
     UNUserNotificationCenter.current().delegate = self
     LocalAlerts.registerCategories()
     Theme.styleNavigationBars()
@@ -187,5 +189,14 @@ private struct ToastView: View {
     .padding(.vertical, toast.action == nil ? 14 : 8)
     .background(toast.ok ? Palette.ink : Palette.failed, in: .rect(cornerRadius: 16))
     .shadow(color: Palette.shadow(0.1), radius: 24, y: 8)
+  }
+}
+
+enum Signpost {
+  private static let poster = OSSignposter(
+    subsystem: "com.siddharthsingh.memorydump", category: .pointsOfInterest)
+
+  static func event(_ name: StaticString) {
+    poster.emitEvent(name)
   }
 }
