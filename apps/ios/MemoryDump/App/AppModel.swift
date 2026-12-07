@@ -158,7 +158,7 @@ final class AppModel {
     isActive = true
     APIClient.shared.checkBuildAgain()
     if session != nil {
-      session = store.current()
+      session = store.reload()
       if session == nil { Self.forgetSavedCopies(droppingUnsentShares: false) }
     }
     guard session != nil else { return }

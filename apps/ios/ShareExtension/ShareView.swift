@@ -25,6 +25,7 @@ final class ShareModel {
   }
 
   func start() {
+    SessionStore.shared.reload()
     task = Task {
       let payload: SharePayload
       do {
