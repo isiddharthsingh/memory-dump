@@ -22,7 +22,6 @@ settings:
     Release:
       DEPLOYMENT_POSTPROCESSING: YES
 
-
 packages:
   PhoneNumberKit:
     url: https://github.com/PhoneNumberKit/PhoneNumberKit
@@ -98,11 +97,16 @@ targets:
             echo "error: API_DOMAIN in .env must be an http:// or https:// address, not $url"
             exit 1
           fi
-          if [ "$CONFIGURATION" = Release ] && [ "${url%%:*}" = http ]; then
-            echo "error: API_DOMAIN in .env is $url. Release builds need an https:// API_DOMAIN."
+          host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
+          # A Release build for the phone may reach the Mac over the Wi-Fi in
+          # plain http, but an archive (ACTION=install) is what ships.
+          is_local_host() {
+            printf '%s' "$1" | grep -Eq '(\.local|^localhost|^127(\.[0-9]+){3}|^10(\.[0-9]+){3}|^192\.168(\.[0-9]+){2}|^172\.(1[6-9]|2[0-9]|3[01])(\.[0-9]+){2}|^169\.254(\.[0-9]+){2})$'
+          }
+          if [ "$CONFIGURATION" = Release ] && [ "${url%%:*}" = http ] && { [ "$ACTION" = install ] || ! is_local_host "$host"; }; then
+            echo "error: API_DOMAIN in .env is $url. An archive needs an https:// API_DOMAIN, and any other Release build https or a local address like http://<your-mac>.local:8000."
             exit 1
           fi
-          host=$(printf '%s' "$url" | sed -E 's#^https?://([^/:]+).*#\1#')
           if [ "$PLATFORM_NAME" = iphoneos ] && { [ "$host" = localhost ] || [ "$host" = 127.0.0.1 ]; }; then
             echo "error: API_DOMAIN in .env is $url, which a phone can't reach. Use the server's public address, or http://<your-mac>.local:8000 on the Mac's Wi-Fi."
             exit 1
