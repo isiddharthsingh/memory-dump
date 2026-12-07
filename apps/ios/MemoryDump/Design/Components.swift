@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 
 /// A string literal passed to TextField is a LocalizedStringKey, which turns
@@ -64,20 +65,33 @@ struct ThumbnailFill: View {
 struct CachedImage<Placeholder: View>: View {
   let url: String
   @ViewBuilder let placeholder: Placeholder
+  @Environment(\.displayScale) private var scale
+  @State private var size = CGSize.zero
   @State private var image: UIImage?
 
+  private struct Request: Equatable {
+    let url: String
+    let size: CGSize
+    let scale: CGFloat
+  }
+
   var body: some View {
-    Group {
-      if let image {
-        Image(uiImage: image).resizable().scaledToFill()
-      } else {
-        placeholder
+    // A scaledToFill image reports its overflowing size, so the frame is measured on Color.clear.
+    Color.clear
+      .overlay {
+        if let image {
+          Image(uiImage: image).resizable().scaledToFill()
+        } else {
+          placeholder
+        }
       }
-    }
-    .task(id: url) {
-      guard let data = await ImageCache.data(url) else { return }
-      image = await UIImage(data: data)?.byPreparingForDisplay()
-    }
+      .onGeometryChange(for: CGSize.self, of: \.size) { size = $0 }
+      .task(id: Request(url: url, size: size, scale: scale)) {
+        // The decode isn't cancelled with the view's task, so a request for an
+        // older size or address can finish after the current one.
+        guard let decoded = await ImageCache.image(url, filling: size, scale: scale), !Task.isCancelled else { return }
+        image = decoded
+      }
   }
 }
 
@@ -108,7 +122,64 @@ enum ImageCache {
     return URLSession(configuration: config)
   }()
 
-  static func data(_ thumbnailURL: String) async -> Data? {
+  private static let decoded: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.totalCostLimit = 25 << 20
+    return cache
+  }()
+
+  static func image(_ thumbnailURL: String, filling frame: CGSize, scale: CGFloat) async -> UIImage? {
+    guard frame.width > 0, frame.height > 0 else { return nil }
+    let key = "\(thumbnailURL) \(Int((frame.width * scale).rounded(.up)))x\(Int((frame.height * scale).rounded(.up)))" as NSString
+    if let image = decoded.object(forKey: key) { return image }
+    if let running = decoding[key] { return await running.value }
+    let started = generation
+    let running = Task { () -> UIImage? in
+      guard let data = await data(thumbnailURL), let image = await decode(data, filling: frame, scale: scale) else { return nil }
+      if started == generation {
+        decoded.setObject(image, forKey: key, cost: image.cgImage.map { $0.bytesPerRow * $0.height } ?? 0)
+      }
+      return image
+    }
+    decoding[key] = running
+    defer { decoding[key] = nil }
+    return await running.value
+  }
+
+  private static var decoding: [NSString: Task<UIImage?, Never>] = [:]
+  /// Bumped by forget and clear, so a decode already running doesn't put its image back.
+  private static var generation = 0
+
+  /// kCGImageSourceThumbnailMaxPixelSize caps the long side, so this is the long
+  /// side at which the fill-cropped image still covers `frame`.
+  nonisolated static func maxPixelSize(filling frame: CGSize, scale: CGFloat, image: CGSize) -> Int {
+    let width = Int((frame.width * scale).rounded(.up)), height = Int((frame.height * scale).rounded(.up))
+    let (imageWidth, imageHeight) = (Int(image.width), Int(image.height))
+    let long = max(imageWidth, imageHeight)
+    let needed = max((width * long).divided(roundingUpBy: imageWidth), (height * long).divided(roundingUpBy: imageHeight))
+    return min(long, needed)
+  }
+
+  @concurrent nonisolated static func decode(_ data: Data, filling frame: CGSize, scale: CGFloat) async -> UIImage? {
+    let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(data as CFData, noCache),
+      let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      let width = properties[kCGImagePropertyPixelWidth] as? Int,
+      let height = properties[kCGImagePropertyPixelHeight] as? Int, width > 0, height > 0
+    else { return nil }
+    let orientation = (properties[kCGImagePropertyOrientation] as? UInt32).flatMap(CGImagePropertyOrientation.init)
+    let turned = orientation.map { [.left, .right, .leftMirrored, .rightMirrored].contains($0) } ?? false
+    let size = turned ? CGSize(width: height, height: width) : CGSize(width: width, height: height)
+    let options = [
+      kCGImageSourceThumbnailMaxPixelSize: maxPixelSize(filling: frame, scale: scale, image: size),
+      kCGImageSourceCreateThumbnailFromImageAlways: true,
+      kCGImageSourceCreateThumbnailWithTransform: true,
+      kCGImageSourceShouldCacheImmediately: true,
+    ] as CFDictionary
+    return CGImageSourceCreateThumbnailAtIndex(source, 0, options).map { UIImage(cgImage: $0) }
+  }
+
+  private static func data(_ thumbnailURL: String) async -> Data? {
     switch Thumbnail(thumbnailURL) {
     case .kept(let item): await keptData(item)
     case .web(let url): await webData(url)
@@ -129,6 +200,8 @@ enum ImageCache {
   static func forget(_ thumbnailURL: String?) {
     guard let thumbnail = thumbnailURL.flatMap(Thumbnail.init), let key = key(thumbnail) else { return }
     cache.removeCachedResponse(for: key)
+    generation += 1
+    decoded.removeAllObjects()
   }
 
   private static func key(_ thumbnail: Thumbnail) -> URLRequest? {
@@ -154,6 +227,8 @@ enum ImageCache {
 
   static func clear() {
     cache.removeAllCachedResponses()
+    generation += 1
+    decoded.removeAllObjects()
   }
 }
 
@@ -375,5 +450,11 @@ struct FlowLayout: Layout {
       rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
     }
     return rows
+  }
+}
+
+private extension Int {
+  nonisolated func divided(roundingUpBy divisor: Int) -> Int {
+    (self + divisor - 1) / divisor
   }
 }
