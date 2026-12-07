@@ -16,6 +16,12 @@ settings:
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: L53NYQQX76
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+  configs:
+    # Xcode strips symbols only with this on, which archive sets and a plain
+    # build doesn't. The dSYM keeps them for crash reports.
+    Release:
+      DEPLOYMENT_POSTPROCESSING: YES
+
 
 packages:
   PhoneNumberKit:
