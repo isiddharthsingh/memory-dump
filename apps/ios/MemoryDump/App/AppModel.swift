@@ -79,6 +79,7 @@ final class AppModel {
       try? await APIClient.shared.signOut()
     }
     stopSendingQueue()
+    UserDefaults.standard.removeObject(forKey: Self.registeredPushKey)
     store.clear()
     Self.forgetSavedCopies(droppingUnsentShares: true)
     foreground.forgetRuns()
@@ -326,7 +327,10 @@ final class AppModel {
   }
 
   private static let pushTokenKey = "push-token"
-
+  private static let registeredPushKey = "push-registered"
+  /// The server drops a device it can't deliver to, and a restored database
+  /// loses it, so a registration is sent again once it's this old.
+  private static let pushRegistrationLifetime: TimeInterval = 24 * 60 * 60
 
   func registerForPush() async {
     let center = UNUserNotificationCenter.current()
@@ -341,13 +345,25 @@ final class AppModel {
   func didReceivePushToken(_ token: Data) {
     let hex = token.map { String(format: "%02x", $0) }.joined()
     UserDefaults.standard.set(hex, forKey: Self.pushTokenKey)
-    guard session != nil else { return }
+    guard let user = session?.user.id else { return }
     #if DEBUG
       let env = "sandbox"
     #else
       let env = "production"
     #endif
-    Task { try? await APIClient.shared.registerDevice(token: hex, apnsEnv: env) }
+    let registration = "\(user.lower) \(env) \(hex)"
+    let last = UserDefaults.standard.dictionary(forKey: Self.registeredPushKey)
+    if last?["id"] as? String == registration, let at = last?["at"] as? Date,
+      Date.now.timeIntervalSince(at) < Self.pushRegistrationLifetime
+    {
+      return
+    }
+    Task {
+      guard (try? await APIClient.shared.registerDevice(token: hex, apnsEnv: env)) != nil,
+        session?.user.id == user
+      else { return }
+      UserDefaults.standard.set(["id": registration, "at": Date.now], forKey: Self.registeredPushKey)
+    }
   }
 
   func show(_ message: String, ok: Bool, symbol: String? = nil, action: Toast.Action? = nil) {
