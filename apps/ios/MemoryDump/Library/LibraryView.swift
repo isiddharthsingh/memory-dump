@@ -6,12 +6,11 @@ struct LibraryView: View {
   @State private var model = LibraryModel()
   @State private var query = ""
   @State private var noteTarget: ItemSummary?
-  @State private var showSettings = false
   @State private var showSaveLink = false
   @State private var showMap = false
+  @State private var showFilters = false
+  @State private var afterFilters: LibraryFilterSheet.Next?
   @State private var editingList: SmartList??
-
-  private static let maxTagChips = 12
 
   var body: some View {
     content
@@ -21,20 +20,14 @@ struct LibraryView: View {
       .searchable(text: $query, prompt: "Search your library")
       .toolbar {
         ToolbarItem(placement: .topBarTrailing) {
-          Button("Save a link", systemImage: "plus") { showSaveLink = true }
-        }
-        ToolbarItem(placement: .topBarTrailing) {
-          Button {
-            showSettings = true
+          Menu {
+            Button("Save a link", systemImage: "link") { showSaveLink = true }
+            Button("New list", systemImage: "list.bullet") { editingList = .some(nil) }
           } label: {
-            Text(Format.initials(app.session?.user.displayName ?? app.session?.user.email ?? "").nilIfEmpty ?? "?")
-              .font(.footnote.weight(.semibold))
-              .foregroundStyle(Palette.onInk)
-              .frame(width: 32, height: 32)
-              .background(Palette.ink, in: .circle)
+            Label("Add", systemImage: "plus")
           }
-          .accessibilityLabel("Account and settings")
         }
+        ToolbarItem(placement: .topBarTrailing) { AccountButton() }
       }
       .task { await model.appeared() }
       .task { await model.pollWhileBusy() }
@@ -53,7 +46,6 @@ struct LibraryView: View {
         }
         .closesOnShow()
       }
-      .sheet(isPresented: $showSettings) { SettingsView().closesOnShow() }
       .alert("Couldn’t retry", isPresented: .constant(model.retryError != nil)) {
         Button("OK") { model.retryError = nil }
       } message: {
@@ -65,6 +57,22 @@ struct LibraryView: View {
       .sheet(isPresented: $showMap) {
         PlacesMapView { id in router.push(.item(id)) }.closesOnShow()
       }
+      .sheet(isPresented: $showFilters, onDismiss: leaveFilters) {
+        LibraryFilterSheet(model: model) { afterFilters = $0 }.closesOnShow()
+      }
+  }
+
+  private func leaveFilters() {
+    defer { afterFilters = nil }
+    guard router.tab == .library else { return }
+    switch afterFilters {
+    case .list(let id): router.push(.list(id))
+    case .newList: editingList = .some(nil)
+    case .wiki:
+      router.wikiPath = []
+      router.tab = .wiki
+    case nil: break
+    }
   }
 
   @ViewBuilder private var content: some View {
@@ -98,6 +106,7 @@ struct LibraryView: View {
           }
           .padding(.top, 4)
         } else if model.items.isEmpty && model.filter == .all {
+          if !model.lists.isEmpty { chips.endsAtSideBars().padding(.horizontal, -16) }
           ContentUnavailableView {
             Label("Your library is empty", systemImage: "books.vertical")
           } description: {
@@ -116,16 +125,7 @@ struct LibraryView: View {
   }
 
   @ViewBuilder private var cards: some View {
-    if model.filter == .all {
-      ListsRow(lists: model.lists, open: { router.push(.list($0.id)) }, edit: { editingList = .some($0) })
-        .padding(.horizontal, -16)
-        .padding(.bottom, 4)
-    }
     chips.endsAtSideBars().padding(.horizontal, -16)
-    if model.filter == .all {
-      if let week = model.week { WeekCard(brief: week) { router.push(.week) } }
-      Rediscover(pool: model.pool)
-    }
     if model.filter == .kind("place"), !model.items.isEmpty {
       Button {
         showMap = true
@@ -151,30 +151,29 @@ struct LibraryView: View {
   private var chips: some View {
     ScrollView(.horizontal, showsIndicators: false) {  // sidebars: taken where `chips` is placed, before its negative padding
       HStack(spacing: 8) {
+        Button {
+          showFilters = true
+        } label: {
+          Image(systemName: "line.3.horizontal.decrease")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Palette.ink)
+            .frame(width: 40, height: 40)
+            .background(Palette.card, in: .circle)
+            .overlay { Circle().strokeBorder(Palette.hairline) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("All filters")
         Chip(label: "All", selected: model.filter == .all) { Task { await model.setFilter(.all) } }
-        let reminders = Reminders.shared.items.count
-        if reminders > 0 || model.filter == .reminders {
-          Chip(label: "Reminders", count: reminders, symbol: "bell", selected: model.filter == .reminders) {
-            Task { await model.setFilter(.reminders) }
-          }
-        }
-        if model.sources.count > 1 {
-          ForEach(model.sources, id: \.self) { s in
-            Chip(label: "\(Format.sourceKind(s).label)s", dot: Palette.sourceDot(s), selected: model.filter == .source(s)) {
-              Task { await model.setFilter(.source(s)) }
-            }
-          }
-        }
-        ForEach(model.kinds, id: \.self) { k in
-          if let kind = Format.kind(k) {
-            Chip(label: kind.plural, symbol: kind.symbol, selected: model.filter == .kind(k)) {
-              Task { await model.setFilter(.kind(k)) }
-            }
-          }
-        }
-        ForEach(model.tags.prefix(Self.maxTagChips), id: \.tag) { t in
-          Chip(label: Format.humanizeTag(t.tag), count: t.count, selected: model.filter == .tag(t.tag)) {
-            Task { await model.setFilter(.tag(t.tag)) }
+        ForEach(model.rowOptions) { option in
+          if case .list(let id) = option.filter {
+            Chip(option) { router.push(.list(id)) }
+              .contextMenu {
+                if let list = model.lists.first(where: { $0.id == id }) {
+                  Button("Edit list", systemImage: "slider.horizontal.3") { editingList = .some(list) }
+                }
+              }
+          } else {
+            Chip(option, selected: model.filter == option.filter) { Task { await model.setFilter(option.filter) } }
           }
         }
       }

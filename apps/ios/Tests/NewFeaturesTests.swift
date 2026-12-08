@@ -210,6 +210,24 @@ import Testing
   }
 }
 
+@Suite struct LibraryFilterTests {
+  @Test func topicsWaitInTheSheetUnlessOneIsChosen() {
+    let model = LibraryModel(tags: [TagCount(tag: "claude-code", count: 21), TagCount(tag: "cooking", count: 4)])
+    #expect(model.options(.topics).map(\.filter) == [.tag("claude-code"), .tag("cooking")])
+    #expect(model.options(.topics).map(\.label) == ["Claude code", "Cooking"])
+    #expect(model.options(.topics).map(\.count) == [21, 4])
+    #expect(!model.rowOptions.contains { if case .tag = $0.filter { true } else { false } })
+    model.filter = .tag("cooking")
+    #expect(model.rowOptions.filter { if case .tag = $0.filter { true } else { false } }.map(\.filter) == [.tag("cooking")])
+    #expect(model.rowOptions.first?.count == 4)
+  }
+
+  @Test func theSheetOffersAtMostThirtyTopics() {
+    let tags = (1...31).map { TagCount(tag: "tag-\($0)", count: 100 - $0) }
+    #expect(LibraryModel(tags: tags).options(.topics).count == 30)
+  }
+}
+
 @Suite struct SmartListTests {
   @Test func decodesAList() throws {
     let json = #"""
