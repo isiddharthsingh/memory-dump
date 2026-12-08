@@ -1,6 +1,7 @@
 import SwiftUI
 
 enum AppTab: Hashable {
+  case home
   case library
   case wiki
   case ask
@@ -15,7 +16,8 @@ enum Route: Hashable {
 
 @Observable
 final class Router {
-  var tab: AppTab = .library
+  var tab: AppTab = .home
+  var homePath: [Route] = []
   var libraryPath: [Route] = []
   var wikiPath: [Route] = []
   var askPath: [Route] = []
@@ -26,6 +28,7 @@ final class Router {
   func push(_ route: Route) {
     Haptics.tap()
     switch tab {
+    case .home: homePath.append(route)
     case .library: libraryPath.append(route)
     case .wiki: wikiPath.append(route)
     case .ask: askPath.append(route)
@@ -33,8 +36,8 @@ final class Router {
   }
 
   func show(_ route: Route) {
-    tab = .library
-    libraryPath = [route]
+    tab = .home
+    homePath = [route]
     shows += 1
   }
 
