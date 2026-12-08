@@ -62,6 +62,21 @@ final class TryOne {
     enabled && picks[Self.dayKey(.now)] == id.lower
   }
 
+  func isSetAside(_ id: UUID) -> Bool {
+    skipped.contains(id.lower) || isPostponed(id)
+  }
+
+  private func isPostponed(_ id: UUID) -> Bool {
+    let today = Self.dayKey(.now)
+    return pinned.contains { $0.key > today && $0.value == id.lower }
+  }
+
+  static func unfinishedHowtos(from api: APIClient = .shared) async throws -> [ItemSummary] {
+    try await APIClient.everyPage(limit: 200) { before in
+      try await api.listItems(limit: 200, before: before, status: .ready, kind: "howto", done: false)
+    }
+  }
+
   private var signOuts = 0
 
   func schedule() async {
@@ -71,9 +86,7 @@ final class TryOne {
     }
     let signOutsBefore = signOuts
     guard await LocalAlerts.allowed(),
-      let howtos = try? await APIClient.everyPage(limit: 200, { before in
-        try await APIClient.shared.listItems(limit: 200, before: before, status: .ready, kind: "howto", done: false)
-      })
+      let howtos = try? await Self.unfinishedHowtos()
     else { return }
     guard signOuts == signOutsBefore, enabled else { return }
     let byID = Dictionary(howtos.map { ($0.id.lower, $0) }, uniquingKeysWith: { a, _ in a })
