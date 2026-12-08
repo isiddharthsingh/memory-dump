@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 @Observable
 final class LibraryModel {
@@ -17,9 +17,34 @@ final class LibraryModel {
     var id: String { title }
   }
 
+  struct FilterOption: Identifiable, Hashable {
+    let filter: Filter
+    let label: String
+    var count: Int? = nil
+    var symbol: String? = nil
+    var dot: Color? = nil
+    var swatch: Swatch? = nil
+    var id: Filter { filter }
+  }
+
+  enum FilterGroup: CaseIterable {
+    case lists, show, from, kind, topics
+
+    var title: String {
+      switch self {
+      case .lists: "Your lists"
+      case .show: "Show"
+      case .from: "From"
+      case .kind: "Kind"
+      case .topics: "Topics"
+      }
+    }
+  }
+
   static let pageSize = 25
   private static let maxPage = 200
   private static let poolSize = 200
+  private static let maxTopics = 30
   private static let sourceOrder = ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"]
 
   private(set) var items: [ItemSummary] = []
@@ -42,13 +67,13 @@ final class LibraryModel {
 
   var filter: Filter = .all
   private(set) var lists: [SmartList] = []
-  private(set) var week: Brief?
 
   private let api = APIClient.shared
   private var loadedExtras = false
 
-  init(filter: Filter = .all) {
+  init(filter: Filter = .all, tags: [TagCount] = []) {
     self.filter = filter
+    self.tags = tags
   }
 
   var searchActive: Bool { searchQuery.count >= 2 }
@@ -96,11 +121,10 @@ final class LibraryModel {
       tags = (try? await APIClient.saved.tags()) ?? []
       pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: .ready)) ?? []
       lists = (try? await APIClient.saved.lists()) ?? []
-      week = Self.recent(try? await APIClient.saved.latestBrief())
       await refreshAll()
     } else {
       async let r: Void = reload()
-      async let l: Void = loadListsAndWeek()
+      async let l: Void = loadLists()
       _ = await (r, l)
     }
   }
@@ -109,19 +133,13 @@ final class LibraryModel {
     async let t: Void = loadTags()
     async let p: Void = loadPool()
     async let r: Void = reload()
-    async let l: Void = loadListsAndWeek()
+    async let l: Void = loadLists()
     _ = await (t, p, r, l)
   }
 
-  private func loadListsAndWeek() async {
+  private func loadLists() async {
     guard isChip else { return }
     if let l = try? await api.lists() { lists = l }
-    do {
-      week = Self.recent(try await api.latestBrief())
-    } catch APIError.http(404, _, _) {
-      week = nil
-    } catch {
-    }
   }
 
   private var isChip: Bool {
@@ -129,9 +147,38 @@ final class LibraryModel {
     return true
   }
 
-  static func recent(_ brief: Brief?, now: Date = .now) -> Brief? {
-    guard let brief, now.timeIntervalSince(brief.endsAt) < 7 * 24 * 3600 else { return nil }
-    return brief
+  func options(_ group: FilterGroup) -> [FilterOption] {
+    switch group {
+    case .lists:
+      return lists.map {
+        FilterOption(
+          filter: .list($0.id), label: $0.name, count: $0.count, symbol: "list.bullet",
+          swatch: Swatch.topic($0.name.lowercased()))
+      }
+    case .show:
+      let reminders = Reminders.shared.items.count
+      guard reminders > 0 || filter == .reminders else { return [] }
+      return [FilterOption(filter: .reminders, label: "Reminders", count: reminders, symbol: "bell")]
+    case .from:
+      guard sources.count > 1 else { return [] }
+      return sources.map { FilterOption(filter: .source($0), label: "\(Format.sourceKind($0).label)s", dot: Palette.sourceDot($0)) }
+    case .kind:
+      return kinds.compactMap { k in
+        Format.kind(k).map { FilterOption(filter: .kind(k), label: $0.plural, symbol: $0.symbol) }
+      }
+    case .topics:
+      return tags.prefix(Self.maxTopics).map {
+        FilterOption(filter: .tag($0.tag), label: Format.humanizeTag($0.tag), count: $0.count)
+      }
+    }
+  }
+
+  var rowOptions: [FilterOption] {
+    var row = [FilterGroup.lists, .show, .from, .kind].flatMap(options)
+    if case .tag(let tag) = filter {
+      row.insert(FilterOption(filter: filter, label: Format.humanizeTag(tag), count: tags.first { $0.tag == tag }?.count), at: 0)
+    }
+    return row
   }
 
   func setFilter(_ f: Filter) async {

@@ -24,69 +24,6 @@ enum ListWording {
   }
 }
 
-struct ListsRow: View {
-  let lists: [SmartList]
-  let open: (SmartList) -> Void
-  let edit: (SmartList?) -> Void
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack(alignment: .firstTextBaseline) {
-        Text("Your lists").font(.display(18, .heavy, relativeTo: .headline)).foregroundStyle(Palette.ink)
-        Spacer()
-        Button("New list") { edit(nil) }
-          .font(.subheadline.weight(.semibold))
-          .foregroundStyle(Palette.accent)
-      }
-      .padding(.horizontal, 16)
-      ScrollView(.horizontal, showsIndicators: false) {
-        HStack(spacing: 10) {
-          ForEach(lists) { list in
-            Button { open(list) } label: { card(list) }
-              .buttonStyle(PressableCardStyle())
-              .contextMenu {
-                Button("Edit list", systemImage: "slider.horizontal.3") { edit(list) }
-              }
-          }
-          if lists.isEmpty {
-            Button { edit(nil) } label: { empty }
-              .buttonStyle(PressableCardStyle())
-          }
-        }
-        .padding(.horizontal, 16)
-      }
-      .endsAtSideBars()
-    }
-  }
-
-  private func card(_ list: SmartList) -> some View {
-    let swatch = Swatch.topic(list.name.lowercased())
-    return VStack(alignment: .leading, spacing: 0) {
-      Image(systemName: "list.bullet").font(.callout.weight(.bold)).foregroundStyle(swatch.ink)
-      Spacer(minLength: 12)
-      Text(list.name).font(.display(17, .bold)).foregroundStyle(Palette.onPastel).lineLimit(2)
-        .multilineTextAlignment(.leading)
-      Text(Format.plural(list.count, "save")).font(.footnote).foregroundStyle(swatch.ink).padding(.top, 2)
-    }
-    .padding(14)
-    .frame(width: 150, height: 104, alignment: .leading)
-    .background(swatch.fill, in: .rect(cornerRadius: 22))
-    .accessibilityElement(children: .combine)
-  }
-
-  private var empty: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      Label("New list", systemImage: "plus").font(.display(17, .bold)).foregroundStyle(Palette.ink)
-      Text("Saves about words you pick, filed as you save.")
-        .font(.footnote).foregroundStyle(Palette.ink2).multilineTextAlignment(.leading)
-    }
-    .padding(14)
-    .frame(width: 230, height: 104, alignment: .leading)
-    .background(Palette.card, in: .rect(cornerRadius: 22))
-    .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.hairlineStrong, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
-  }
-}
-
 struct SmartListView: View {
   let id: UUID
   @Environment(\.dismiss) private var dismiss

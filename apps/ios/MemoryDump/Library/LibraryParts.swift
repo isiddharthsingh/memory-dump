@@ -352,3 +352,91 @@ struct ItemWall: View {
     }
   }
 }
+
+extension Chip {
+  init(_ option: LibraryModel.FilterOption, selected: Bool = false, action: @escaping () -> Void) {
+    self.init(
+      label: option.label, count: option.count, dot: option.dot, symbol: option.symbol, swatch: option.swatch,
+      selected: selected, action: action)
+  }
+}
+
+struct LibraryFilterSheet: View {
+  enum Next { case list(UUID), newList, wiki }
+
+  let model: LibraryModel
+  let then: (Next) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 22) {
+          ForEach(LibraryModel.FilterGroup.allCases, id: \.self) { group in
+            let options = model.options(group)
+            if group == .lists || !options.isEmpty {
+              VStack(alignment: .leading, spacing: 10) {
+                Eyebrow(group.title).accessibilityAddTraits(.isHeader)
+                FlowLayout(spacing: 8) {
+                  ForEach(options) { chip($0) }
+                  if group == .lists { newList }
+                }
+              }
+            }
+          }
+          Button {
+            leave(.wiki)
+          } label: {
+            Label("All topics in the Wiki", systemImage: "book.closed")
+              .font(.subheadline.weight(.semibold))
+              .foregroundStyle(Palette.accent)
+              .frame(minHeight: 44)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+        }
+        .padding(20)
+      }
+      .background(Palette.ground)
+      .navigationTitle("Filter")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+      }
+    }
+    .presentationDetents([.medium, .large])
+  }
+
+  @ViewBuilder private func chip(_ option: LibraryModel.FilterOption) -> some View {
+    if case .list(let id) = option.filter {
+      Chip(option) { leave(.list(id)) }
+    } else {
+      Chip(option, selected: model.filter == option.filter) {
+        Task { await model.setFilter(option.filter) }
+        dismiss()
+      }
+    }
+  }
+
+  private var newList: some View {
+    Button {
+      leave(.newList)
+    } label: {
+      Label("New list", systemImage: "plus")
+        .font(.subheadline.weight(.semibold))
+        .foregroundStyle(Palette.ink)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 40)
+        .overlay {
+          RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.hairlineStrong, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+    }
+    .buttonStyle(.plain)
+  }
+
+  private func leave(_ next: Next) {
+    then(next)
+    dismiss()
+  }
+}

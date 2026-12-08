@@ -114,6 +114,11 @@ private struct MainTabs: View {
   var body: some View {
     @Bindable var router = router
     TabView(selection: $router.tab) {
+      Tab("Home", systemImage: "house", value: AppTab.home) {
+        NavigationStack(path: $router.homePath) {
+          HomeView().withRoutes()
+        }
+      }
       Tab("Library", systemImage: "books.vertical", value: AppTab.library) {
         NavigationStack(path: $router.libraryPath) {
           LibraryView().withRoutes()

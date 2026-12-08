@@ -167,8 +167,64 @@ import Testing
     #expect(brief.item(UUID(uuidString: a)!)?.remindAt != nil)
     #expect(WeekView.headline(brief) == "56 saves, 1 theme")
     let now = brief.endsAt.addingTimeInterval(3 * 86_400)
-    #expect(LibraryModel.recent(brief, now: now) != nil)
-    #expect(LibraryModel.recent(brief, now: brief.endsAt.addingTimeInterval(8 * 86_400)) == nil)
+    #expect(HomeModel.recent(brief, now: now) != nil)
+    #expect(HomeModel.recent(brief, now: brief.endsAt.addingTimeInterval(8 * 86_400)) == nil)
+  }
+}
+
+@Suite struct HomeTests {
+  private func howto(_ id: String, savedDaysAgo days: Double) -> ItemSummary {
+    ItemSummary(
+      id: UUID(uuidString: id)!, url: "https://a.com/\(id)", source: "web", status: .ready, title: nil, summary: nil,
+      thumbnailUrl: nil, tags: nil, error: nil, createdAt: Date(timeIntervalSince1970: 1_790_000_000 - days * 86_400),
+      kind: "howto")
+  }
+
+  @Test func tryOnePrefersTodaysPickThenTheOldestHowTo() {
+    let newer = howto("11111111-1111-1111-1111-111111111111", savedDaysAgo: 2)
+    let oldest = howto("22222222-2222-2222-2222-222222222222", savedDaysAgo: 30)
+    let picked = howto("33333333-3333-3333-3333-333333333333", savedDaysAgo: 5)
+    let all = [newer, oldest, picked]
+    #expect(HomeModel.pickHowTo(all, isTodaysPick: { $0 == picked.id }) == picked)
+    #expect(HomeModel.pickHowTo(all, isTodaysPick: { _ in false }) == oldest)
+    #expect(HomeModel.pickHowTo(all, isTodaysPick: { _ in false }, isSetAside: { $0 == oldest.id }) == picked)
+    #expect(HomeModel.pickHowTo([], isTodaysPick: { _ in true }) == nil)
+  }
+
+  @Test func remindersNearestToNowComeFirst() {
+    let now = Date(timeIntervalSince1970: 1_790_000_000)
+    func reminder(_ id: String, hoursFromNow hours: Double?) -> ItemSummary {
+      ItemSummary(
+        id: UUID(uuidString: id)!, url: "https://a.com/\(id)", source: "web", status: .ready, title: nil, summary: nil,
+        thumbnailUrl: nil, tags: nil, error: nil, createdAt: .distantPast,
+        remindAt: hours.map { now.addingTimeInterval($0 * 3600) })
+    }
+    let stale = reminder("11111111-1111-1111-1111-111111111111", hoursFromNow: -21 * 24)
+    let justNow = reminder("22222222-2222-2222-2222-222222222222", hoursFromNow: -1)
+    let tonight = reminder("33333333-3333-3333-3333-333333333333", hoursFromNow: 3)
+    let nextWeek = reminder("44444444-4444-4444-4444-444444444444", hoursFromNow: 7 * 24)
+    let unset = reminder("55555555-5555-5555-5555-555555555555", hoursFromNow: nil)
+    let all = [stale, justNow, tonight, nextWeek, unset]
+    #expect(HomeModel.nearest(all, now: now, limit: 3) == [justNow, tonight, nextWeek])
+    #expect(HomeModel.nearest(all, now: now, limit: 10) == [justNow, tonight, nextWeek, stale])
+  }
+}
+
+@Suite struct LibraryFilterTests {
+  @Test func topicsWaitInTheSheetUnlessOneIsChosen() {
+    let model = LibraryModel(tags: [TagCount(tag: "claude-code", count: 21), TagCount(tag: "cooking", count: 4)])
+    #expect(model.options(.topics).map(\.filter) == [.tag("claude-code"), .tag("cooking")])
+    #expect(model.options(.topics).map(\.label) == ["Claude code", "Cooking"])
+    #expect(model.options(.topics).map(\.count) == [21, 4])
+    #expect(!model.rowOptions.contains { if case .tag = $0.filter { true } else { false } })
+    model.filter = .tag("cooking")
+    #expect(model.rowOptions.filter { if case .tag = $0.filter { true } else { false } }.map(\.filter) == [.tag("cooking")])
+    #expect(model.rowOptions.first?.count == 4)
+  }
+
+  @Test func theSheetOffersAtMostThirtyTopics() {
+    let tags = (1...31).map { TagCount(tag: "tag-\($0)", count: 100 - $0) }
+    #expect(LibraryModel(tags: tags).options(.topics).count == 30)
   }
 }
 

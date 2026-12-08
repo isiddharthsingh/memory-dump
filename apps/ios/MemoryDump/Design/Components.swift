@@ -278,6 +278,7 @@ struct Chip: View {
   var count: Int?
   var dot: Color?
   var symbol: String?
+  var swatch: Swatch?
   var selected = false
   let action: () -> Void
 
@@ -290,24 +291,44 @@ struct Chip: View {
         }
         if let symbol {
           Image(systemName: symbol).font(.footnote.weight(.semibold))
-            .foregroundStyle(selected ? Palette.onInk : Palette.accent)
+            .foregroundStyle(selected ? Palette.onInk : swatch?.ink ?? Palette.accent)
         }
         Text(label)
-        if let count { Text("\(count)").foregroundStyle(selected ? Palette.onInk.opacity(0.7) : Palette.ink3) }
+        if let count { Text("\(count)").foregroundStyle(selected ? Palette.onInk.opacity(0.7) : swatch?.ink ?? Palette.ink3) }
       }
       .font(.subheadline.weight(.semibold))
-      .foregroundStyle(selected ? Palette.onInk : Palette.ink)
+      .foregroundStyle(selected ? Palette.onInk : swatch == nil ? Palette.ink : Palette.onPastel)
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
       .frame(minHeight: 40)
-      .background(selected ? Palette.ink : Palette.card, in: Self.wrappingCapsule)
-      .overlay { Self.wrappingCapsule.strokeBorder(selected ? .clear : Palette.hairline) }
+      .background(selected ? Palette.ink : swatch?.fill ?? Palette.card, in: Self.wrappingCapsule)
+      .overlay { Self.wrappingCapsule.strokeBorder(selected || swatch != nil ? .clear : Palette.hairline) }
       .contentShape(Self.wrappingCapsule)
     }
     .buttonStyle(.plain)
+    .accessibilityAddTraits(selected ? .isSelected : [])
   }
 
   private static let wrappingCapsule = RoundedRectangle(cornerRadius: 20)
+}
+
+struct AccountButton: View {
+  @Environment(AppModel.self) private var app
+  @State private var showSettings = false
+
+  var body: some View {
+    Button {
+      showSettings = true
+    } label: {
+      Text(Format.initials(app.session?.user.displayName ?? app.session?.user.email ?? "").nilIfEmpty ?? "?")
+        .font(.footnote.weight(.semibold))
+        .foregroundStyle(Palette.onInk)
+        .frame(width: 32, height: 32)
+        .background(Palette.ink, in: .circle)
+    }
+    .accessibilityLabel("Account and settings")
+    .sheet(isPresented: $showSettings) { SettingsView().closesOnShow() }
+  }
 }
 
 struct Eyebrow: View {

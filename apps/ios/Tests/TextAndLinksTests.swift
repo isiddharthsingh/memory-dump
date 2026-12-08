@@ -45,16 +45,18 @@ import Testing
     _ = router.open(URL(string: "memorydump://wiki/llm-scaling")!)
     _ = router.open(URL(string: "memorydump://cite/item:\(a)")!)
     _ = router.open(URL(string: "https://example.com")!)
-    #expect(router.libraryPath == [.wiki("llm-scaling"), .item(UUID(uuidString: a)!)])
+    #expect(router.homePath == [.wiki("llm-scaling"), .item(UUID(uuidString: a)!)])
   }
 
   @Test func routerShowsANotificationsScreen() {
     let router = Router()
-    router.tab = .wiki
+    router.tab = .library
     router.libraryPath = [.wiki("llm-scaling")]
+    router.homePath = [.week]
     router.show(.item(UUID(uuidString: a)!))
-    #expect(router.tab == .library)
-    #expect(router.libraryPath == [.item(UUID(uuidString: a)!)])
+    #expect(router.tab == .home)
+    #expect(router.homePath == [.item(UUID(uuidString: a)!)])
+    #expect(router.libraryPath == [.wiki("llm-scaling")])
     #expect(router.shows == 1)
     router.show(.item(UUID(uuidString: a)!))
     #expect(router.shows == 2)
@@ -65,7 +67,7 @@ import Testing
     _ = router.open(URL(string: "memorydump://wiki/../auth/me")!)
     _ = router.open(URL(string: "memorydump://cite/wiki:LLM%20Scaling")!)
     _ = router.open(URL(string: "memorydump://cite/wiki:llm-scaling")!)
-    #expect(router.libraryPath == [.wiki("llm-scaling")])
+    #expect(router.homePath == [.wiki("llm-scaling")])
     #expect(Router.isSlug("llm-scaling-2026"))
     #expect(!Router.isSlug(""))
     #expect(!Router.isSlug("-leading"))
