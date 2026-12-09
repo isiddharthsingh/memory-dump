@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from pydantic import (
     AfterValidator,
     AwareDatetime,
+    Base64Bytes,
     BaseModel,
     ConfigDict,
     Field,
@@ -23,6 +24,7 @@ from app.ai.retrieval import SOURCES
 class IngestRequest(BaseModel):
     url: HttpUrl
     share_text: str | None = Field(default=None, max_length=20_000)
+    picture: Base64Bytes | None = None
 
 
 class ItemSummary(BaseModel):
