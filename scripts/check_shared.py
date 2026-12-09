@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SHARED = (
     ("apps/ios/Shared/ShareQueue.swift", "ShareQueue.maxFileBytes",
      "backend/app/api/ingest.py", "MAX_UPLOAD_BYTES"),
+    ("apps/ios/Shared/ShareQueue.swift", "ShareQueue.maxPictureBytes",
+     "backend/app/api/ingest.py", "MAX_PICTURE_BYTES"),
     ("apps/ios/Shared/Models.swift", "AskBody.historyLimit",
      "backend/app/ai/ask.py", "HISTORY_TURNS"),
     ("apps/ios/Shared/Models.swift", "ListRules.maxWords",

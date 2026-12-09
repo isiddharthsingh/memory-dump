@@ -37,7 +37,9 @@ final class ShareModel {
       describe(payload)
       let entry: QueuedShare
       do {
-        entry = try enqueue(payload)
+        entry = try await enqueue(payload)
+      } catch is CancellationError {
+        return
       } catch {
         phase = .failed("This share couldn’t be kept: \(error.localizedDescription)")
         return
@@ -81,10 +83,12 @@ final class ShareModel {
     return fresh?.aiConsentAt == nil
   }
 
-  private func enqueue(_ payload: SharePayload) throws -> QueuedShare {
+  private func enqueue(_ payload: SharePayload) async throws -> QueuedShare {
     switch payload {
     case .link(let url, let note, _):
-      return try ShareQueue.enqueueLink(url, note: note, title: title)
+      let picture = await LinkPicture.fetch(for: url)
+      try Task.checkCancellation()
+      return try ShareQueue.enqueueLink(url, note: note, title: title, picture: picture)
     case .file(let url, let name, let mimeType, let note):
       defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
       return try ShareQueue.enqueueFile(at: url, name: name, mimeType: mimeType, note: note)

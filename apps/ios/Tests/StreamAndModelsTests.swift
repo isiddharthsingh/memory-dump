@@ -506,6 +506,19 @@ import Testing
     #expect(error is ShareQueue.InProgress)
   }
 
+  @Test func aQueuedLinkKeepsItsPictureUntilItLeavesTheQueue() throws {
+    let picture = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+    let post = URL(string: "https://www.reddit.com/r/pics/comments/1abc/sunset/")!
+    let entry = try ShareQueue.enqueueLink(post, note: nil, title: nil, picture: picture)
+    let bare = try ShareQueue.enqueueLink(URL(string: "https://example.com/bare")!, note: nil, title: nil)
+    defer { ShareQueue.remove(bare) }
+    #expect(ShareQueue.pending().contains { $0.id == entry.id })
+    #expect(ShareQueue.picture(of: entry) == picture)
+    #expect(ShareQueue.picture(of: bare) == nil)
+    ShareQueue.remove(entry)
+    #expect(ShareQueue.picture(of: entry) == nil)
+  }
+
   @Test func readsEntriesQueuedBeforeTheyHadATitle() throws {
     let json = #"{"id":"79D14C05-0D65-4993-A998-D39D993620AE","queuedAt":815000000,"kind":{"link":{"_0":"https:\/\/x.com\/a\/status\/1"}}}"#
     let entry = try JSONDecoder().decode(QueuedShare.self, from: Data(json.utf8))
