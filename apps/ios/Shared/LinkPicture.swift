@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// as the phone sees it.
 enum LinkPicture {
   nonisolated static let longSide = 1080
-  static let wait: TimeInterval = 4
+  static let wait: TimeInterval = 8
 
   nonisolated static func wanted(for url: URL) -> Bool {
     guard let host = url.host()?.lowercased() else { return false }
