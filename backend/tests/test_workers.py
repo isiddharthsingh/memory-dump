@@ -9,7 +9,7 @@ import pytest
 from arq import Retry
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import create_engine, func, insert, select, update
+from sqlalchemy import create_engine, delete, func, insert, select, update
 
 from app import thumbnails
 from app.ai import retrieval
@@ -281,6 +281,45 @@ def test_synthesis_drafts_a_page_again_when_another_job_changed_it(
     assert page["version"] == 3
     assert page["source_item_ids"] == [str(earlier), str(item_id)]
     assert _row(db, item_id).wiki_status == "done"
+
+
+def test_synthesis_drafts_again_when_the_page_was_replaced_by_one_of_the_same_version(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, user_id = account
+    item_id = _item(db, user_id, status="ready", title="Rust notes", wiki_status="pending")
+    earlier, other = uuid.uuid4(), uuid.uuid4()
+    _page(db, user_id, "rust", "Old.", [earlier])
+    drafted_from: list[str] = []
+
+    async def propose_slugs(**_: Any) -> ProposedSlugs:
+        return ProposedSlugs(slugs=["rust"])
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        drafted_from.append(kwargs["existing_body"])
+        if len(drafted_from) == 1:
+            with db.begin() as conn:
+                conn.execute(
+                    delete(TopicPage.__table__).where(
+                        TopicPage.user_id == user_id, TopicPage.slug == "rust"
+                    )
+                )
+            _page(db, user_id, "rust", "Replaced.", [other])
+        body = f"{kwargs['existing_body']} New [item:{item_id}]."
+        return PatchedPage(slug="rust", title="Rust", body_md=body, backlinks=[])
+
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust"
+    assert drafted_from == ["Old.", "Replaced."]
+    page = client.get("/v1/wiki/rust", headers=auth).json()
+    assert page["body_md"] == f"Replaced. New [item:{item_id}]."
+    assert page["source_item_ids"] == [str(other), str(item_id)]
 
 
 def test_compaction_merges_duplicates_and_queues_forgotten_items(

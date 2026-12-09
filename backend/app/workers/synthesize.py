@@ -120,7 +120,7 @@ class _Snapshot(_Source):
     held_slugs: list[str]
 
 
-_Basis = tuple[int | None, uuid.UUID | None]
+_Basis = tuple[tuple[uuid.UUID, int] | None, uuid.UUID | None]
 
 
 @dataclass(frozen=True)
@@ -168,7 +168,7 @@ async def _synthesize(item_id: uuid.UUID) -> str:
         related = _linkable_slugs(snap, alive, proposed.slugs, pages, holders)
         for slug in proposed.slugs:
             page, holder = pages.get(slug), holders.get(slug)
-            basis = (page.version if page else None, holder.item_id if holder else None)
+            basis = ((page.id, page.version) if page else None, holder.item_id if holder else None)
             if slug in drafts and drafts[slug].basis == basis:
                 continue
             drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
@@ -318,7 +318,8 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
         changed = [
             s
             for s in slugs
-            if (pages[s].version if s in pages else None, holders.get(s)) != drafts[s].basis
+            if ((pages[s].id, pages[s].version) if s in pages else None, holders.get(s))
+            != drafts[s].basis
         ]
         written = {s: p for s in slugs if (p := drafts[s].page) is not None}
         alive = await page_slugs(session, snap.user_id) | set(written)

@@ -156,7 +156,7 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
         body = body.rstrip() + f"\n\n## Merged from {dup.slug}\n\n" + dup.body_md.strip()
     body = relink(body, {dup.slug: keep for dup in dups})
     chunks = await embed_page_chunks(body, pages[keep].title)
-    versions = {p.slug: p.version for p in (pages[keep], *dups)}
+    versions = {p.slug: (p.id, p.version) for p in (pages[keep], *dups)}
 
     async with get_sessionmaker()() as session:
         await lock_wiki(session, user_id)
@@ -170,7 +170,7 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
                 )
             ).scalars()
         }
-        if {slug: p.version for slug, p in current.items()} != versions:
+        if {slug: (p.id, p.version) for slug, p in current.items()} != versions:
             log.info("compact: %s changed meanwhile, merging it another night", keep)
             return 0
         kept = current[keep]
