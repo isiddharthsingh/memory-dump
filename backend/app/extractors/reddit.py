@@ -1,156 +1,89 @@
 from __future__ import annotations
 
-from typing import Any
-from urllib.parse import urlparse, urlunparse
+import logging
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.extractors import webpage
 from app.extractors.base import ExtractedContent, sections
-from app.extractors.webpage import TIMEOUT, USER_AGENT, public_client
 
-MAX_COMMENTS = 10
-MAX_COMMENT_CHARS = 600
-MAX_LISTING_TITLES = 25
+log = logging.getLogger(__name__)
+
+# Reddit's API rules ask a client to name itself as
+# <platform>:<app id>:<version>, and throttle or block one that doesn't.
+USER_AGENT = "server:memory-dump:1.0 (self-hosted read-later app)"
+OEMBED = "https://www.reddit.com/oembed"
 
 
 class RedditExtractor:
     source = "reddit"
 
     async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
-        try:
-            async with public_client(
-                headers={"User-Agent": USER_AGENT},
-                timeout=TIMEOUT,
-                follow_redirects=True,
-            ) as client:
-                # iOS share links (`/r/<sub>/s/<id>`) redirect to the canonical
-                # `/comments/<id>/<slug>/` URL — resolve that first, otherwise
-                # appending `.json` to the share path 307s back to the
-                # subreddit root and we lose the post.
-                resolved_url = await _resolve_share_link(client, url)
-                api_url = _to_json_url(resolved_url)
-                resp = await client.get(api_url)
-                resp.raise_for_status()
-                data = resp.json()
-        except Exception:
-            return ExtractedContent(
-                raw_text=sections(("URL: ", url), ("User note:\n", share_text)),
-                site_name="Reddit",
-            )
-
-        return _parse(data, share_text)
+        async with webpage.public_client(
+            headers={"User-Agent": USER_AGENT}, timeout=webpage.TIMEOUT, follow_redirects=True
+        ) as client:
+            url = await _resolve_share_link(client, url)
+            try:
+                return await _from_oembed(client, url, share_text)
+            except Exception as exc:
+                log.warning("reddit: only the link saved for %s: oEmbed %s", url, _reason(exc))
+        return ExtractedContent(
+            raw_text=sections(("URL: ", url), ("User note:\n", share_text)),
+            site_name="Reddit",
+        )
 
 
 async def _resolve_share_link(client: httpx.AsyncClient, url: str) -> str:
     parsed = urlparse(url)
     parts = [p for p in parsed.path.split("/") if p]
-    if len(parts) >= 4 and parts[0] == "r" and parts[2] == "s":
-        resp = await client.get(url)
-        return str(resp.url)
-    return url
+    if (parsed.hostname or "").lower() == "redd.it" and parts:
+        share = f"https://redd.it/{parts[0]}"
+    elif len(parts) >= 4 and parts[0] == "r" and parts[2] == "s":
+        share = "https://www.reddit.com/" + "/".join(parts[:4])
+    else:
+        return url
+    try:
+        resp = await client.get(share, follow_redirects=False)
+    except Exception as exc:
+        log.warning("reddit: couldn't follow the share link %s: %s", url, _reason(exc))
+        return url
+    if not resp.is_redirect:
+        log.warning("reddit: the share link %s answered %d", url, resp.status_code)
+        return url
+    return urljoin(share, resp.headers["Location"])
 
 
-def _to_json_url(url: str) -> str:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower().removeprefix("www.")
-
-    # redd.it short links don't accept `.json` on their own path — the redirect
-    # target drops it. Rebuild as the canonical comments URL on www.reddit.com.
-    if host == "redd.it":
-        post_id = parsed.path.strip("/").split("/", 1)[0]
-        return f"https://www.reddit.com/comments/{post_id}.json?raw_json=1"
-
-    netloc = "www.reddit.com"
-    path = parsed.path or "/"
-    if not path.endswith(".json"):
-        path = path.rstrip("/") + ".json"
-    query = "raw_json=1" if not parsed.query else parsed.query + "&raw_json=1"
-    return urlunparse(parsed._replace(scheme="https", netloc=netloc, path=path, query=query))
+def _reason(exc: Exception) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"{exc.response.status_code} {exc.response.reason_phrase}"
+    return repr(exc)
 
 
-def _parse(data: Any, share_text: str | None) -> ExtractedContent:
-    # Comment-thread endpoints return [post_listing, comments_listing].
-    if isinstance(data, list) and data:
-        post = _first_child(data[0])
-        comments = _comment_children(data[1]) if len(data) > 1 else []
-        if post and post.get("kind") == "t3":
-            return _post_to_content(post.get("data", {}), comments, share_text)
-
-    # Subreddit / user feeds return a single Listing.
-    if isinstance(data, dict):
-        children = data.get("data", {}).get("children", [])
-        titles = [
-            c["data"].get("title")
-            for c in children
-            if c.get("kind") == "t3" and c.get("data", {}).get("title")
-        ]
-        if titles:
-            body = "\n".join(f"- {t}" for t in titles[:MAX_LISTING_TITLES])
-            return ExtractedContent(
-                site_name="Reddit",
-                raw_text=sections(("Subreddit posts:\n", body), ("User note:\n", share_text)),
-            )
-
-    return ExtractedContent(site_name="Reddit", raw_text=sections(("User note:\n", share_text)))
-
-
-def _first_child(listing: Any) -> dict[str, Any] | None:
-    if not isinstance(listing, dict):
-        return None
-    children = listing.get("data", {}).get("children", [])
-    return children[0] if children else None
-
-
-def _comment_children(listing: Any) -> list[dict[str, Any]]:
-    if not isinstance(listing, dict):
-        return []
-    children = listing.get("data", {}).get("children", [])
-    return [c for c in children if c.get("kind") == "t1"]
-
-
-def _post_to_content(
-    post: dict[str, Any],
-    comment_children: list[dict[str, Any]],
-    share_text: str | None,
+async def _from_oembed(
+    client: httpx.AsyncClient, url: str, share_text: str | None
 ) -> ExtractedContent:
-    title = post.get("title")
-    author = post.get("author")
-    subreddit = post.get("subreddit")
-    selftext = (post.get("selftext") or "").strip()
-    link_url = post.get("url_overridden_by_dest") or post.get("url")
-    is_self = post.get("is_self", False)
+    path = urlparse(url).path
+    resp = await client.get(OEMBED, params={"url": "https://www.reddit.com" + path})
+    resp.raise_for_status()
+    data = resp.json()
+    parts = path.split("/")
+    subreddit = parts[2] if len(parts) > 2 and parts[1] == "r" else None
+    return compose(data.get("title"), data.get("author_name"), subreddit, share_text)
 
-    thumb = post.get("thumbnail")
-    if thumb in {None, "", "self", "default", "nsfw", "spoiler", "image"}:
-        thumb = None
 
+def compose(
+    title: str | None, author: str | None, subreddit: str | None, share_text: str | None
+) -> ExtractedContent:
     known = author if author and author != "[deleted]" else None
     return ExtractedContent(
         title=title,
         author=known,
         site_name=f"r/{subreddit}" if subreddit else "Reddit",
-        thumbnail_url=thumb,
         raw_text=sections(
             ("Title: ", title),
             ("Subreddit: ", f"r/{subreddit}" if subreddit else None),
             ("Author: ", f"u/{known}" if known else None),
-            ("Body:\n", selftext),
-            ("Link: ", None if selftext or is_self else link_url),
-            ("Top comments:\n", _format_comments(comment_children)),
             ("User note:\n", share_text),
         ),
     )
-
-
-def _format_comments(children: list[dict[str, Any]]) -> str:
-    lines: list[str] = []
-    for c in children[:MAX_COMMENTS]:
-        d = c.get("data", {})
-        body = (d.get("body") or "").strip()
-        author = d.get("author") or "anon"
-        if not body or body in {"[deleted]", "[removed]"}:
-            continue
-        if len(body) > MAX_COMMENT_CHARS:
-            body = body[:MAX_COMMENT_CHARS].rstrip() + "…"
-        lines.append(f"- u/{author}: {body}")
-    return "\n".join(lines)
