@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -143,6 +144,21 @@ _ACRONYMS = {
 
 def title_from_slug(slug: str) -> str:
     return " ".join(_ACRONYMS.get(w, w.capitalize()) for w in slug.split("-") if w)
+
+
+def relink(body: str, moved: Mapping[str, str | None]) -> str:
+    def swap(m: re.Match[str]) -> str:
+        slug = m.group(1)
+        if slug not in moved:
+            return m.group(0)
+        to = moved[slug]
+        return f"[[{to}]]" if to else title_from_slug(slug)
+
+    return WIKILINK_RE.sub(swap, body)
+
+
+def unlink_missing(body: str, pages: Collection[str]) -> str:
+    return relink(body, dict.fromkeys(set(WIKILINK_RE.findall(body)) - set(pages)))
 
 
 def _truncate(text: str, limit: int) -> str:

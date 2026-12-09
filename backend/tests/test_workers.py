@@ -17,7 +17,7 @@ from app.ai.analyze import Analysis
 from app.ai.providers import VisionResult
 from app.ai.synthesize import PatchedPage, ProposedSlugs
 from app.config import get_settings
-from app.db.models import EMBED_DIM, Item, ItemChunk, ItemTombstone, TopicPage
+from app.db.models import EMBED_DIM, Item, ItemChunk, ItemTombstone, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.extractors.base import ExtractedContent
 from app.main import app
@@ -297,8 +297,23 @@ def test_compaction_merges_duplicates_and_queues_forgotten_items(
     gone = uuid.uuid4()
     _page(db, user_id, "rust-async", f"A [item:{x}]. See [[async-rust]].", [x])
     _page(db, user_id, "async-rust", f"B [item:{y}].", [y])
-    _page(db, user_id, "cooking", f"C [item:{x}].", [x])
+    _page(db, user_id, "cooking", f"C [item:{x}], with [[async-rust]].", [x])
     _page(db, user_id, "cites-a-deleted-item", f"D [item:{gone}].", [gone])
+    with db.begin() as conn:
+        cooking = conn.execute(
+            select(TopicPage.id, TopicPage.updated_at).where(
+                TopicPage.user_id == user_id, TopicPage.slug == "cooking"
+            )
+        ).one()
+        conn.execute(
+            insert(TopicPageChunk.__table__).values(
+                topic_page_id=cooking.id,
+                user_id=user_id,
+                ord=0,
+                text=f"C [item:{x}], with [[async-rust]].",
+                embedding=[0.0] * EMBED_DIM,
+            )
+        )
 
     async def claude_json(**_: Any) -> dict[str, Any]:
         return {"merges": [{"keep": "rust-async", "absorb": ["async-rust"]}]}
@@ -315,6 +330,19 @@ def test_compaction_merges_duplicates_and_queues_forgotten_items(
     )
     assert kept["source_item_ids"] == [str(x), str(y)]
     assert kept["version"] == 2
+    linker = client.get("/v1/wiki/cooking", headers=auth).json()
+    assert linker["body_md"] == f"C [item:{x}], with [[rust-async]]."
+    assert (linker["backlinks"], linker["version"]) == (["rust-async"], 2)
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                select(TopicPage.updated_at).where(TopicPage.id == cooking.id)
+            ).scalar_one()
+            == cooking.updated_at
+        )
+        assert conn.execute(
+            select(TopicPageChunk.text).where(TopicPageChunk.topic_page_id == cooking.id)
+        ).scalars().all() == [linker["body_md"]]
 
 
 def test_the_weekly_digest_queues_one_job_per_user_per_week(
