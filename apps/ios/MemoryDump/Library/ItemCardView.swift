@@ -22,7 +22,8 @@ struct ItemCardView: View {
     if Format.isUploadedFile(url) { return .file }
     switch source {
     case "youtube": return .video
-    case "twitter", "reddit": return .post
+    case "twitter": return .post
+    case "reddit": return hasImage ? .article(image: true) : .post
     case "instagram": return .reel
     case "pdf", "image": return .file
     default: return .article(image: hasImage)

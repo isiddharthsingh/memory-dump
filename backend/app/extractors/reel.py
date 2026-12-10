@@ -35,6 +35,7 @@ MAX_TEXT = {
 MAX_FILE_BYTES = 16 << 20
 MEMORY_CAP = 2 << 30
 WHISPER_MODEL = "base"
+WHISPER_THREADS = 1
 _CHILD_ENV = ("PATH", "PYTHONPATH", "LANG", "LC_ALL", "HF_HOME", "HF_HUB_OFFLINE")
 _FILE = "reel.json"
 
@@ -238,7 +239,9 @@ def _transcript(video: Path) -> str | None:
         return None
     if not pcm:
         return None
-    model = WhisperModel(WHISPER_MODEL, device="cpu", compute_type="int8")
+    model = WhisperModel(
+        WHISPER_MODEL, device="cpu", compute_type="int8", cpu_threads=WHISPER_THREADS
+    )
     # The voice detector skips music and silence, where Whisper makes up words.
     segments, _ = model.transcribe(np.frombuffer(pcm, np.float32), vad_filter=True)
     return " ".join(" ".join(s.text for s in segments).split()) or None

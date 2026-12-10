@@ -17,6 +17,7 @@ from app.workers.synthesize import (
     WikiBusy,
     correction_texts,
     lock_wiki,
+    page_slugs,
     replace_chunks,
     retry_or_give_up,
 )
@@ -48,12 +49,14 @@ async def _correct(user_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
         if not corrections or not page.source_item_ids:
             return "nothing"
         version, slug, title, body = page.version, page.slug, page.title, page.body_md
+        alive = await page_slugs(session, user_id)
 
     await routing.voyage()
     rewritten = await ai.correct_page(slug=slug, title=title, body=body, corrections=corrections)
     if rewritten is None:
         log.warning("correct: no rewrite of %s; its corrections wait for the next patch", slug)
         return "kept"
+    rewritten = ai.unlink_missing(rewritten, alive)
     if rewritten == body:
         return "unchanged"
     chunks = await ai.embed_page_chunks(rewritten, title)
@@ -63,7 +66,8 @@ async def _correct(user_id: uuid.UUID, page_id: uuid.UUID) -> str | None:
         page = await session.get(TopicPage, page_id)
         if page is None:
             return "gone"
-        if page.version != version:
+        links = set(WIKILINK_RE.findall(rewritten))
+        if page.version != version or not links <= await page_slugs(session, user_id):
             return None
         page.body_md = rewritten
         page.backlinks = sorted(set(WIKILINK_RE.findall(rewritten)) - {slug}) or None

@@ -1,5 +1,7 @@
+import importlib.util
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -153,9 +155,8 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
         "shared": (
             [x, y],
             f"## Overview\n\nAbout y [item:{y}].\n\n## From x\n\nX claim [item:{x}]. "
-            f"Joint claim [item:{x}] [item:{y}].\n\n## Related\n\n- [[only-x]]\n- [[x-stub]]",
+            f"Joint claim [item:{x}] [item:{y}].\n\n## Related\n\n- [[only-x]]",
         ),
-        "x-stub": (None, "_pending_"),
         "linker": ([y], f"Mentions [[only-x]] in passing [item:{y}]."),
         "untouched": ([y], f"Y only [item:{y}]."),
     }
@@ -223,14 +224,14 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
     async def remove_from_page(*, body: str, item_id: uuid.UUID, gone_slugs: list[str]) -> str:
         assert item_id == x
         asked.append((body.split("\n")[0], gone_slugs))
-        return body.replace("\n- [[x-stub]]", "")
+        return body
 
     monkeypatch.setattr(synthesize_worker, "remove_from_page", remove_from_page)
 
     assert client.delete(f"/v1/items/{x}", headers=auth).status_code == 204
     assert jobs == [("forget_item", str(user_id), str(x), {"_job_id": f"forget:{x}"})]
     result = client.portal.call(forget_item, {}, str(user_id), str(x))
-    assert result == "removed:1,rewrote:2,stubs:1"
+    assert result == "removed:1,rewrote:2"
     assert sorted(asked) == [
         ("## Overview", ["only-x"]),
         (f"Mentions [[only-x]] in passing [item:{y}].", ["only-x"]),
@@ -264,7 +265,7 @@ def test_deleting_an_item_takes_it_out_of_the_wiki_and_ask_history(
     assert client.get(f"/v1/chats/{y_chat}", headers=auth).json()["turns"] == [y_turn]
 
     again = client.portal.call(forget_item, {}, str(user_id), str(x))
-    assert again == "removed:0,rewrote:0,stubs:0"
+    assert again == "removed:0,rewrote:0"
 
 
 def test_synthesis_keeps_nothing_of_an_item_deleted_while_claude_writes(
@@ -443,7 +444,7 @@ def test_a_new_topic_one_item_proposes_is_held_and_gets_no_page(
     assert _held(db, item_id) == (["sourdough"], "done")
 
 
-def test_a_link_stub_doesnt_become_a_page_for_one_item(
+def test_a_link_to_a_topic_without_a_page_is_written_as_plain_text(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     db: Any,
@@ -451,32 +452,108 @@ def test_a_link_stub_doesnt_become_a_page_for_one_item(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     auth, user_id = account
-    item_id = _ready_item(db, user_id, title="Vector search notes")
-    with db.begin() as conn:
-        conn.execute(
-            insert(TopicPage.__table__).values(
-                user_id=user_id,
-                slug="vector-databases",
-                title="Vector Databases",
-                body_md="_pending_",
-                version=1,
-            )
-        )
+    first = _ready_item(db, user_id, title="First", held_topics=["sourdough"])
+    second = _ready_item(db, user_id, title="Second")
+    _page(db, user_id, "baking", [first])
 
-    async def propose_slugs(**kwargs: Any) -> ProposedSlugs:
-        assert "vector-databases" in kwargs["existing_slugs"]
-        return ProposedSlugs(slugs=["vector-databases"])
+    async def propose_slugs(**_: Any) -> ProposedSlugs:
+        return ProposedSlugs(slugs=["sourdough"])
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        body = f"Claim [item:{kwargs['item_id']}]. See [[baking]] and [[vector-databases]]."
+        return PatchedPage(kwargs["slug"], "Sourdough", body, ["baking", "vector-databases"])
+
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(synthesize_topics, {}, str(second)) == "ok:sourdough"
+    assert {p["slug"] for p in client.get("/v1/wiki", headers=auth).json()} == {
+        "baking",
+        "sourdough",
+    }
+    page = client.get("/v1/wiki/sourdough", headers=auth).json()
+    assert page["body_md"] == f"Claim [item:{second}]. See [[baking]] and Vector Databases."
+    assert page["backlinks"] == ["baking"]
+
+
+def test_a_page_that_goes_while_claude_drafts_loses_the_link_to_it(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, user_id = account
+    first = _ready_item(db, user_id, title="First", held_topics=["sourdough"])
+    second = _ready_item(db, user_id, title="Second")
+    _page(db, user_id, "rye", [first])
+
+    async def propose_slugs(**_: Any) -> ProposedSlugs:
+        return ProposedSlugs(slugs=["sourdough"])
+
+    drafts: list[str] = []
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        drafts.append(kwargs["existing_body"])
+        with db.begin() as conn:
+            conn.execute(delete(TopicPage.__table__).where(TopicPage.slug == "rye"))
+        body = f"{kwargs['existing_body']} Claim [item:{kwargs['item_id']}], see [[rye]].".strip()
+        return PatchedPage(kwargs["slug"], "Sourdough", body, ["rye"])
+
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(synthesize_topics, {}, str(second)) == "ok:sourdough"
+    assert len(drafts) == 4
+    page = client.get("/v1/wiki/sourdough", headers=auth).json()
+    assert page["body_md"] == (f"Claim [item:{first}], see Rye. Claim [item:{second}], see Rye.")
+    assert page["backlinks"] is None
+
+
+def test_a_link_to_a_page_written_after_the_snapshot_stays_a_link(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, user_id = account
+    first = _ready_item(db, user_id, title="First")
+    second = _ready_item(db, user_id, title="Second")
+    _page(db, user_id, "fermentation", [first])
+
+    async def propose_slugs(**_: Any) -> ProposedSlugs:
+        _page(db, user_id, "kimchi", [first])
+        with db.begin() as conn:
+            conn.execute(
+                TopicPage.__table__.update()
+                .where(TopicPage.user_id == user_id, TopicPage.slug == "fermentation")
+                .values(body_md="About fermentation, see [[kimchi]].", version=2)
+            )
+        return ProposedSlugs(slugs=["fermentation"])
 
     calls: list[tuple[str, uuid.UUID, str]] = []
     monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", _patch_appending(calls))
 
-    result = client.portal.call(synthesize_topics, {}, str(item_id))
-    assert result == "held:vector-databases"
-    assert calls == []
-    page = client.get("/v1/wiki/vector-databases", headers=auth).json()
-    assert (page["body_md"], page["source_item_ids"]) == ("_pending_", None)
-    assert _held(db, item_id) == (["vector-databases"], "done")
+    assert client.portal.call(synthesize_topics, {}, str(second)) == "ok:fermentation"
+    page = client.get("/v1/wiki/fermentation", headers=auth).json()
+    assert page["body_md"] == f"About fermentation, see [[kimchi]]. Claim [item:{second}]."
+    assert page["backlinks"] == ["kimchi"]
+
+
+def _page(db: Any, user_id: uuid.UUID, slug: str, sources: list[uuid.UUID] | None) -> None:
+    with db.begin() as conn:
+        conn.execute(
+            insert(TopicPage.__table__).values(
+                user_id=user_id,
+                slug=slug,
+                title=slug.title(),
+                body_md=f"About {slug}.",
+                source_item_ids=sources,
+                version=1,
+            )
+        )
 
 
 def test_a_second_item_on_a_held_topic_writes_the_page_from_both(
@@ -615,3 +692,95 @@ async def test_a_refused_rewrite_leaves_forgetting_to_forget_in_body(
 
     monkeypatch.setattr(synthesize_ai, "claude", claude)
     assert await remove_from_page(body=f"A [item:{X}].", item_id=X, gone_slugs=[]) is None
+
+
+def test_the_stub_migration_drops_stubs_and_points_their_links_at_real_pages(
+    account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    _, user_id = account
+    path = Path(__file__).parents[1] / "alembic" / "versions" / "0017_drop_wiki_stubs.py"
+    spec = importlib.util.spec_from_file_location("drop_wiki_stubs", path)
+    assert spec and spec.loader
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    tools = (
+        f"Tools [item:{X}], see [[claude-skills]].\n\n## Merged from claude-skills\n\n_pending_"
+        f"\n\n## Merged from algorithms\n\nSorting [item:{Y}]."
+    )
+    pages = {
+        "ai-coding-tools": ([X, Y], tools),
+        "claude-skills": (None, "_pending_"),
+        "linker": ([X], "Uses [[claude-skills]], [[algorithms]] and [[ghost-topic]]."),
+        "untouched": ([X], "Links [[linker]]."),
+    }
+    with db.begin() as conn:
+        ids = {
+            slug: conn.execute(
+                insert(TopicPage.__table__)
+                .values(
+                    user_id=user_id,
+                    slug=slug,
+                    title=slug,
+                    body_md=body,
+                    source_item_ids=sources,
+                    version=1,
+                )
+                .returning(TopicPage.id)
+            ).scalar_one()
+            for slug, (sources, body) in pages.items()
+        }
+        conn.execute(
+            insert(TopicPageChunk.__table__),
+            [
+                {
+                    "topic_page_id": ids["ai-coding-tools"],
+                    "user_id": user_id,
+                    "ord": n,
+                    "text": text,
+                    "embedding": [0.0] * EMBED_DIM,
+                }
+                for n, text in enumerate(
+                    (
+                        f"Tools [item:{X}], see [[claude-skills]].\n\n## Merged from claude-skills",
+                        f"_pending_\n\n## Merged from algorithms\n\nSorting [item:{Y}].",
+                        "_pending_",
+                    )
+                )
+            ],
+        )
+        migration.drop_stubs(conn, user_id)
+
+    with db.connect() as conn:
+        rows = conn.execute(
+            select(TopicPage.slug, TopicPage.body_md, TopicPage.backlinks, TopicPage.version)
+            .where(TopicPage.user_id == user_id)
+            .order_by(TopicPage.slug)
+        ).all()
+        chunks = (
+            conn.execute(
+                select(TopicPageChunk.text)
+                .where(TopicPageChunk.topic_page_id == ids["ai-coding-tools"])
+                .order_by(TopicPageChunk.ord)
+            )
+            .scalars()
+            .all()
+        )
+    assert rows == [
+        (
+            "ai-coding-tools",
+            f"Tools [item:{X}], see Claude Skills.\n\n## Merged from algorithms\n\nSorting [item:{Y}].",
+            None,
+            2,
+        ),
+        (
+            "linker",
+            "Uses [[ai-coding-tools]], [[ai-coding-tools]] and Ghost Topic.",
+            ["ai-coding-tools"],
+            2,
+        ),
+        ("untouched", "Links [[linker]].", None, 1),
+    ]
+    assert len(chunks) == 2
+    assert chunks[0] == f"Tools [item:{X}], see Claude Skills."
+    assert chunks[1] == f"## Merged from algorithms\n\nSorting [item:{Y}]."

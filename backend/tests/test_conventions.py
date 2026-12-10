@@ -92,15 +92,10 @@ async def test_youtube_keeps_a_description_and_note_in_paragraphs_one_section_ea
     assert "Description:\nfirst line\nsecond line\nthird line" in (content.raw_text or "")
 
 
-def test_reddit_keeps_a_post_and_note_in_paragraphs_one_section_each() -> None:
-    from app.extractors import reddit
+def test_a_reddit_post_keeps_its_note_in_paragraphs_one_section() -> None:
+    from app.extractors.reddit import compose
 
-    post = {"kind": "t3", "data": {"title": "T", "subreddit": "s", "selftext": PARAGRAPHS}}
-    comment = {"kind": "t1", "data": {"author": "a", "body": PARAGRAPHS}}
-    listing = [{"data": {"children": [post]}}, {"data": {"children": [comment]}}]
-    _well_formed(reddit._parse(listing, PARAGRAPHS).raw_text)
-    feed = {"data": {"children": [post]}}
-    _well_formed(reddit._parse(feed, PARAGRAPHS).raw_text)
+    _well_formed(compose("T", "a", "s", PARAGRAPHS).raw_text)
 
 
 def test_a_post_on_x_keeps_its_note_in_paragraphs_one_section() -> None:

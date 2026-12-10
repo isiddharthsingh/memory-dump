@@ -158,10 +158,10 @@ final class APIClient {
   /// URLRequest's timeout is the longest pause between bytes, not the whole upload.
   static let shareTimeout: TimeInterval = 10
 
-  func ingest(_ url: URL, note: String?) async throws -> ItemSummary {
+  func ingest(_ url: URL, note: String?, picture: Data? = nil) async throws -> ItemSummary {
+    let body = ["url": url.absoluteString, "share_text": note, "picture": picture?.base64EncodedString()]
     let r: IngestResponse = try await send(
-      "/ingest", method: "POST", body: ["url": url.absoluteString, "share_text": note],
-      timeout: Self.shareTimeout)
+      "/ingest", method: "POST", body: body, timeout: Self.shareTimeout)
     return r.item
   }
 

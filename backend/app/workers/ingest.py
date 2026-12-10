@@ -22,7 +22,7 @@ from app.db.models import BUSY_STATUSES, Item, ItemChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient, user_message
 from app.extractors import webpage
-from app.extractors.base import Spliced, get_extractor, sections
+from app.extractors.base import ExtractedContent, Spliced, get_extractor, sections
 from app.notifications import send_to_user
 from app.queue import enqueue, synthesize_job_id
 from app.workers.jobs import job, last_try, later
@@ -41,6 +41,7 @@ class _Claim:
     title: str | None
     upload_key: str | None
     upload_mime: str | None
+    file_key: str | None
 
 
 async def _claim(item_id: uuid.UUID, generation: int | None) -> _Claim | None:
@@ -57,6 +58,7 @@ async def _claim(item_id: uuid.UUID, generation: int | None) -> _Claim | None:
             Item.title,
             Item.upload_key,
             Item.upload_mime,
+            Item.file_key,
         )
     )
     if generation is not None:
@@ -77,6 +79,7 @@ async def _claim(item_id: uuid.UUID, generation: int | None) -> _Claim | None:
         title=row.title,
         upload_key=row.upload_key,
         upload_mime=row.upload_mime,
+        file_key=row.file_key,
     )
 
 
@@ -147,7 +150,7 @@ async def _save(
         item.status = "ready"
         item.error = None
         item.upload_key = None
-        item.file_key = file_key
+        item.file_key = file_key or item.file_key
         item.wiki_status = "pending"
 
         await session.execute(delete(ItemChunk).where(ItemChunk.item_id == claim.item_id))
@@ -225,6 +228,10 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         extractor = get_extractor(claim.source)
         async with asyncio.timeout(get_settings().extract_timeout_s):
             content = await extractor.extract(claim.url, share_text=claim.share_text)
+        picture = await _shared_picture(claim, content)
+        if picture is not None:
+            content.extra["image_b64"] = base64.b64encode(picture).decode("ascii")
+            content.extra["image_mime"] = "image/jpeg"
         if content.pdf is not None:
             result = await get_vision_provider().analyze_pdf(
                 content.pdf, filename=content.title or "document.pdf"
@@ -240,6 +247,8 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         thumbnail_url = content.thumbnail_url
         if content.pdf is not None:
             thumbnail_url = await save_thumbnail(claim.item_id, content.pdf, "application/pdf")
+        elif picture is not None:
+            thumbnail_url = await _store_thumbnail(claim.item_id, picture)
         elif thumbnail_url and thumbnails.expires(thumbnail_url):
             data = _decoded(content.extra.get("image_b64"))
             thumbnail_url = await keep_picture(claim.item_id, thumbnail_url, data) or thumbnail_url
@@ -315,14 +324,27 @@ async def ingest_file(
 
 async def save_thumbnail(item_id: uuid.UUID, data: bytes, mime: str) -> str | None:
     jpeg = await thumbnails.draw(data, mime)
-    if jpeg is None:
-        return None
+    return None if jpeg is None else await _store_thumbnail(item_id, jpeg)
 
+
+async def _store_thumbnail(item_id: uuid.UUID, jpeg: bytes) -> str:
     async def one() -> AsyncIterator[bytes]:
         yield jpeg
 
     await storage.get_storage().save(thumbnails.key(item_id), one())
     return thumbnails.path(item_id)
+
+
+async def _shared_picture(claim: _Claim, content: ExtractedContent) -> bytes | None:
+    found = content.thumbnail_url or content.extra.get("image_b64") or content.frames
+    if claim.file_key is None or found or content.pdf is not None:
+        return None
+    try:
+        data = await storage.get_storage().read(claim.file_key)
+    except FileNotFoundError:
+        log.warning("item %s's shared picture is gone", claim.item_id)
+        return None
+    return await thumbnails.draw(data, "image/jpeg")
 
 
 def _decoded(picture: str | None) -> bytes | None:

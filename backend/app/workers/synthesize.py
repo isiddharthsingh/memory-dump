@@ -8,7 +8,6 @@ from typing import Any
 
 import structlog
 from sqlalchemy import Text, delete, func, or_, select, text, update
-from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +20,7 @@ from app.ai.synthesize import (
     patch_page,
     propose_slugs,
     remove_from_page,
+    unlink_missing,
 )
 from app.briefs import forget_in_briefs
 from app.db.models import Chat, Item, TopicPage, TopicPageChunk
@@ -56,6 +56,14 @@ async def lock_wiki(session: AsyncSession, user_id: uuid.UUID) -> None:
             raise
         raise WikiBusy(f"wiki of {user_id} is locked") from exc
     await session.execute(text("SET LOCAL lock_timeout TO DEFAULT"))
+
+
+async def page_slugs(session: AsyncSession, user_id: uuid.UUID) -> set[str]:
+    return set(
+        (await session.execute(select(TopicPage.slug).where(TopicPage.user_id == user_id)))
+        .scalars()
+        .all()
+    )
 
 
 async def read_pages(user_id: uuid.UUID, slugs: list[str]) -> dict[str, TopicPage]:
@@ -112,7 +120,7 @@ class _Snapshot(_Source):
     held_slugs: list[str]
 
 
-_Basis = tuple[int | None, uuid.UUID | None]
+_Basis = tuple[tuple[uuid.UUID, int] | None, uuid.UUID | None]
 
 
 @dataclass(frozen=True)
@@ -155,14 +163,12 @@ async def _synthesize(item_id: uuid.UUID) -> str:
     for _ in range(MAX_ROUNDS):
         pages = await read_pages(snap.user_id, proposed.slugs)
         holders = await _read_holders(snap, proposed.slugs)
-        related = list(
-            dict.fromkeys(
-                [*snap.existing_slugs, *(s for s in proposed.slugs if s in pages or s in holders)]
-            )
-        )
+        async with get_sessionmaker()() as session:
+            alive = await page_slugs(session, snap.user_id)
+        related = _linkable_slugs(snap, alive, proposed.slugs, pages, holders)
         for slug in proposed.slugs:
             page, holder = pages.get(slug), holders.get(slug)
-            basis = (page.version if page else None, holder.item_id if holder else None)
+            basis = ((page.id, page.version) if page else None, holder.item_id if holder else None)
             if slug in drafts and drafts[slug].basis == basis:
                 continue
             drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
@@ -170,6 +176,24 @@ async def _synthesize(item_id: uuid.UUID) -> str:
         if outcome is not None:
             return outcome
     raise WikiBusy(f"pages for {item_id} kept changing")
+
+
+def _linkable_slugs(
+    snap: _Snapshot,
+    alive: set[str],
+    proposed: list[str],
+    pages: dict[str, TopicPage],
+    holders: dict[str, _Source],
+) -> list[str]:
+    return list(
+        dict.fromkeys(
+            [
+                *(s for s in snap.existing_slugs if s in alive),
+                *sorted(alive - set(snap.existing_slugs)),
+                *(s for s in proposed if s in pages or s in holders),
+            ]
+        )
+    )
 
 
 async def _draft(
@@ -180,7 +204,7 @@ async def _draft(
     basis: _Basis,
     related: list[str],
 ) -> _Draft:
-    if (page is None or not page.source_item_ids) and holder is None:
+    if page is None and holder is None:
         return _Draft(basis, None, [])
     body, title = (page.body_md, page.title) if page else ("", None)
     corrections = correction_texts(page) if page else []
@@ -200,7 +224,11 @@ async def _draft(
             corrections=corrections,
         )
         body, title = patched.body_md, patched.title
-    return _Draft(basis, patched, await embed_page_chunks(patched.body_md, patched.title))
+    body = unlink_missing(body, {*related, slug})
+    patched = PatchedPage(
+        slug, patched.title, body, sorted(set(WIKILINK_RE.findall(body)) - {slug})
+    )
+    return _Draft(basis, patched, await embed_page_chunks(body, patched.title))
 
 
 async def _snapshot(item_id: uuid.UUID) -> _Snapshot | None:
@@ -290,20 +318,18 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
         changed = [
             s
             for s in slugs
-            if (pages[s].version if s in pages else None, holders.get(s)) != drafts[s].basis
+            if ((pages[s].id, pages[s].version) if s in pages else None, holders.get(s))
+            != drafts[s].basis
         ]
-        if changed:
-            log.info("synthesize: %s changed meanwhile, drafting again", changed)
-            return None
-        existing = set(
-            (
-                await session.execute(
-                    select(TopicPage.slug).where(TopicPage.user_id == snap.user_id)
-                )
-            ).scalars()
-        )
-
         written = {s: p for s in slugs if (p := drafts[s].page) is not None}
+        alive = await page_slugs(session, snap.user_id) | set(written)
+        unlinked = [s for s, p in written.items() if not set(p.backlinks) <= alive]
+        for slug in unlinked:
+            del drafts[slug]
+        if changed or unlinked:
+            log.info("synthesize: %s changed meanwhile, drafting again", changed + unlinked)
+            return None
+
         kept = [s for s in slugs if s not in written]
         joined: dict[uuid.UUID, set[str]] = {}
         for slug, patched in written.items():
@@ -334,24 +360,6 @@ async def _write_drafts(snap: _Snapshot, slugs: list[str], drafts: dict[str, _Dr
                 page.source_item_ids = existing_ids
 
             await replace_chunks(session, page, drafts[slug].chunks)
-
-            for backlink_slug in patched.backlinks:
-                if backlink_slug in written or backlink_slug in existing:
-                    continue
-                await session.execute(
-                    pg_insert(TopicPage)
-                    .values(
-                        user_id=snap.user_id,
-                        slug=backlink_slug,
-                        title=backlink_slug.replace("-", " ").title(),
-                        body_md="_pending_",
-                        backlinks=None,
-                        source_item_ids=None,
-                        version=1,
-                    )
-                    .on_conflict_do_nothing(constraint="uq_topic_pages_user_slug")
-                )
-                existing.add(backlink_slug)
 
         for holder, taken in joined.items():
             await session.execute(
@@ -431,31 +439,8 @@ async def _forget(user_id: uuid.UUID, item_id: uuid.UUID) -> str:
         if slug is not None:
             rewritten.append(slug)
 
-    async with Session() as session:
-        await lock_wiki(session, user_id)
-        pages = (
-            (await session.execute(select(TopicPage).where(TopicPage.user_id == user_id)))
-            .scalars()
-            .all()
-        )
-        linked = {s for p in pages for s in WIKILINK_RE.findall(p.body_md) if s != p.slug}
-        stubs = [p.slug for p in pages if not p.source_item_ids and p.slug not in linked]
-        if stubs:
-            await session.execute(
-                delete(TopicPage)
-                .where(TopicPage.user_id == user_id)
-                .where(TopicPage.slug.in_(stubs))
-            )
-        await session.commit()
-
-    log.info(
-        "forget: item %s removed %s, rewrote %s, dropped stubs %s",
-        item_id,
-        removed,
-        rewritten,
-        stubs,
-    )
-    return f"removed:{len(removed)},rewrote:{len(rewritten)},stubs:{len(stubs)}"
+    log.info("forget: item %s removed %s, rewrote %s", item_id, removed, rewritten)
+    return f"removed:{len(removed)},rewrote:{len(rewritten)}"
 
 
 async def _forget_in_page(user_id: uuid.UUID, item_id: uuid.UUID, page_id: uuid.UUID) -> str | None:

@@ -27,15 +27,24 @@ enum ShareQueue {
   private static var isFlushing = false
   private(set) static var notBefore: Date?
 
-  static func enqueueLink(_ url: URL, note: String?, title: String?) throws -> QueuedShare {
+  static func enqueueLink(_ url: URL, note: String?, title: String?, picture: Data? = nil) throws
+    -> QueuedShare
+  {
     let entry = QueuedShare(
       id: UUID(), queuedAt: .now, note: note, kind: .link(url), title: title,
       owner: SessionStore.shared.current()?.user.id)
-    try write(entry)
+    if let picture { try picture.write(to: bytesURL(entry.id), options: .atomic) }
+    try writeOrDropBytes(entry)
     return entry
   }
 
+  static func picture(of entry: QueuedShare) -> Data? {
+    guard case .link = entry.kind else { return nil }
+    return FileManager.default.contents(atPath: bytesURL(entry.id).path(percentEncoded: false))
+  }
+
   nonisolated static let maxFileBytes = 5 * 1024 * 1024
+  nonisolated static let maxPictureBytes = 1024 * 1024
 
   static func enqueueFile(at file: URL, name: String, mimeType: String, note: String?) throws
     -> QueuedShare
@@ -44,7 +53,7 @@ enum ShareQueue {
       id: UUID(), queuedAt: .now, note: note, kind: .file(name: name, mimeType: mimeType), title: name,
       owner: SessionStore.shared.current()?.user.id)
     try FileManager.default.moveItem(at: file, to: bytesURL(entry.id))
-    try write(entry)
+    try writeOrDropBytes(entry)
     return entry
   }
 
@@ -102,7 +111,7 @@ enum ShareQueue {
     do {
       switch entry.kind {
       case .link(let url):
-        _ = try await api.ingest(url, note: entry.note)
+        _ = try await api.ingest(url, note: entry.note, picture: picture(of: entry))
       case .file(let name, let mimeType):
         _ = try await api.ingestFile(
           at: bytesURL(entry.id), name: name, mimeType: mimeType, note: entry.note,
@@ -153,8 +162,13 @@ enum ShareQueue {
     }
   }
 
-  private static func write(_ entry: QueuedShare) throws {
-    try JSONEncoder().encode(entry).write(to: jsonURL(entry.id), options: .atomic)
+  private static func writeOrDropBytes(_ entry: QueuedShare) throws {
+    do {
+      try JSONEncoder().encode(entry).write(to: jsonURL(entry.id), options: .atomic)
+    } catch {
+      try? FileManager.default.removeItem(at: bytesURL(entry.id))
+      throw error
+    }
   }
 
   private static func jsonURL(_ id: UUID) -> URL { directory.appending(path: "\(id.lower).json") }

@@ -163,6 +163,7 @@ def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_
         for n, text in enumerate(("It closed in 2025.", "It was in Shibuya."), 1)
     ]
     page_id = _page(db, user_id, corrections=corrections)
+    _page(db, user_id, "tokyo")
     drafted_from: list[dict[str, Any]] = []
 
     async def correct(**kwargs: Any) -> str:
@@ -174,7 +175,7 @@ def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_
                     .where(TopicPage.id == page_id)
                     .values(body_md="Patched meanwhile.", version=2)
                 )
-        return kwargs["body"] + " Corrected, see [[tokyo]]."
+        return kwargs["body"] + " Corrected, see [[tokyo]] and [[kyoto]]."
 
     monkeypatch.setattr(synthesize_ai, "correct_page", correct)
     outcome = client.portal.call(correct_page, {}, str(user_id), str(page_id))
@@ -186,7 +187,10 @@ def test_the_rewrite_agrees_with_the_corrections_and_starts_again_when_the_page_
     assert drafted_from[0]["corrections"] == ["It closed in 2025.", "It was in Shibuya."]
 
     page = _saved(db, page_id)
-    assert (page.body_md, page.version) == ("Patched meanwhile. Corrected, see [[tokyo]].", 3)
+    assert (page.body_md, page.version) == (
+        "Patched meanwhile. Corrected, see [[tokyo]] and Kyoto.",
+        3,
+    )
     with db.connect() as conn:
         chunks = conn.execute(
             select(TopicPageChunk.text).where(TopicPageChunk.topic_page_id == page_id)

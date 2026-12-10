@@ -1,17 +1,17 @@
 from __future__ import annotations
 
 import logging
-import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.clients import claude_json
-from app.ai.synthesize import WIKILINK_RE, embed_page_chunks
-from app.db.models import TopicPage
+from app.ai.synthesize import WIKILINK_RE, embed_page_chunks, relink
+from app.db.models import TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, Refused
 from app.queue import enqueue, forget_job_id
@@ -154,9 +154,9 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
     body = pages[keep].body_md
     for dup in dups:
         body = body.rstrip() + f"\n\n## Merged from {dup.slug}\n\n" + dup.body_md.strip()
-        body = re.sub(rf"\[\[{re.escape(dup.slug)}\]\]", f"[[{keep}]]", body)
+    body = relink(body, {dup.slug: keep for dup in dups})
     chunks = await embed_page_chunks(body, pages[keep].title)
-    versions = {p.slug: p.version for p in (pages[keep], *dups)}
+    versions = {p.slug: (p.id, p.version) for p in (pages[keep], *dups)}
 
     async with get_sessionmaker()() as session:
         await lock_wiki(session, user_id)
@@ -170,7 +170,7 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
                 )
             ).scalars()
         }
-        if {slug: p.version for slug, p in current.items()} != versions:
+        if {slug: (p.id, p.version) for slug, p in current.items()} != versions:
             log.info("compact: %s changed meanwhile, merging it another night", keep)
             return 0
         kept = current[keep]
@@ -188,5 +188,42 @@ async def _merge(user_id: uuid.UUID, keep: str, absorb: list[str]) -> int:
         kept.source_item_ids = source_ids
         kept.corrections = sorted(corrections, key=lambda c: c["at"]) or None
         await replace_chunks(session, kept, chunks)
+        await _point_links(session, user_id, {dup.slug: keep for dup in dups}, skip=set(versions))
         await session.commit()
     return len(dups)
+
+
+async def _point_links(
+    session: AsyncSession, user_id: uuid.UUID, moved: dict[str, str], skip: set[str]
+) -> None:
+    linking = await session.execute(
+        select(TopicPage.id, TopicPage.slug, TopicPage.body_md).where(
+            TopicPage.user_id == user_id,
+            TopicPage.slug.not_in(skip),
+            or_(*(TopicPage.body_md.contains(f"[[{slug}]]") for slug in moved)),
+        )
+    )
+    for page_id, slug, body in linking.all():
+        body = relink(body, moved)
+        await session.execute(
+            update(TopicPage)
+            .where(TopicPage.id == page_id)
+            .values(
+                body_md=body,
+                backlinks=sorted(set(WIKILINK_RE.findall(body)) - {slug}) or None,
+                version=TopicPage.version + 1,
+                updated_at=TopicPage.updated_at,
+            )
+        )
+        chunks = await session.execute(
+            select(TopicPageChunk.id, TopicPageChunk.text).where(
+                TopicPageChunk.topic_page_id == page_id
+            )
+        )
+        for chunk_id, chunk in chunks.all():
+            if (moved_chunk := relink(chunk, moved)) != chunk:
+                await session.execute(
+                    update(TopicPageChunk)
+                    .where(TopicPageChunk.id == chunk_id)
+                    .values(text=moved_chunk)
+                )

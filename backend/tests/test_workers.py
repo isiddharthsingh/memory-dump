@@ -9,7 +9,7 @@ import pytest
 from arq import Retry
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import create_engine, func, insert, select, update
+from sqlalchemy import create_engine, delete, func, insert, select, update
 
 from app import thumbnails
 from app.ai import retrieval
@@ -17,7 +17,7 @@ from app.ai.analyze import Analysis
 from app.ai.providers import VisionResult
 from app.ai.synthesize import PatchedPage, ProposedSlugs
 from app.config import get_settings
-from app.db.models import EMBED_DIM, Item, ItemChunk, ItemTombstone, TopicPage
+from app.db.models import EMBED_DIM, Item, ItemChunk, ItemTombstone, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.extractors.base import ExtractedContent
 from app.main import app
@@ -283,6 +283,45 @@ def test_synthesis_drafts_a_page_again_when_another_job_changed_it(
     assert _row(db, item_id).wiki_status == "done"
 
 
+def test_synthesis_drafts_again_when_the_page_was_replaced_by_one_of_the_same_version(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, user_id = account
+    item_id = _item(db, user_id, status="ready", title="Rust notes", wiki_status="pending")
+    earlier, other = uuid.uuid4(), uuid.uuid4()
+    _page(db, user_id, "rust", "Old.", [earlier])
+    drafted_from: list[str] = []
+
+    async def propose_slugs(**_: Any) -> ProposedSlugs:
+        return ProposedSlugs(slugs=["rust"])
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        drafted_from.append(kwargs["existing_body"])
+        if len(drafted_from) == 1:
+            with db.begin() as conn:
+                conn.execute(
+                    delete(TopicPage.__table__).where(
+                        TopicPage.user_id == user_id, TopicPage.slug == "rust"
+                    )
+                )
+            _page(db, user_id, "rust", "Replaced.", [other])
+        body = f"{kwargs['existing_body']} New [item:{item_id}]."
+        return PatchedPage(slug="rust", title="Rust", body_md=body, backlinks=[])
+
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust"
+    assert drafted_from == ["Old.", "Replaced."]
+    page = client.get("/v1/wiki/rust", headers=auth).json()
+    assert page["body_md"] == f"Replaced. New [item:{item_id}]."
+    assert page["source_item_ids"] == [str(other), str(item_id)]
+
+
 def test_compaction_merges_duplicates_and_queues_forgotten_items(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
@@ -297,8 +336,23 @@ def test_compaction_merges_duplicates_and_queues_forgotten_items(
     gone = uuid.uuid4()
     _page(db, user_id, "rust-async", f"A [item:{x}]. See [[async-rust]].", [x])
     _page(db, user_id, "async-rust", f"B [item:{y}].", [y])
-    _page(db, user_id, "cooking", f"C [item:{x}].", [x])
+    _page(db, user_id, "cooking", f"C [item:{x}], with [[async-rust]].", [x])
     _page(db, user_id, "cites-a-deleted-item", f"D [item:{gone}].", [gone])
+    with db.begin() as conn:
+        cooking = conn.execute(
+            select(TopicPage.id, TopicPage.updated_at).where(
+                TopicPage.user_id == user_id, TopicPage.slug == "cooking"
+            )
+        ).one()
+        conn.execute(
+            insert(TopicPageChunk.__table__).values(
+                topic_page_id=cooking.id,
+                user_id=user_id,
+                ord=0,
+                text=f"C [item:{x}], with [[async-rust]].",
+                embedding=[0.0] * EMBED_DIM,
+            )
+        )
 
     async def claude_json(**_: Any) -> dict[str, Any]:
         return {"merges": [{"keep": "rust-async", "absorb": ["async-rust"]}]}
@@ -315,6 +369,19 @@ def test_compaction_merges_duplicates_and_queues_forgotten_items(
     )
     assert kept["source_item_ids"] == [str(x), str(y)]
     assert kept["version"] == 2
+    linker = client.get("/v1/wiki/cooking", headers=auth).json()
+    assert linker["body_md"] == f"C [item:{x}], with [[rust-async]]."
+    assert (linker["backlinks"], linker["version"]) == (["rust-async"], 2)
+    with db.connect() as conn:
+        assert (
+            conn.execute(
+                select(TopicPage.updated_at).where(TopicPage.id == cooking.id)
+            ).scalar_one()
+            == cooking.updated_at
+        )
+        assert conn.execute(
+            select(TopicPageChunk.text).where(TopicPageChunk.topic_page_id == cooking.id)
+        ).scalars().all() == [linker["body_md"]]
 
 
 def test_the_weekly_digest_queues_one_job_per_user_per_week(
