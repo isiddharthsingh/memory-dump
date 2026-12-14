@@ -3,15 +3,25 @@ import SwiftUI
 @Observable
 final class HomeModel {
   private(set) var week: Brief?
+  private(set) var line: TodaysLine?
+  private(set) var hiddenLine: UUID?
   private(set) var pool: [ItemSummary] = []
   private(set) var error: Error?
   private var howtos: [ItemSummary] = []
   private(set) var loaded = false {
     didSet { if loaded { Self.markShown() } }
   }
+  private(set) var lineCheckedFor: String?
   private var loadGeneration = 0
+  private var lineFetch = 0
+  private var pendingHide: (id: UUID, task: Task<Void, Never>)?
 
   private static let poolSize = 200
+  static let dayTurnsAtHour = 5
+
+  var todaysLine: TodaysLine? {
+    line.flatMap { $0.itemId == hiddenLine ? nil : $0 }
+  }
 
   var howTo: ItemSummary? {
     Self.pickHowTo(howtos, isTodaysPick: TryOne.shared.isTodaysPick, isSetAside: TryOne.shared.isSetAside)
@@ -30,7 +40,9 @@ final class HomeModel {
     let run = loadGeneration
     if !loaded {
       await read(from: .saved, run, reportsErrors: false)
-      if run == loadGeneration, week != nil || pool.count >= 2 || !howtos.isEmpty { loaded = true }
+      if run == loadGeneration, week != nil || line != nil || pool.count >= 2 || !howtos.isEmpty {
+        loaded = true
+      }
     }
     await read(from: .shared, run, reportsErrors: true)
     if run == loadGeneration, !Task.isCancelled { loaded = true }
@@ -38,9 +50,88 @@ final class HomeModel {
 
   private func read(from api: APIClient, _ run: Int, reportsErrors: Bool) async {
     async let w: Void = loadWeek(from: api, run)
+    async let l: Void = loadLine(from: api)
     async let p: Void = loadPool(from: api, run, reportsErrors: reportsErrors)
     async let h: Void = loadHowtos(from: api, run)
-    _ = await (w, p, h)
+    _ = await (w, l, p, h)
+  }
+
+  private func loadLine(from api: APIClient) async {
+    lineFetch += 1
+    let fetch = lineFetch
+    let day = Self.lineDay()
+    do {
+      let today = try await api.todaysLine(day: day)
+      guard fetch == lineFetch else { return }
+      line = today
+      lineCheckedFor = day
+      api.forgetTodaysLine(day: Self.lineDay(.now.addingTimeInterval(-24 * 3600)))
+    } catch APIError.http(404, _, _) {
+      api.forgetTodaysLine(day: day)
+      guard fetch == lineFetch else { return }
+      line = nil
+      lineCheckedFor = day
+    } catch {
+      guard fetch == lineFetch, line?.day != day else { return }
+      line = nil
+    }
+  }
+
+  func refreshLineIfNewDay() async {
+    guard loaded, lineCheckedFor != Self.lineDay() else { return }
+    await loadLine(from: .shared)
+  }
+
+  func hide(_ line: TodaysLine, failed: @escaping @MainActor (Error) -> Void) {
+    if let earlier = pendingHide, earlier.id != line.itemId {
+      earlier.task.cancel()
+      Task { try? await APIClient.shared.hideLine(earlier.id) }
+    }
+    pendingHide?.task.cancel()
+    hiddenLine = line.itemId
+    let account = SessionStore.shared.current()?.user.id
+    let task = Task { [weak self] in
+      try? await Task.sleep(for: AppModel.undoWindow)
+      guard !Task.isCancelled, let self, SessionStore.shared.current()?.user.id == account else { return }
+      pendingHide = nil
+      do {
+        try await APIClient.shared.hideLine(line.itemId)
+      } catch {
+        guard hiddenLine == line.itemId else { return }
+        hiddenLine = nil
+        failed(error)
+        return
+      }
+      APIClient.shared.forgetTodaysLine(day: line.day)
+      await loadLine(from: .shared)
+    }
+    pendingHide = (line.itemId, task)
+  }
+
+  func undoHide() {
+    pendingHide?.task.cancel()
+    pendingHide = nil
+    hiddenLine = nil
+  }
+
+  static func lineDay(_ now: Date = .now, timeZone: TimeZone = .current) -> String {
+    let calendar = gregorian(timeZone)
+    let early = calendar.component(.hour, from: now) < dayTurnsAtHour
+    let day = early ? calendar.date(byAdding: .day, value: -1, to: now) ?? now : now
+    let parts = calendar.dateComponents([.year, .month, .day], from: day)
+    return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+  }
+
+  static func nextTurn(after now: Date = .now, timeZone: TimeZone = .current) -> Date {
+    gregorian(timeZone).nextDate(
+      after: now, matching: DateComponents(hour: dayTurnsAtHour, minute: 0, second: 0),
+      matchingPolicy: .nextTime) ?? now.addingTimeInterval(24 * 3600)
+  }
+
+  private static func gregorian(_ timeZone: TimeZone) -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = timeZone
+    return calendar
   }
 
   private func loadWeek(from api: APIClient, _ run: Int) async {
@@ -89,6 +180,7 @@ final class HomeModel {
 struct HomeView: View {
   @Environment(AppModel.self) private var app
   @Environment(Router.self) private var router
+  @Environment(\.scenePhase) private var scenePhase
   @State private var model = HomeModel()
   @State private var showSaveLink = false
 
@@ -128,6 +220,13 @@ struct HomeView: View {
       _ = await (a, b)
     }
     .onChange(of: app.libraryVersion) { Task { await model.load() } }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { Task { await model.refreshLineIfNewDay() } }
+    }
+    .task(id: model.lineCheckedFor) {
+      try? await Task.sleep(for: .seconds(HomeModel.nextTurn().timeIntervalSinceNow))
+      if !Task.isCancelled { await model.refreshLineIfNewDay() }
+    }
     .sheet(isPresented: $showSaveLink) {
       SaveLinkSheet {
         app.bumpLibrary()
@@ -141,17 +240,33 @@ struct HomeView: View {
     let reminders = HomeModel.nearest(Reminders.shared.items, limit: Self.maxReminders)
     if !model.loaded {
       ProgressView().frame(maxWidth: .infinity).padding(.top, 120)
-    } else if let error = model.error, model.week == nil, reminders.isEmpty, model.pool.isEmpty, model.howTo == nil {
+    } else if let error = model.error, model.week == nil, model.todaysLine == nil, reminders.isEmpty,
+      model.pool.isEmpty, model.howTo == nil
+    {
       ErrorNotice(title: "Couldn’t load Home", detail: error.localizedDescription) {
         Task { await model.load() }
       }
       .padding(.top, 4)
-    } else if model.week == nil, reminders.isEmpty, model.pool.count < 2, model.howTo == nil {
+    } else if model.week == nil, model.todaysLine == nil, reminders.isEmpty, model.pool.count < 2,
+      model.howTo == nil
+    {
       ContentUnavailableView(
         "Nothing to come back to yet", systemImage: "house",
         description: Text("Save a few links. Your week, reminders and saves worth a second look show up here."))
       .padding(.top, 60)
     } else {
+      if let line = model.todaysLine {
+        TodaysLineCard(line: line) {
+          router.push(.item(line.itemId))
+        } hide: {
+          model.hide(line) { error in
+            app.show("Couldn’t hide the line. \(error.localizedDescription)", ok: false)
+          }
+          app.show(
+            "You won’t see this line again", ok: true, symbol: "eye.slash",
+            action: .init(label: "Undo") { model.undoHide() })
+        }
+      }
       if let week = model.week { WeekCard(brief: week) { router.push(.week) } }
       if !reminders.isEmpty {
         HomeSection(title: "Reminders") {
@@ -164,7 +279,7 @@ struct HomeView: View {
           .background(Palette.card, in: .rect(cornerRadius: 20))
         }
       }
-      Rediscover(pool: model.pool)
+      Rediscover(pool: model.pool.filter { $0.id != model.todaysLine?.itemId })
       if let howTo = model.howTo {
         HomeSection(title: "Try one") {
           TryOneCard(item: howTo) { router.push(.item(howTo.id)) }
