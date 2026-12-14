@@ -87,6 +87,18 @@ final class APIClient {
     try await send("/briefs/latest")
   }
 
+  func todaysLine(day: String) async throws -> TodaysLine {
+    try await send("/lines/today", query: ["day": day])
+  }
+
+  func forgetTodaysLine(day: String) {
+    forget("/lines/today", query: ["day": day])
+  }
+
+  func hideLine(_ id: UUID) async throws {
+    _ = try await data("/lines/\(id.lower)/hide", method: "POST")
+  }
+
   func libraryPage(limit: Int) async throws -> (items: [ItemSummary], count: Int?) {
     let user = store.current()?.user.id
     let (data, response) = try await data("/items", query: ["limit": String(limit)])
@@ -480,9 +492,9 @@ final class APIClient {
     store.current()?.user.id == user
   }
 
-  private func forget(_ path: String) {
+  private func forget(_ path: String, query: [String: String?] = [:]) {
     guard let user = store.current()?.user.id else { return }
-    saves.remove(Self.savedKey(path, [:]), user: user)
+    saves.remove(Self.savedKey(path, query), user: user)
   }
 
   private static func queryItems(_ query: [String: String?]) -> [URLQueryItem] {
