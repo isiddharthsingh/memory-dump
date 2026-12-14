@@ -72,6 +72,10 @@ def synthesize_job_id(item_id: uuid.UUID | str, generation: int) -> str:
     return f"synthesize:{item_id}:{generation}"
 
 
+def line_job_id(item_id: uuid.UUID | str, generation: int) -> str:
+    return f"line:{item_id}:{generation}"
+
+
 def forget_job_id(item_id: uuid.UUID | str) -> str:
     return f"forget:{item_id}"
 
