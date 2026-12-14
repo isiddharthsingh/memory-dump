@@ -65,6 +65,7 @@ targets:
           - BricolageGrotesque_600SemiBold.ttf
           - BricolageGrotesque_700Bold.ttf
           - BricolageGrotesque_800ExtraBold.ttf
+          - NotoSerifDevanagari_500Medium.ttf
         NSMicrophoneUsageDescription: Allow Memory Dump to use the microphone so you can ask questions by voice.
         NSSpeechRecognitionUsageDescription: Memory Dump turns what you say into a question. Your audio is processed on your iPhone, or by Apple when on-device recognition isn't available.
         NSLocalNetworkUsageDescription: Memory Dump uses your local network only to reach a development server on your Wi-Fi.

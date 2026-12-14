@@ -150,6 +150,17 @@ struct Brief: Codable, Identifiable, Hashable {
   func item(_ id: UUID) -> ItemSummary? { items.first { $0.id == id } }
 }
 
+struct TodaysLine: Codable, Hashable {
+  let itemId: UUID
+  let day: String
+  let text: String
+  let meaning: String?
+  let saidBy: String?
+  let postedBy: String?
+  let language: String?
+  let item: ItemSummary
+}
+
 struct TopicPageSummary: Codable, Identifiable, Hashable {
   let id: UUID
   let slug: String

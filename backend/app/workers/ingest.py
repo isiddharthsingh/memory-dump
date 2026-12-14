@@ -24,7 +24,7 @@ from app.errors import AccountRefusal, is_transient, user_message
 from app.extractors import webpage
 from app.extractors.base import ExtractedContent, Spliced, get_extractor, sections
 from app.notifications import send_to_user
-from app.queue import enqueue, synthesize_job_id
+from app.queue import enqueue, line_job_id, synthesize_job_id
 from app.workers.jobs import job, last_try, later
 
 log = logging.getLogger(__name__)
@@ -205,13 +205,20 @@ async def _failed(ctx: dict[str, Any], claim: _Claim, exc: Exception) -> str:
     return "failed"
 
 
-async def _synthesize_next(ctx: dict[str, Any], claim: _Claim) -> None:
+async def _queue_after_save(ctx: dict[str, Any], claim: _Claim) -> None:
     redis = ctx.get("redis")
     if redis is not None:
         await enqueue(
             "synthesize_topics",
             str(claim.item_id),
             _job_id=synthesize_job_id(claim.item_id, claim.generation),
+            pool=redis,
+        )
+        await enqueue(
+            "line_item",
+            str(claim.item_id),
+            claim.generation,
+            _job_id=line_job_id(claim.item_id, claim.generation),
             pool=redis,
         )
 
@@ -266,7 +273,7 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
     )
     if not saved:
         return "superseded"
-    await _synthesize_next(ctx, claim)
+    await _queue_after_save(ctx, claim)
     return "ready"
 
 
@@ -318,7 +325,7 @@ async def ingest_file(
     )
     if not saved:
         return "superseded"
-    await _synthesize_next(ctx, claim)
+    await _queue_after_save(ctx, claim)
     return "ready"
 
 

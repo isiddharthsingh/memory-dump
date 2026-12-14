@@ -186,6 +186,10 @@ extension Font {
     .custom(weight.rawValue, size: size, relativeTo: style)
   }
 
+  static func devanagari(_ size: CGFloat, relativeTo style: TextStyle = .body) -> Font {
+    .custom("NotoSerifDevanagari-Medium", size: size, relativeTo: style)
+  }
+
   static let readingTitle = display(32, .heavy, relativeTo: .largeTitle)
   static let readingBody = serif(18)
   static let cardTitle = display(16, .bold, relativeTo: .headline)

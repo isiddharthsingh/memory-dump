@@ -47,6 +47,7 @@
 		<string>BricolageGrotesque_600SemiBold.ttf</string>
 		<string>BricolageGrotesque_700Bold.ttf</string>
 		<string>BricolageGrotesque_800ExtraBold.ttf</string>
+		<string>NotoSerifDevanagari_500Medium.ttf</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict/>
