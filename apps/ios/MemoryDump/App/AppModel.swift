@@ -196,6 +196,7 @@ final class AppModel {
 
   static func forgetDeleted(_ id: UUID) async {
     APIClient.shared.forgetLatestBrief()
+    APIClient.shared.forgetTodaysLine(day: HomeModel.lineDay())
     await Reminders.shared.forget(id)
     await TryOne.shared.forget(item: id)
   }
