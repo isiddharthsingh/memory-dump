@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from pydantic import (
@@ -179,6 +179,17 @@ class BriefOut(BaseModel):
     try_: list[uuid.UUID] = Field(alias="try")
     items: list[ItemSummary]
     created_at: datetime
+
+
+class LineOut(BaseModel):
+    item_id: uuid.UUID
+    day: date
+    text: str
+    meaning: str | None
+    said_by: str | None
+    posted_by: str | None
+    language: str | None
+    item: ItemSummary
 
 
 class IngestResponse(BaseModel):

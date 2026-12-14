@@ -26,6 +26,7 @@ from app.api import (
     ingest,
     items,
     legal,
+    lines,
     lists,
     search,
     wiki,
@@ -168,6 +169,7 @@ for router in (
     ai.router,
     lists.router,
     briefs.router,
+    lines.router,
 ):
     app.include_router(router, prefix="/v1")
 app.include_router(legal.router)
