@@ -19,6 +19,8 @@ final class AppModel {
     static func == (a: Toast, b: Toast) -> Bool { a.id == b.id }
   }
 
+  static let undoWindow = Duration.seconds(6)
+
   private(set) var session: Session?
   var toast: Toast?
   var reminderTarget: ReminderTarget?
@@ -371,7 +373,7 @@ final class AppModel {
     toast = Toast(message: message, ok: ok, symbol: symbol, action: action)
     toastTask?.cancel()
     toastTask = Task {
-      try? await Task.sleep(for: .seconds(action == nil ? 4 : 6))
+      try? await Task.sleep(for: action == nil ? .seconds(4) : Self.undoWindow)
       if !Task.isCancelled { toast = nil }
     }
   }
