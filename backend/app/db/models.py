@@ -305,6 +305,42 @@ class Brief(Base):
     )
 
 
+class ItemLine(Base):
+    __tablename__ = "item_lines"
+    __table_args__ = (Index("ix_item_lines_user", "user_id"),)
+
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    generation: Mapped[int] = mapped_column(Integer, nullable=False)
+    text: Mapped[str | None] = mapped_column(Text)
+    meaning: Mapped[str | None] = mapped_column(Text)
+    said_by: Mapped[str | None] = mapped_column(Text)
+    posted_by: Mapped[str | None] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(String(16))
+    times_shown: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    hidden_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class LineDay(Base):
+    __tablename__ = "line_days"
+    __table_args__ = (Index("ix_line_days_item", "item_id"),)
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    item_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("items.id", ondelete="CASCADE"), nullable=False
+    )
+
+
 class TopicPageChunk(Base):
     __tablename__ = "topic_page_chunks"
     __table_args__ = (
