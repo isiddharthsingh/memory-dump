@@ -26,6 +26,7 @@ enum ShareQueue {
   private static var directory: URL { AppGroup.directory("ShareQueue") }
   private static var isFlushing = false
   private(set) static var notBefore: Date?
+  static var isHeldBack: Bool { (notBefore ?? .distantPast) > .now }
 
   static func enqueueLink(_ url: URL, note: String?, title: String?, picture: Data? = nil) throws
     -> QueuedShare
@@ -120,25 +121,29 @@ enum ShareQueue {
       remove(entry)
       return .sent
     } catch {
-      if waits(after: error) { return .waiting(error) }
+      if waits(after: error) {
+        if let seconds = error.retryAfter { notBefore = max(notBefore ?? .distantPast, .now + seconds) }
+        return .waiting(error)
+      }
       remove(entry)
       return .refused(error)
     }
   }
 
-  static func flush(using api: APIClient = .shared) async -> (sent: Int, refused: Int) {
-    guard !isFlushing, (notBefore ?? .distantPast) <= .now else { return (0, 0) }
+  static func flush(using api: APIClient = .shared) async
+    -> (sent: Int, refused: [(share: QueuedShare, error: Error)])
+  {
+    guard !isFlushing else { return (0, []) }
     isFlushing = true
     defer { isFlushing = false }
     var sent = 0
-    var refused = 0
+    var refused: [(share: QueuedShare, error: Error)] = []
     for entry in pending() {
-      if Task.isCancelled { break }
+      if Task.isCancelled || isHeldBack { break }
       switch await send(entry, using: api) {
       case .sent: sent += 1
-      case .refused: refused += 1
+      case .refused(let error): refused.append((entry, error))
       case .waiting(let error):
-        if let seconds = error.retryAfter { notBefore = .now + seconds }
         if holdsUpQueue(error) { return (sent, refused) }
       }
     }

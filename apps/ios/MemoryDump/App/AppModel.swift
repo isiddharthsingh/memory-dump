@@ -295,7 +295,7 @@ final class AppModel {
     queueTask?.cancel()
     queueTask = Task {
       var pause = Self.firstQueueRetry
-      while true {
+      while !Task.isCancelled {
         isSendingQueue = true
         let result = await ShareQueue.flush()
         guard !Task.isCancelled else { return }
@@ -305,16 +305,57 @@ final class AppModel {
           libraryVersion += 1
           show("Sent \(Format.plural(result.sent, "queued share")).", ok: true)
         }
-        if result.refused > 0 {
-          show("\(Format.plural(result.refused, "share")) couldn’t be sent and were removed.", ok: false)
+        if let first = result.refused.first {
+          let label = QueuedShares.label(first.share)
+          show(
+            result.refused.count == 1
+              ? "\(label) couldn’t be sent and was removed. \(first.error.localizedDescription)"
+              : "\(result.refused.count) shares couldn’t be sent and were removed.", ok: false)
         }
         guard canSendQueue else { return }
         let retryAfter = ShareQueue.notBefore?.timeIntervalSinceNow ?? 0
         try? await Task.sleep(for: .seconds(max(pause, retryAfter)))
-        guard !Task.isCancelled else { return }
         pause = min(pause * 2, Self.longestQueueRetry)
       }
     }
+  }
+
+  enum LinkSave: Equatable {
+    case saved
+    case queued(reason: String)
+  }
+
+  func queueThenSend(
+    _ url: URL, send: (QueuedShare) async -> ShareQueue.Outcome = { await ShareQueue.send($0) }
+  ) async throws -> LinkSave {
+    try Task.checkCancellation()
+    guard let entry = try? ShareQueue.enqueueLink(url, note: nil, title: nil) else {
+      return try await sendWithoutQueueing(url)
+    }
+    var reason = "It sends as soon as Memory Dump can take it."
+    if !APIClient.shared.isOffline, !ShareQueue.isHeldBack {
+      let outcome = await send(entry)
+      if case .waiting = outcome, Task.isCancelled { ShareQueue.remove(entry) }
+      queued = ShareQueue.pending()
+      switch outcome {
+      case .sent: return .saved
+      case .refused(let error): throw error
+      case .waiting(let error):
+        try Task.checkCancellation()
+        switch error {
+        case APIError.signedOut: reason = "Sign in to Memory Dump and it sends."
+        case APIError.updateRequired: reason = error.localizedDescription
+        default: break
+        }
+      }
+    }
+    sendQueue()
+    return .queued(reason: reason)
+  }
+
+  private func sendWithoutQueueing(_ url: URL) async throws -> LinkSave {
+    _ = try await APIClient.shared.ingest(url, note: nil)
+    return .saved
   }
 
   func discardQueue() {
