@@ -329,17 +329,23 @@ final class AppModel {
     _ url: URL, send: (QueuedShare) async -> ShareQueue.Outcome = { await ShareQueue.send($0) }
   ) async throws -> LinkSave {
     let entry = try ShareQueue.enqueueLink(url, note: nil, title: nil)
+    var reason = "It sends as soon as Memory Dump can take it."
     if !APIClient.shared.isOffline, !ShareQueue.isHeldBack {
       let outcome = await send(entry)
       queued = ShareQueue.pending()
       switch outcome {
       case .sent: return .saved
       case .refused(let error): throw error
-      case .waiting: break
+      case .waiting(let error):
+        switch error {
+        case APIError.signedOut: reason = "Sign in to Memory Dump and it sends."
+        case APIError.updateRequired: reason = error.localizedDescription
+        default: break
+        }
       }
     }
     sendQueue()
-    return .queued(reason: "It sends as soon as Memory Dump can take it.")
+    return .queued(reason: reason)
   }
 
   func discardQueue() {
