@@ -5,7 +5,6 @@ import asyncio
 import logging
 import re
 import sys
-import unicodedata
 import uuid
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -22,6 +21,7 @@ from app.db.session import get_engine, get_sessionmaker
 from app.errors import AccountRefusal, Refused, is_transient
 from app.lines import lock_lines_first, showable
 from app.logging_setup import configure_logging
+from app.text import plain, quoted_line_by_line
 from app.workers.jobs import job, last_try, later
 
 log = logging.getLogger(__name__)
@@ -97,29 +97,6 @@ def worth_a_line(kind: str | None, topics: list[str] | None, tags: list[str] | N
     return bool(WORTH_A_LINE.search(" ".join([*(topics or []), *(tags or [])]).lower()))
 
 
-def plain(text: str) -> str:
-    folded = unicodedata.normalize("NFKC", text).casefold()
-    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in folded)
-    return " ".join(kept.split())
-
-
-def _quoted_line_by_line(parts: list[str], raw_text: str) -> bool:
-    lines = [f" {plain(row)} " for row in raw_text.splitlines()]
-    row, end = 0, -1
-    for part in parts:
-        words = f" {plain(part)} "
-        if end >= 0 and lines[row].startswith(words, end):
-            end += len(words) - 1
-            continue
-        for next_row in range(row + 1 if end >= 0 else 0, len(lines)):
-            if (at := lines[next_row].find(words)) >= 0:
-                row, end = next_row, at + len(words) - 1
-                break
-        else:
-            return False
-    return True
-
-
 def _named(value: Any, source: str) -> str | None:
     name = " ".join(str(value or "").split()).lstrip("@")
     return name if name and plain(name) and f" {plain(name)} " in f" {source} " else None
@@ -133,7 +110,7 @@ def read_line(data: dict[str, Any], raw_text: str | None) -> Line | None:
         return None
     if len(parts) > MAX_PARTS or any(len(p) > MAX_PART_CHARS for p in parts):
         return None
-    if not _quoted_line_by_line(parts, raw_text or ""):
+    if not quoted_line_by_line(parts, raw_text or ""):
         return None
     language = str(data.get("language") or "").strip().lower()[:16] or None
     meaning = " ".join(str(data.get("meaning") or "").split())[:MAX_MEANING_CHARS] or None
