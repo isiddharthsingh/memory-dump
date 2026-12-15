@@ -37,9 +37,15 @@ enum Format {
   static func doneLabel(_ kind: String?) -> String { Self.kind(kind)?.done ?? "Done" }
 
   static func isRightToLeft(_ text: String) -> Bool {
-    guard let first = text.unicodeScalars.first(where: { $0.properties.isAlphabetic }) else { return false }
-    return (0x0590...0x08FF).contains(first.value) || (0xFB1D...0xFDFF).contains(first.value)
-      || (0xFE70...0xFEFF).contains(first.value)
+    let letters = text.unicodeScalars.lazy.filter(\.properties.isAlphabetic)
+    let (rtl, all) = letters.reduce(into: (0, 0)) { count, letter in
+      count.1 += 1
+      switch letter.value {
+      case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: count.0 += 1
+      default: break
+      }
+    }
+    return rtl * 2 > all
   }
 
   static func mapsURL(_ query: String) -> URL? {
