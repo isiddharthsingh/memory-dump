@@ -185,9 +185,13 @@ struct SaveLinkSheet: View {
     saving = true
     defer { saving = false }
     do {
-      _ = try await APIClient.shared.ingest(url, note: nil)
-      Haptics.success()
-      await onSaved()
+      switch try await app.queueThenSend(url) {
+      case .saved:
+        Haptics.success()
+        await onSaved()
+      case .queued(let reason):
+        app.show("Saved for later. \(reason)", ok: true, symbol: "clock.fill")
+      }
       dismiss()
     } catch {
       Haptics.error()
