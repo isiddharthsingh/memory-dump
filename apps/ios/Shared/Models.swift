@@ -56,9 +56,31 @@ struct ItemDetail: Codable, Identifiable, Hashable {
   var kind: String? = nil
   var doneAt: Date? = nil
   var details: ItemDetails? = nil
+  var keeps: [Keep]? = nil
   var remindAt: Date? = nil
 
   var isDone: Bool { doneAt != nil }
+}
+
+struct Keep: Codable, Hashable {
+  struct Row: Codable, Hashable {
+    let name: String
+    let by: String
+    var url: String? = nil
+  }
+
+  let type: String
+  let label: String
+  var text: String? = nil
+  var url: String? = nil
+  var rows: [Row]? = nil
+
+  var copied: String {
+    text
+      ?? (rows ?? []).map { row in
+        [row.name, row.url ?? row.by].filter { !$0.isEmpty }.joined(separator: " — ")
+      }.joined(separator: "\n")
+  }
 }
 
 struct ItemDetails: Codable, Hashable {
