@@ -19,7 +19,7 @@ from app.db.models import LlmUsage, ProviderKey, User
 from app.db.session import get_sessionmaker
 from app.errors import ConsentRequired, SpendLimitReached
 
-EXEMPT_JOBS = frozenset({"reembed", "classify", "forget_item"})
+EXEMPT_JOBS = frozenset({"reembed", "classify", "forget_item", "keeps"})
 
 
 @dataclass(frozen=True)
