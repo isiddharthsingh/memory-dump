@@ -246,6 +246,10 @@ struct ReaderContent: Equatable {
   var transcript: String? = nil
   var caption: String? = nil
 
+  var isEmptyPost: Bool { onScreen == nil && transcript == nil && caption == nil }
+
+  func isReel(_ url: String) -> Bool { transcript != nil || url.contains("/reel/") }
+
   init(rawText: String?) {
     guard let rawText, !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
       self.init(body: nil, bodySection: nil, post: nil, note: nil, author: nil, isStub: true)
