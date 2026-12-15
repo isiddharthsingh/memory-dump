@@ -139,7 +139,7 @@ struct SaveLinkSheet: View {
   @Environment(AppModel.self) private var app
   @Environment(\.dismiss) private var dismiss
   @State private var text = ""
-  @State private var saving = false
+  @State private var saving: Task<Void, Never>?
   @State private var error: String?
   @FocusState private var focused: Bool
 
@@ -154,7 +154,7 @@ struct SaveLinkSheet: View {
           .autocorrectionDisabled()
           .focused($focused)
           .submitLabel(.done)
-          .onSubmit { Task { await save() } }
+          .onSubmit(save)
           .padding(14)
           .background(Palette.fill, in: .rect(cornerRadius: 12))
         if let error { Text(error).font(.footnote).foregroundStyle(Palette.failed) }
@@ -164,10 +164,15 @@ struct SaveLinkSheet: View {
       .navigationTitle("Save a link")
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Cancel") {
+            saving?.cancel()
+            dismiss()
+          }
+        }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save to Library") { Task { await save() } }
-            .disabled(Self.normalize(text) == nil || saving)
+          Button("Save to Library", action: save)
+            .disabled(Self.normalize(text) == nil || saving != nil)
         }
       }
     }
@@ -175,28 +180,34 @@ struct SaveLinkSheet: View {
     .onAppear { focused = true }
   }
 
-  private func save() async {
-    guard let url = Self.normalize(text), !saving else { return }
+  private func save() {
+    guard let url = Self.normalize(text), saving == nil else { return }
     guard app.session?.user.aiConsentAt != nil else {
       Haptics.error()
       error = "AI processing is off. Allow it in Settings › Privacy, then save this link."
       return
     }
-    saving = true
-    defer { saving = false }
-    do {
-      switch try await app.queueThenSend(url) {
-      case .saved:
-        Haptics.success()
-        await onSaved()
-      case .queued(let reason):
-        app.show("Saved for later. \(reason)", ok: true, symbol: "clock.fill")
+    saving = Task {
+      defer { saving = nil }
+      do {
+        switch try await app.queueThenSend(url) {
+        case .saved:
+          Haptics.success()
+          refreshEvenIfCancelled()
+        case .queued(let reason):
+          app.show("Saved for later. \(reason)", ok: true, symbol: "clock.fill")
+        }
+        dismiss()
+      } catch {
+        guard !Task.isCancelled else { return }
+        Haptics.error()
+        self.error = "Couldn’t save: \(error.localizedDescription)"
       }
-      dismiss()
-    } catch {
-      Haptics.error()
-      self.error = "Couldn’t save: \(error.localizedDescription)"
     }
+  }
+
+  private func refreshEvenIfCancelled() {
+    Task { await onSaved() }
   }
 
   static func normalize(_ input: String) -> URL? {
