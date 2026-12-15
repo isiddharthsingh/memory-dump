@@ -5,7 +5,8 @@ import unicodedata
 
 def plain(text: str) -> str:
     folded = unicodedata.normalize("NFKC", text).casefold()
-    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in folded)
+    seen = (ch for ch in folded if unicodedata.category(ch) != "Cf")
+    kept = "".join(ch if unicodedata.category(ch)[0] in "LMN" else " " for ch in seen)
     return " ".join(kept.split())
 
 
