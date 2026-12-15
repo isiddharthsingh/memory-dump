@@ -537,6 +537,23 @@ import Testing
     }
   }
 
+  @Test func cancellingAPastedLinkMidSendTakesItOutOfTheQueue() async throws {
+    try await withAppRestoringSharedCallbacks { app in
+      let url = URL(string: "https://example.com/\(UUID().uuidString)")!
+      defer { for entry in ShareQueue.pending() where isLink(entry, url) { ShareQueue.remove(entry) } }
+      let save = Task {
+        try await app.queueThenSend(url) { _ in
+          #expect(ShareQueue.pending().contains { isLink($0, url) })
+          withUnsafeCurrentTask { $0?.cancel() }
+          return .waiting(URLError(.cancelled))
+        }
+      }
+      await #expect(throws: CancellationError.self) { try await save.value }
+      #expect(!ShareQueue.pending().contains { isLink($0, url) })
+      #expect(!app.queued.contains { isLink($0, url) })
+    }
+  }
+
   private func withAppRestoringSharedCallbacks(_ body: (AppModel) async throws -> Void) async throws {
     let (signedOut, updateRequired) = (SessionStore.shared.onSignedOut, APIClient.shared.onUpdateRequired)
     defer { (SessionStore.shared.onSignedOut, APIClient.shared.onUpdateRequired) = (signedOut, updateRequired) }
