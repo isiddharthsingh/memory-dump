@@ -177,6 +177,7 @@ struct SaveLinkSheet: View {
       }
     }
     .presentationDetents([.height(240)])
+    .interactiveDismissDisabled(saving != nil)
     .onAppear { focused = true }
   }
 
