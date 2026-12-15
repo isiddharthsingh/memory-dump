@@ -120,7 +120,10 @@ enum ShareQueue {
       remove(entry)
       return .sent
     } catch {
-      if waits(after: error) { return .waiting(error) }
+      if waits(after: error) {
+        if let seconds = error.retryAfter { notBefore = .now + seconds }
+        return .waiting(error)
+      }
       remove(entry)
       return .refused(error)
     }
@@ -138,7 +141,6 @@ enum ShareQueue {
       case .sent: sent += 1
       case .refused: refused += 1
       case .waiting(let error):
-        if let seconds = error.retryAfter { notBefore = .now + seconds }
         if holdsUpQueue(error) { return (sent, refused) }
       }
     }
