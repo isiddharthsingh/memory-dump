@@ -31,6 +31,52 @@ import Testing
     #expect(content.caption == "4 steps to make Claude Code run your tests after every edit.")
     #expect(content.note == "try on the side project")
     #expect(OriginalTextRow.title(content) == "Caption and transcript")
+    #expect(!content.isEmptyPost && content.isReel("https://www.instagram.com/p/abc/"))
+  }
+
+  @Test func theRowNamesOnlyTheTextThePostHas() {
+    let photo = ReaderContent(rawText: "Title: A post\n\nDescription: 14 channels")
+    #expect(OriginalTextRow.title(photo) == "Caption")
+    #expect(!photo.isReel("https://www.instagram.com/p/abc/"))
+    let onlyFrames = ReaderContent(rawText: "Author: @a\n\nOn screen:\nYou can")
+    #expect(OriginalTextRow.title(onlyFrames) == nil)
+    #expect(!onlyFrames.isEmptyPost)
+    #expect(ReaderContent(rawText: "Author: @a").isEmptyPost)
+  }
+}
+
+@Suite struct KeepTests {
+  @Test func decodesEveryKindAndOneThisVersionDoesntKnow() throws {
+    let json = """
+      [{"type": "link", "label": "The repo", "text": "github.com/a/b", "url": "https://github.com/a/b"},
+       {"type": "videos", "label": "Videos", "rows": [{"name": "LLMs", "by": "Karpathy"}, {"name": "RAG", "by": ""}]},
+       {"type": "recipe", "label": "Later", "text": "x"}]
+      """
+    let keeps = try JSONDecoder().decode([Keep].self, from: Data(json.utf8))
+    #expect(keeps.map(\.copied) == ["github.com/a/b", "LLMs — Karpathy\nRAG", "x"])
+    let site = Keep.Row(name: "Docs", by: "example.org/docs", url: "http://www.example.org/docs")
+    #expect(Keep(type: "list", label: "Sites", rows: [site]).copied == "Docs — http://www.example.org/docs")
+  }
+
+  @Test func urduIsReadFromTheRightEvenAfterAnEnglishWord() {
+    #expect(Format.isRightToLeft("Mirza Ghalib\nہزاروں خواہشیں ایسی کہ ہر خواہش پہ دم نکلے"))
+    #expect(Format.isRightToLeft("AI کے بارے میں"))
+    #expect(!Format.isRightToLeft("The poet میر wrote this line in Delhi"))
+    #expect(!Format.isRightToLeft("अटल रहो") && !Format.isRightToLeft("123"))
+  }
+
+  @Test func aVideoIsSearchedOnYouTubeWithoutTheDotsOfACutOffTitle() {
+    let url = Format.youtubeURL(Keep.Row(name: "Learn RAG & more from a Lan...", by: "freeCodeCamp.org"))
+    #expect(url?.absoluteString.hasSuffix("search_query=Learn%20RAG%20%26%20more%20from%20a%20Lan%20freeCodeCamp.org") == true)
+    #expect(Format.youtubeURL(Keep.Row(name: "LLMs", by: ""))?.query() == "search_query=LLMs")
+    let plus = Format.youtubeURL(Keep.Row(name: "C++ in an hour", by: ""))
+    #expect(plus?.absoluteString.hasSuffix("search_query=C%2B%2B%20in%20an%20hour") == true)
+  }
+
+  @Test func aRepositoryIsNamedByItsNameAndOtherLinksByTheirAddress() {
+    #expect(Format.linkName("github.com/bilawalsidhu/gods-eye-view") == ("gods-eye-view", "github.com · bilawalsidhu"))
+    #expect(Format.linkName("getkhaos.dev/docs") == ("getkhaos.dev/docs", nil))
+    #expect(Format.linkName("github.com/a") == ("github.com/a", nil))
   }
 }
 
