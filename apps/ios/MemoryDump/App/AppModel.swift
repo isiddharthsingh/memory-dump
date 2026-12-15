@@ -328,17 +328,20 @@ final class AppModel {
   func queueThenSend(
     _ url: URL, send: (QueuedShare) async -> ShareQueue.Outcome = { await ShareQueue.send($0) }
   ) async throws -> LinkSave {
+    try Task.checkCancellation()
     guard let entry = try? ShareQueue.enqueueLink(url, note: nil, title: nil) else {
       return try await sendWithoutQueueing(url)
     }
     var reason = "It sends as soon as Memory Dump can take it."
     if !APIClient.shared.isOffline, !ShareQueue.isHeldBack {
       let outcome = await send(entry)
+      if case .waiting = outcome, Task.isCancelled { ShareQueue.remove(entry) }
       queued = ShareQueue.pending()
       switch outcome {
       case .sent: return .saved
       case .refused(let error): throw error
       case .waiting(let error):
+        try Task.checkCancellation()
         switch error {
         case APIError.signedOut: reason = "Sign in to Memory Dump and it sends."
         case APIError.updateRequired: reason = error.localizedDescription
