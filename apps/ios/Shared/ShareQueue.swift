@@ -121,7 +121,7 @@ enum ShareQueue {
       return .sent
     } catch {
       if waits(after: error) {
-        if let seconds = error.retryAfter { notBefore = .now + seconds }
+        if let seconds = error.retryAfter { notBefore = max(notBefore ?? .distantPast, .now + seconds) }
         return .waiting(error)
       }
       remove(entry)
