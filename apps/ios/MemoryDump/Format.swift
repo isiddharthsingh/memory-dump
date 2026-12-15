@@ -54,6 +54,23 @@ enum Format {
     return parts?.url
   }
 
+  static func youtubeURL(_ video: Keep.Row) -> URL? {
+    let query = [video.name, video.by].map { $0.replacing(/(\.{3}|…)$/, with: "") }.joined(separator: " ")
+    var parts = URLComponents(string: "https://www.youtube.com/results")
+    parts?.queryItems = [URLQueryItem(name: "search_query", value: query.trimmingCharacters(in: .whitespaces))]
+    let encoded = parts?.percentEncodedQuery?.replacing("+", with: "%2B")
+    parts?.percentEncodedQuery = encoded
+    return parts?.url
+  }
+
+  static func linkName(_ address: String) -> (name: String, at: String?) {
+    let parts = address.split(separator: "/").map(String.init)
+    guard parts.count == 3, ["github.com", "huggingface.co", "gitlab.com"].contains(parts[0]) else {
+      return (address, nil)
+    }
+    return (parts[2], "\(parts[0]) · \(parts[1])")
+  }
+
   struct SourceKind {
     let label: String
     let symbol: String
