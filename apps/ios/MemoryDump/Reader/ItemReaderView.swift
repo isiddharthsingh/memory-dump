@@ -191,8 +191,11 @@ struct ItemReaderView: View {
         if it.status == .ready {
           KindCard(item: it) { done in Task { await model.setDone(done) } }
         }
-        if it.status == .ready, it.source == "instagram", !ReelTextCard.parts(model.reader).isEmpty {
-          ReelTextCard(content: model.reader)
+        if it.status == .ready, it.source == "instagram", !model.reader.isEmptyPost || it.keeps?.isEmpty == false {
+          if let keeps = it.keeps, !keeps.isEmpty {
+            KeepsCard(title: model.reader.isReel(it.url) ? "From the reel" : "From the post", keeps: keeps)
+          }
+          OriginalTextRow(content: model.reader)
         } else if it.status == .ready, hasArticle {
           article
         }

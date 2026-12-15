@@ -30,7 +30,7 @@ import Testing
     #expect(content.transcript == "پہلے اپنی سیٹنگز فائل کھولیں")
     #expect(content.caption == "4 steps to make Claude Code run your tests after every edit.")
     #expect(content.note == "try on the side project")
-    #expect(ReelTextCard.parts(content) == [.onScreen, .said, .caption])
+    #expect(OriginalTextRow.title(content) == "Caption and transcript")
   }
 }
 
