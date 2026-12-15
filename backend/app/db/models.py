@@ -132,6 +132,7 @@ class Item(Base):
     held_topics: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
     kind: Mapped[str | None] = mapped_column(String(16))
     details: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    keeps: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB(none_as_null=True))
     done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     remind_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     fts_doc: Unmapped[str | None] = unmapped_column(

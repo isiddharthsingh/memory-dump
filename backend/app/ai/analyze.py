@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.ai.clients import claude_json
+from app.ai.keeps import KEEPS_RULES, KEEPS_SCHEMA, KEPT_SOURCES, read_keeps
 from app.extractors.base import ExtractedContent, flatten
 
 KINDS = ("place", "recipe", "product", "media", "howto", "other")
@@ -67,6 +68,15 @@ transcript doesn't say (names, @handles, titles, numbers, code, labels of \
 charts and lists), as plain lines; "" when there is none.
 """
 
+PICTURE_NOTE = """The image above is the post's picture. Also fill in \
+"on_screen": the text in it that the caption doesn't say (names, @handles, \
+titles, numbers, code, labels of charts and lists), as plain lines; "" when \
+there is none.
+"""
+
+KEEPS_NOTE = f"""Also fill in "keeps": the things the user would otherwise \
+have to open this post again, and pause it, to get. {KEEPS_RULES}"""
+
 _STRINGS = {"type": "array", "items": {"type": "string"}}
 _KIND_FIELDS: dict[str, Any] = {
     "kind": {"type": "string", "enum": list(KINDS)},
@@ -120,6 +130,7 @@ class Analysis:
     on_screen: str | None = None
     kind: str | None = None
     details: dict[str, Any] | None = None
+    keeps: list[dict[str, Any]] | None = None
 
 
 def _truncate(text: str | None, limit: int = MAX_TEXT_CHARS) -> str:
@@ -226,6 +237,12 @@ async def analyze(
             }
         )
 
+    wants_keeps = source in KEPT_SOURCES
+    seen_note = None
+    if content.frames:
+        seen_note = FRAMES_NOTE.format(count=len(content.frames))
+    elif wants_keeps and user_blocks:
+        seen_note = PICTURE_NOTE
     body_text = _truncate(content.raw_text)
     prompt = (
         f"URL: {url}\n"
@@ -233,21 +250,32 @@ async def analyze(
         f"Site: {content.site_name or ''}\n"
         f"Author: {content.author or ''}\n\n"
         f"Content:\n{body_text or '(no body extracted)'}"
-        + ("\n\n" + FRAMES_NOTE.format(count=len(content.frames)) if content.frames else "")
+        + (f"\n\n{seen_note}" if seen_note else "")
+        + ("\n\n" + KEEPS_NOTE if wants_keeps else "")
     )
     user_blocks.append({"type": "text", "text": prompt})
 
-    extra = {"on_screen": {"type": "string"}} if content.frames else {}
+    extra: dict[str, Any] = {}
+    if seen_note:
+        extra["on_screen"] = {"type": "string"}
+    if wants_keeps:
+        extra["keeps"] = KEEPS_SCHEMA
     data = await claude_json(
         purpose="analyze",
         schema=schema(**extra),
         effort="medium",
         job="analysis",
-        max_tokens=8000,
+        max_tokens=12_000 if wants_keeps else 8000,
         system=ANALYSIS_SYSTEM,
         messages=[{"role": "user", "content": user_blocks}],
     )
     analysis = parse(data, fallback_title=content.title)
-    if content.frames:
+    if seen_note:
         analysis.on_screen = flatten(data.get("on_screen")) or None
+    if wants_keeps:
+        analysis.keeps = read_keeps(
+            data.get("keeps"),
+            content.raw_text,
+            on_screen=analysis.on_screen,
+        )
     return analysis

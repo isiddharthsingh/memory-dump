@@ -208,13 +208,14 @@ def test_every_worker_function_is_a_job() -> None:
 
 
 def _schemas() -> dict[tuple[str, str], dict[str, Any]]:
-    from app.ai import analyze, ask, providers, synthesize
+    from app.ai import analyze, ask, keeps, providers, synthesize
     from app.workers import brief, compact, line
 
     return {
         ("app/ai/analyze.py", "_object(_KIND_FIELDS)"): analyze._object(analyze._KIND_FIELDS),
         ("app/ai/analyze.py", "schema(**extra)"): analyze.schema(),
         ("app/ai/ask.py", "PLAN_SCHEMA"): ask.PLAN_SCHEMA,
+        ("app/ai/keeps.py", "FIND_SCHEMA"): keeps.FIND_SCHEMA,
         ("app/ai/providers.py", "_SCHEMA"): providers._SCHEMA,
         ("app/ai/synthesize.py", "_SLUGS_SCHEMA"): synthesize._SLUGS_SCHEMA,
         ("app/workers/brief.py", "_schema()"): brief._schema(),

@@ -47,6 +47,7 @@ class ItemSummary(BaseModel):
 
 class ItemDetail(ItemSummary):
     details: dict[str, Any] | None = None
+    keeps: list[dict[str, Any]] | None = None
     raw_text: str | None
     people: list[str] | None
     handles: list[str] | None

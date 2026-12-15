@@ -37,15 +37,38 @@ enum Format {
   static func doneLabel(_ kind: String?) -> String { Self.kind(kind)?.done ?? "Done" }
 
   static func isRightToLeft(_ text: String) -> Bool {
-    guard let first = text.unicodeScalars.first(where: { $0.properties.isAlphabetic }) else { return false }
-    return (0x0590...0x08FF).contains(first.value) || (0xFB1D...0xFDFF).contains(first.value)
-      || (0xFE70...0xFEFF).contains(first.value)
+    let letters = text.unicodeScalars.lazy.filter(\.properties.isAlphabetic)
+    let (rtl, all) = letters.reduce(into: (0, 0)) { count, letter in
+      count.1 += 1
+      switch letter.value {
+      case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: count.0 += 1
+      default: break
+      }
+    }
+    return rtl * 2 > all
   }
 
   static func mapsURL(_ query: String) -> URL? {
     var parts = URLComponents(string: "https://maps.apple.com/")
     parts?.queryItems = [URLQueryItem(name: "q", value: query)]
     return parts?.url
+  }
+
+  static func youtubeURL(_ video: Keep.Row) -> URL? {
+    let query = [video.name, video.by].map { $0.replacing(/(\.{3}|…)$/, with: "") }.joined(separator: " ")
+    var parts = URLComponents(string: "https://www.youtube.com/results")
+    parts?.queryItems = [URLQueryItem(name: "search_query", value: query.trimmingCharacters(in: .whitespaces))]
+    let encoded = parts?.percentEncodedQuery?.replacing("+", with: "%2B")
+    parts?.percentEncodedQuery = encoded
+    return parts?.url
+  }
+
+  static func linkName(_ address: String) -> (name: String, at: String?) {
+    let parts = address.split(separator: "/").map(String.init)
+    guard parts.count == 3, ["github.com", "huggingface.co", "gitlab.com"].contains(parts[0]) else {
+      return (address, nil)
+    }
+    return (parts[2], "\(parts[0]) · \(parts[1])")
   }
 
   struct SourceKind {
@@ -222,6 +245,10 @@ struct ReaderContent: Equatable {
   var onScreen: String? = nil
   var transcript: String? = nil
   var caption: String? = nil
+
+  var isEmptyPost: Bool { onScreen == nil && transcript == nil && caption == nil }
+
+  func isReel(_ url: String) -> Bool { transcript != nil || url.contains("/reel/") }
 
   init(rawText: String?) {
     guard let rawText, !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
