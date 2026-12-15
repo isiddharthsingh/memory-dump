@@ -305,8 +305,12 @@ final class AppModel {
           libraryVersion += 1
           show("Sent \(Format.plural(result.sent, "queued share")).", ok: true)
         }
-        if result.refused > 0 {
-          show("\(Format.plural(result.refused, "share")) couldn’t be sent and were removed.", ok: false)
+        if let first = result.refused.first {
+          let label = QueuedShares.label(first.share)
+          show(
+            result.refused.count == 1
+              ? "\(label) couldn’t be sent and was removed. \(first.error.localizedDescription)"
+              : "\(result.refused.count) shares couldn’t be sent and were removed.", ok: false)
         }
         guard canSendQueue else { return }
         let retryAfter = ShareQueue.notBefore?.timeIntervalSinceNow ?? 0

@@ -130,17 +130,19 @@ enum ShareQueue {
     }
   }
 
-  static func flush(using api: APIClient = .shared) async -> (sent: Int, refused: Int) {
-    guard !isFlushing else { return (0, 0) }
+  static func flush(using api: APIClient = .shared) async
+    -> (sent: Int, refused: [(share: QueuedShare, error: Error)])
+  {
+    guard !isFlushing else { return (0, []) }
     isFlushing = true
     defer { isFlushing = false }
     var sent = 0
-    var refused = 0
+    var refused: [(share: QueuedShare, error: Error)] = []
     for entry in pending() {
       if Task.isCancelled || isHeldBack { break }
       switch await send(entry, using: api) {
       case .sent: sent += 1
-      case .refused: refused += 1
+      case .refused(let error): refused.append((entry, error))
       case .waiting(let error):
         if holdsUpQueue(error) { return (sent, refused) }
       }
