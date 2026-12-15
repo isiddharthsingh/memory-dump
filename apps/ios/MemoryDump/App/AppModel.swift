@@ -320,6 +320,28 @@ final class AppModel {
     }
   }
 
+  enum LinkSave: Equatable {
+    case saved
+    case queued(reason: String)
+  }
+
+  func queueThenSend(
+    _ url: URL, send: (QueuedShare) async -> ShareQueue.Outcome = { await ShareQueue.send($0) }
+  ) async throws -> LinkSave {
+    let entry = try ShareQueue.enqueueLink(url, note: nil, title: nil)
+    if !APIClient.shared.isOffline, !ShareQueue.isHeldBack {
+      let outcome = await send(entry)
+      queued = ShareQueue.pending()
+      switch outcome {
+      case .sent: return .saved
+      case .refused(let error): throw error
+      case .waiting: break
+      }
+    }
+    sendQueue()
+    return .queued(reason: "It sends as soon as Memory Dump can take it.")
+  }
+
   func discardQueue() {
     stopSendingQueue()
     ShareQueue.clear()
