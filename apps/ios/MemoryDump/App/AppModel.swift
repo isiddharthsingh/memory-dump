@@ -295,7 +295,7 @@ final class AppModel {
     queueTask?.cancel()
     queueTask = Task {
       var pause = Self.firstQueueRetry
-      while true {
+      while !Task.isCancelled {
         isSendingQueue = true
         let result = await ShareQueue.flush()
         guard !Task.isCancelled else { return }
@@ -311,7 +311,6 @@ final class AppModel {
         guard canSendQueue else { return }
         let retryAfter = ShareQueue.notBefore?.timeIntervalSinceNow ?? 0
         try? await Task.sleep(for: .seconds(max(pause, retryAfter)))
-        guard !Task.isCancelled else { return }
         pause = min(pause * 2, Self.longestQueueRetry)
       }
     }
