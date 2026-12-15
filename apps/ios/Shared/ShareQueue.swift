@@ -26,6 +26,7 @@ enum ShareQueue {
   private static var directory: URL { AppGroup.directory("ShareQueue") }
   private static var isFlushing = false
   private(set) static var notBefore: Date?
+  static var isHeldBack: Bool { (notBefore ?? .distantPast) > .now }
 
   static func enqueueLink(_ url: URL, note: String?, title: String?, picture: Data? = nil) throws
     -> QueuedShare
@@ -130,13 +131,13 @@ enum ShareQueue {
   }
 
   static func flush(using api: APIClient = .shared) async -> (sent: Int, refused: Int) {
-    guard !isFlushing, (notBefore ?? .distantPast) <= .now else { return (0, 0) }
+    guard !isFlushing else { return (0, 0) }
     isFlushing = true
     defer { isFlushing = false }
     var sent = 0
     var refused = 0
     for entry in pending() {
-      if Task.isCancelled { break }
+      if Task.isCancelled || isHeldBack { break }
       switch await send(entry, using: api) {
       case .sent: sent += 1
       case .refused: refused += 1
