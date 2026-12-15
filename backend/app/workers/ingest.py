@@ -23,6 +23,7 @@ from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient, user_message
 from app.extractors import webpage
 from app.extractors.base import ExtractedContent, Spliced, get_extractor, sections
+from app.links import without_dead_links
 from app.notifications import send_to_user
 from app.queue import enqueue, line_job_id, synthesize_job_id
 from app.workers.jobs import job, last_try, later
@@ -147,6 +148,7 @@ async def _save(
         item.topics = analysis.topics or None
         item.kind = analysis.kind
         item.details = analysis.details
+        item.keeps = analysis.keeps
         item.status = "ready"
         item.error = None
         item.upload_key = None
@@ -248,6 +250,8 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         else:
             analysis = await analyze(content, url=claim.url, source=claim.source)
             raw_text = _with_on_screen(content.raw_text, analysis.on_screen)
+            if analysis.keeps and not claim.share_text:
+                analysis.keeps = await without_dead_links(analysis.keeps)
         title = analysis.title or content.title or claim.url
         chunks = chunk_text(_text_for_embed(analysis, raw_text))
         embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
