@@ -95,7 +95,7 @@ struct SearchResultsView: View {
         } label: {
           HStack(alignment: .top, spacing: 12) {
             if hit.kind == .item {
-              SourceThumb(source: Format.source(ofURL: hit.url), url: hit.url, size: 44)
+              SourceThumb(source: "web", url: hit.url, size: 44)
             } else {
               WikiTile(slug: hit.slug, size: 44)
             }
