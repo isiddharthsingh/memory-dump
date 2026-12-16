@@ -88,13 +88,6 @@ enum Format {
     }
   }
 
-  static func source(ofURL url: String?) -> String {
-    let host = url.map(domain) ?? ""
-    if host.contains(/(^|\.)youtube\.com$|^youtu\.be$/) { return "youtube" }
-    if host.contains(/(^|\.)(x|twitter)\.com$/) { return "twitter" }
-    return "web"
-  }
-
   /// Stable across launches, unlike Hasher.
   static func fnv1a(_ s: String) -> UInt32 {
     var h: UInt32 = 0x811C_9DC5
