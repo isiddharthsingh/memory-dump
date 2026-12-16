@@ -228,8 +228,11 @@ struct ItemCardView: View {
       Text(title).font(.cardTitle).foregroundStyle(Palette.ink).lineLimit(3)
       Text(Format.friendlyIngestError(item.error, url: item.url))
         .font(.footnote.weight(.medium)).foregroundStyle(Palette.failed).lineLimit(2)
-      Text(Format.isUploadedFile(item.url) ? "\(meta) · Share it again to retry" : meta)
-        .font(.caption).foregroundStyle(Palette.ink3).lineLimit(2)
+      HStack(spacing: 6) {
+        if platform != nil { BadgeOnNeutral(source: item.source, url: item.url) }
+        Text(Format.isUploadedFile(item.url) ? "\(meta) · Share it again to retry" : meta)
+          .font(.caption).foregroundStyle(Palette.ink3).lineLimit(2)
+      }
       if !Format.isUploadedFile(item.url) {
         Button("Retry", action: onRetry)
           .font(.footnote.weight(.semibold))
