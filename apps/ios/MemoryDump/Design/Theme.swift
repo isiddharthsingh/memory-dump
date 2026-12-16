@@ -51,16 +51,6 @@ enum Palette {
   }
 
   static let scrim = Color(dynamic: { .black.withAlphaComponent($0.isDark ? 0.55 : 0.18) })
-
-  static func sourceDot(_ source: String) -> Color {
-    switch source {
-    case "youtube": video
-    case "twitter", "reddit": ink
-    case "instagram": Color(hex: 0x9B87F5)
-    case "pdf", "image": Color(hex: 0x5B9BE6)
-    default: Color(hex: 0xE2B84A)
-    }
-  }
 }
 
 struct Swatch: Hashable {
