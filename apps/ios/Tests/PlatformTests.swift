@@ -63,6 +63,10 @@ import Testing
     }
   }
 
+  @Test func textOnAReelSitsOnColorsCheckedForReading() {
+    #expect(Platform.reelTextColors.allSatisfy(Platform.instagram.textSafeColors.contains))
+  }
+
   @Test func theOpenButtonNamesThePlatform() {
     #expect(Platform.instagram.openLabel == "Open on Instagram")
     #expect(Platform.youtube.openLabel == "Watch on YouTube")

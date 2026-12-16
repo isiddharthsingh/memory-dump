@@ -89,6 +89,15 @@ enum Platform: String, CaseIterable {
   private static let badges = Dictionary(uniqueKeysWithValues: allCases.map { ($0, fill($0.badgeColors)) })
   private static let surfaces = Dictionary(uniqueKeysWithValues: allCases.map { ($0, fill($0.textSafeColors)) })
 
+  private static let reelSeam: UInt32 = 0xD62976
+  static let reelTextColors: [UInt32] = [reelSeam, 0x8134AF]
+  static let reelPicture = downward([0xFA7E1E, reelSeam])
+  static let reelText = downward(reelTextColors)
+
+  private static func downward(_ colors: [UInt32]) -> LinearGradient {
+    LinearGradient(colors: colors.map { Color(hex: $0) }, startPoint: .top, endPoint: .bottom)
+  }
+
   private static func fill(_ colors: [UInt32]) -> AnyShapeStyle {
     let colors = colors.map { Color(hex: $0) }
     guard colors.count > 1 else { return AnyShapeStyle(colors[0]) }
