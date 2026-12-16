@@ -461,9 +461,13 @@ struct ItemReaderView: View {
     let ask = { router.ask("What are the key ideas in “\(title)”?", scope: .item(id: it.id, title: title)) }
     return HStack(spacing: 4) {
       if uploaded {
-        wide("Ask about this", symbol: "sparkle", fill: Palette.accent, action: ask)
+        wide("Ask about this", symbol: "sparkle", fill: AnyShapeStyle(Palette.accent), action: ask)
       } else {
-        wide(openLabel(it.source), symbol: it.source == "youtube" ? "play.fill" : "arrow.up.right", fill: Palette.ink) {
+        wide(
+          it.platform?.openLabel ?? "Open original",
+          symbol: it.platform == .youtube ? "play.fill" : "arrow.up.right",
+          ink: it.platform == nil ? Palette.onInk : .white, fill: it.platform?.surface ?? AnyShapeStyle(Palette.ink)
+        ) {
           open(it)
         }
       }
@@ -484,28 +488,22 @@ struct ItemReaderView: View {
     .padding(.bottom, 8)
   }
 
-  private func wide(_ label: String, symbol: String, fill: Color, action: @escaping () -> Void) -> some View {
+  private func wide(
+    _ label: String, symbol: String, ink: Color = Palette.onInk, fill: AnyShapeStyle,
+    action: @escaping () -> Void
+  ) -> some View {
     Button(action: action) {
       Label(label, systemImage: symbol)
-        .font(.subheadline.weight(.bold))
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .foregroundStyle(Palette.onInk)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 52)
-        .background(fill, in: .capsule)
+      .font(.subheadline.weight(.bold))
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      .foregroundStyle(ink)
+      .padding(.horizontal, 12)
+      .frame(maxWidth: .infinity, minHeight: 52)
+      .background(fill, in: .capsule)
+      .overlay { Capsule().strokeBorder(Palette.postEdge) }
     }
     .buttonStyle(PressableCardStyle())
-  }
-
-  private func openLabel(_ source: String) -> String {
-    switch source {
-    case "youtube": "Watch on YouTube"
-    case "twitter": "Open on X"
-    case "reddit": "Open on Reddit"
-    case "instagram": "Open on Instagram"
-    default: "Open original"
-    }
   }
 }
 
