@@ -15,16 +15,16 @@ struct ReaderHero: View {
   var body: some View {
     switch style {
     case .post: post
-    case .video: playable(media(fill: Palette.video, play: true))
-    case .reel: playable(media(fill: Swatch.lilac.fill, play: true))
+    case .video, .reel: playable(media(play: true))
     case .file:
-      if item.thumbnailUrl != nil { media(fill: Swatch.sky.fill, play: false) } else { file }
-    case .article(true): media(fill: Palette.sand, play: false)
+      if item.thumbnailUrl != nil { media(fallback: Swatch.sky.fill, play: false) } else { file }
+    case .article(true): media(play: false)
     case .article(false), .failed: monogram
     }
   }
 
   private var platform: Platform? { item.platform }
+  private var surface: AnyShapeStyle { platform?.surface ?? AnyShapeStyle(Palette.sand) }
 
   private func playable(_ card: some View) -> some View {
     Button(action: play) { card }
@@ -32,9 +32,10 @@ struct ReaderHero: View {
       .accessibilityLabel("Play on \(siteName)")
   }
 
-  private func media(fill: Color, play: Bool) -> some View {
-    ThumbnailFill(url: item.thumbnailUrl, fallback: fill)
+  private func media(fallback: Color = .clear, play: Bool) -> some View {
+    ThumbnailFill(url: item.thumbnailUrl, fallback: fallback)
       .frame(height: topInset + Self.mediaHeight)
+      .background(surface)
       .overlay(alignment: .bottomTrailing) {
         if play { PlayBadge(size: 60, platform: platform, onPicture: item.thumbnailUrl != nil).padding(18) }
       }
@@ -44,16 +45,23 @@ struct ReaderHero: View {
   }
 
   private var monogram: some View {
-    Text(Format.domain(item.url).prefix(1).uppercased())
-      .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 120))
-      .foregroundStyle(Palette.onPastel.opacity(0.85))
-      .frame(maxWidth: .infinity)
-      .frame(height: Self.plainHeight)
-      .padding(.top, topInset)
-      .background(Palette.sand)
-      .overlay(alignment: .bottomLeading) { sticker.padding(16) }
-      .clipShape(Self.shape)
-      .accessibilityHidden(true)
+    Group {
+      if let platform {
+        PlatformMark(platform: platform, size: 84).foregroundStyle(.white)
+      } else {
+        Text(Format.domain(item.url).prefix(1).uppercased())
+          .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 120))
+          .foregroundStyle(Palette.onPastel.opacity(0.85))
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .frame(height: Self.plainHeight)
+    .padding(.top, topInset)
+    .background(surface)
+    .overlay(alignment: .bottomLeading) { sticker.padding(16) }
+    .clipShape(Self.shape)
+    .overlay { edge }
+    .accessibilityHidden(true)
   }
 
   private var file: some View {
@@ -81,18 +89,13 @@ struct ReaderHero: View {
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 1) {
             Text(author).font(.callout.weight(.bold)).foregroundStyle(.white)
-            if let handle { Text(handle).font(.subheadline).foregroundStyle(.white.opacity(0.75)) }
+            if let handle { Text(handle).font(.subheadline).foregroundStyle(.white) }
           }
         } else if let handle {
           Text(handle).font(.callout.weight(.bold)).foregroundStyle(.white)
         }
         Spacer(minLength: 0)
-        Text(item.source == "twitter" ? "X" : "r/")
-          .font(.footnote.weight(.heavy))
-          .foregroundStyle(Palette.onPastel)
-          .frame(width: 30, height: 30)
-          .background(.white, in: .circle)
-          .accessibilityHidden(true)
+        if let platform { BadgeOnColor(platform: platform, size: 30) }
       }
       Text(postText)
         .font(.display(22, .semibold, relativeTo: .title3))
@@ -107,12 +110,17 @@ struct ReaderHero: View {
       }
       Text("\(Format.domain(item.url)) · Saved \(Format.relativeTime(item.createdAt))")
         .font(.footnote)
-        .foregroundStyle(.white.opacity(0.75))
+        .foregroundStyle(.white)
     }
     .padding(EdgeInsets(top: topInset + 18, leading: 22, bottom: 24, trailing: 22))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Palette.post, in: Self.shape)
-    .overlay { Self.shape.strokeBorder(Palette.postEdge).mask(alignment: .bottom) { Rectangle().frame(height: 40) } }
+    .background(surface, in: Self.shape)
+    .overlay { edge }
+  }
+
+  private var edge: some View {
+    Self.shape.strokeBorder(platform == nil ? .clear : Palette.postEdge)
+      .mask(alignment: .bottom) { Rectangle().frame(height: 40) }
   }
 
   private var sticker: some View {
