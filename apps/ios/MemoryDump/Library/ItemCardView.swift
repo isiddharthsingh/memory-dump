@@ -118,12 +118,8 @@ struct ItemCardView: View {
   private var post: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text(item.source == "twitter" ? "X" : "r/")
-          .font(.caption.weight(.heavy))
-          .foregroundStyle(Palette.onPastel)
-          .frame(width: 24, height: 24)
-          .background(.white, in: .circle)
-        Text(meta).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+        if let platform { BadgeOnColor(platform: platform, size: 24) }
+        Text(meta).font(.caption).foregroundStyle(.white).lineLimit(1)
       }
       Text(title)
         .font(.display(17, .semibold))
@@ -133,8 +129,7 @@ struct ItemCardView: View {
     }
     .padding(14)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Palette.post, in: .rect(cornerRadius: 22))
-    .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.postEdge) }
+    .saveCard(platform, cornerRadius: 22)
   }
 
   private var reel: some View {
