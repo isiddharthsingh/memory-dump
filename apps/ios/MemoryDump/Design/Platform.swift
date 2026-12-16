@@ -166,3 +166,27 @@ struct BadgeOnNeutral: View {
     .accessibilityHidden(true)
   }
 }
+
+struct SiteLine: View {
+  let platform: Platform?
+  let text: String
+  var font: Font = .caption
+  @ScaledMetric(relativeTo: .caption) private var sign: CGFloat = 18
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if let platform { BadgeOnColor(platform: platform, size: min(sign, 26)) }
+      Text(text).font(font).foregroundStyle(platform == nil ? Palette.ink2 : .white).lineLimit(1)
+    }
+  }
+}
+
+extension View {
+  func saveCard(_ platform: Platform?, cornerRadius: CGFloat) -> some View {
+    background(platform?.surface ?? AnyShapeStyle(Palette.card))
+      .clipShape(.rect(cornerRadius: cornerRadius))
+      .overlay {
+        RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(platform == nil ? .clear : Palette.postEdge)
+      }
+  }
+}
