@@ -321,8 +321,11 @@ private struct ReminderRow: View {
           Text(item.title ?? Format.domain(item.url))
             .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
           if let at = item.remindAt {
-            Text(at > .now ? ReminderChoice.describe(at) : "Reminded \(Format.relativeTime(at))")
-              .font(.footnote).foregroundStyle(Palette.ink2)
+            HStack(spacing: 6) {
+              BadgeOnNeutral(source: item.source, url: item.url)
+              Text(at > .now ? ReminderChoice.describe(at) : "Reminded \(Format.relativeTime(at))")
+                .font(.footnote).foregroundStyle(Palette.ink2)
+            }
           }
         }
         Spacer(minLength: 0)
