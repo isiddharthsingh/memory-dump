@@ -13,21 +13,15 @@ struct SourceThumb: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: size >= 48 ? 12 : 8)
+    let platform = Platform(source: source, url: url)
     Group {
       if let thumbnailURL {
         CachedImage(url: thumbnailURL) { Palette.fill }
-      } else if source == "youtube" || source == "twitter" {
-        Image(systemName: Format.sourceKind(source).symbol)
-          .font(.system(size: size * 0.32, weight: .semibold))
-          .foregroundStyle(.white)
+      } else if let platform {
+        PlatformMark(platform: platform, size: size * 0.46)
+          .foregroundStyle(platform.badgeInk)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(source == "youtube" ? Palette.video : Palette.post)
-      } else if source == "instagram" {
-        Image(systemName: Format.sourceKind(source).symbol)
-          .font(.system(size: size * 0.34, weight: .semibold))
-          .foregroundStyle(Swatch.lilac.ink)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(Swatch.lilac.fill)
+          .background(platform.badge)
       } else if let url, let letter = Format.domain(url).first, !Format.isUploadedFile(url) {
         Text(String(letter).uppercased())
           .font(.serif(size * 0.44, .medium))
@@ -44,6 +38,7 @@ struct SourceThumb: View {
     }
     .frame(width: size, height: size)
     .clipShape(shape)
+    .overlay { shape.strokeBorder(platform == nil ? .clear : Palette.postEdge) }
   }
 }
 
