@@ -461,10 +461,10 @@ struct ItemReaderView: View {
     let ask = { router.ask("What are the key ideas in “\(title)”?", scope: .item(id: it.id, title: title)) }
     return HStack(spacing: 4) {
       if uploaded {
-        wide("Ask about this", symbol: "sparkle", fill: AnyShapeStyle(Palette.accent), action: ask)
+        wide("Ask about this", short: "Ask", symbol: "sparkle", fill: AnyShapeStyle(Palette.accent), action: ask)
       } else {
         wide(
-          it.platform?.openLabel ?? "Open original",
+          it.platform?.openLabel ?? "Open original", short: it.platform?.name ?? "Open",
           symbol: it.platform == .youtube ? "play.fill" : "arrow.up.right",
           ink: it.platform == nil ? Palette.onInk : .white, fill: it.platform?.surface ?? AnyShapeStyle(Palette.ink)
         ) {
@@ -489,14 +489,17 @@ struct ItemReaderView: View {
   }
 
   private func wide(
-    _ label: String, symbol: String, ink: Color = Palette.onInk, fill: AnyShapeStyle,
+    _ label: String, short: String, symbol: String, ink: Color = Palette.onInk, fill: AnyShapeStyle,
     action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      Label(label, systemImage: symbol)
-      .font(.subheadline.weight(.bold))
+      ViewThatFits(in: .horizontal) {
+        Label(label, systemImage: symbol).font(.subheadline.weight(.bold))
+        Label(label, systemImage: symbol).font(.caption.weight(.bold))
+        Label(short, systemImage: symbol).font(.subheadline.weight(.bold))
+      }
       .lineLimit(1)
-      .minimumScaleFactor(0.8)
+      .minimumScaleFactor(0.7)
       .foregroundStyle(ink)
       .padding(.horizontal, 12)
       .frame(maxWidth: .infinity, minHeight: 52)
@@ -504,6 +507,7 @@ struct ItemReaderView: View {
       .overlay { Capsule().strokeBorder(Palette.postEdge) }
     }
     .buttonStyle(PressableCardStyle())
+    .accessibilityLabel(label)
   }
 }
 
