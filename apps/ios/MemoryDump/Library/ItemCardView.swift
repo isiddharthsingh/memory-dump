@@ -43,6 +43,9 @@ struct ItemCardView: View {
 
   private var platform: Platform? { item.platform }
   private var ink: Color { platform == nil ? Palette.ink : .white }
+  private var textInsets: EdgeInsets {
+    EdgeInsets(top: item.remindAt == nil ? 14 : 40, leading: 14, bottom: 14, trailing: 14)
+  }
   private var title: String { item.title ?? Format.domain(item.url) }
   private var meta: String {
     item.title != nil
@@ -131,7 +134,7 @@ struct ItemCardView: View {
         .lineLimit(6)
       if item.status.isBusy { StatusBadge(status: item.status) }
     }
-    .padding(14)
+    .padding(textInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
     .saveCard(platform, cornerRadius: 22)
   }
@@ -187,7 +190,7 @@ struct ItemCardView: View {
       }
       status(or: meta).padding(.top, 2)
     }
-    .padding(14)
+    .padding(textInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
     .saveCard(platform, cornerRadius: 22)
   }
