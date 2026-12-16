@@ -25,6 +25,9 @@ enum Palette {
   static let accent = Color(light: 0x2B4ACB, dark: 0x8FA3FF)
   static let accentSoft = Color(light: 0xEEF1FC, dark: 0x252B47)
 
+  static let file = Color(hex: 0x3F7FCC)
+  static let otherSite = Color(hex: 0x7F7F87)
+
   static let video = Color(light: 0xFF6B4A, dark: 0xE8603F)
   static let sand = Color(light: 0xEAD7AE, dark: 0xC9B78F)
   static let fresh = Color(light: 0x1F9D6B, dark: 0x3CC48C)

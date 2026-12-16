@@ -96,6 +96,16 @@ enum Platform: String, CaseIterable {
   }
 
   var badgeInk: Color { self == .spotify ? Palette.onPastel : .white }
+
+  fileprivate var letters: String? {
+    switch self {
+    case .x: "X"
+    case .reddit: "r/"
+    case .facebook: "f"
+    case .linkedIn: "in"
+    default: nil
+    }
+  }
 }
 
 extension ItemSummary {
@@ -104,4 +114,55 @@ extension ItemSummary {
 
 extension ItemDetail {
   var platform: Platform? { Platform(source: source, url: url) }
+}
+
+struct PlatformMark: View {
+  let platform: Platform
+  let size: CGFloat
+
+  var body: some View {
+    Group {
+      if let letters = platform.letters {
+        Text(letters).font(.system(size: size * 1.05, weight: .black)).fixedSize()
+      } else {
+        Image("Platforms/\(platform.rawValue)").resizable().frame(width: size, height: size)
+      }
+    }
+    .accessibilityHidden(true)
+  }
+}
+
+struct BadgeOnColor: View {
+  let platform: Platform
+  var size: CGFloat = 18
+
+  var body: some View {
+    PlatformMark(platform: platform, size: size * 0.56)
+      .foregroundStyle(platform.surface)
+      .frame(width: size, height: size)
+      .background(.white, in: .circle)
+  }
+}
+
+struct BadgeOnNeutral: View {
+  let source: String
+  var url: String?
+  var size: CGFloat = 18
+
+  var body: some View {
+    let platform = Platform(source: source, url: url)
+    let isFile = source == "pdf" || source == "image"
+    Group {
+      if let platform {
+        PlatformMark(platform: platform, size: size * 0.58)
+      } else {
+        Image(systemName: Format.sourceKind(source).symbol).font(.system(size: size * 0.54, weight: .semibold))
+      }
+    }
+    .foregroundStyle(platform?.badgeInk ?? .white)
+    .frame(width: size, height: size)
+    .background(platform?.badge ?? AnyShapeStyle(isFile ? Palette.file : Palette.otherSite), in: .rect(cornerRadius: size * 0.3))
+    .overlay { RoundedRectangle(cornerRadius: size * 0.3).strokeBorder(Palette.postEdge) }
+    .accessibilityHidden(true)
+  }
 }
