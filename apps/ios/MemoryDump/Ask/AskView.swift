@@ -472,6 +472,7 @@ private struct AskTurnView: View {
           .font(.caption.weight(.heavy)).foregroundStyle(Palette.onInk)
           .frame(width: 22, height: 22)
           .background(Palette.ink, in: .circle)
+          .overlay { Circle().strokeBorder(Palette.ground, lineWidth: 1.5).padding(-1.5) }
           .offset(x: -6, y: -6)
       }
       .rotationEffect(.degrees(Self.tilts[(source.n - 1) % Self.tilts.count]))
