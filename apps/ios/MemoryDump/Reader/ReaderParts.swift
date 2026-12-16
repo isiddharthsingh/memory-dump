@@ -24,6 +24,8 @@ struct ReaderHero: View {
     }
   }
 
+  private var platform: Platform? { item.platform }
+
   private func playable(_ card: some View) -> some View {
     Button(action: play) { card }
       .buttonStyle(.plain)
@@ -34,7 +36,7 @@ struct ReaderHero: View {
     ThumbnailFill(url: item.thumbnailUrl, fallback: fill)
       .frame(height: topInset + Self.mediaHeight)
       .overlay(alignment: .bottomTrailing) {
-        if play { PlayBadge(size: 60).padding(18) }
+        if play { PlayBadge(size: 60, platform: platform, onPicture: item.thumbnailUrl != nil).padding(18) }
       }
       .overlay(alignment: .bottomLeading) { sticker.padding(16) }
       .clipShape(Self.shape)
@@ -208,7 +210,7 @@ struct MiniCard: View {
       }
       .overlay {
         switch style {
-        case .video, .reel: PlayBadge(size: 36)
+        case .video, .reel: PlayBadge(size: 36, platform: item.platform, onPicture: item.thumbnailUrl != nil)
         default: EmptyView()
         }
       }

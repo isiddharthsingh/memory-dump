@@ -41,6 +41,7 @@ struct ItemCardView: View {
     }
   }
 
+  private var platform: Platform? { item.platform }
   private var title: String { item.title ?? Format.domain(item.url) }
   private var meta: String {
     item.title != nil
@@ -107,7 +108,7 @@ struct ItemCardView: View {
   private var video: some View {
     VStack(alignment: .leading, spacing: 0) {
       thumbnail(height: 104, fallback: Palette.video)
-        .overlay { PlayBadge(size: 46) }
+        .overlay { PlayBadge(size: 46, platform: platform, onPicture: item.thumbnailUrl != nil) }
       footer
     }
     .background(Palette.card)
@@ -139,7 +140,7 @@ struct ItemCardView: View {
   private var reel: some View {
     VStack(alignment: .leading, spacing: 0) {
       thumbnail(height: 150, fallback: Swatch.lilac.fill)
-        .overlay { PlayBadge(size: 52) }
+        .overlay { PlayBadge(size: 52, platform: platform, onPicture: item.thumbnailUrl != nil) }
         .clipShape(.rect(cornerRadius: 16))
         .padding([.horizontal, .top], 8)
       VStack(alignment: .leading, spacing: 4) {
@@ -280,14 +281,19 @@ struct ReminderTag: View {
 
 struct PlayBadge: View {
   let size: CGFloat
+  let platform: Platform?
+  let onPicture: Bool
 
   var body: some View {
+    let youtube = platform == .youtube && onPicture
     Image(systemName: "play.fill")
       .font(.system(size: size * 0.4))
-      .foregroundStyle(Palette.onPastel)
+      .foregroundStyle(youtube ? AnyShapeStyle(.white) : platform?.surface ?? AnyShapeStyle(Palette.onPastel))
       .offset(x: size * 0.04)
-      .frame(width: size, height: size)
-      .background(.white, in: .circle)
+      .frame(width: youtube ? size * 1.2 : size, height: youtube ? size * 0.84 : size)
+      .background(
+        youtube ? Platform.youtube.badge : AnyShapeStyle(.white),
+        in: .rect(cornerRadius: youtube ? size * 0.25 : size / 2))
       .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
       .accessibilityHidden(true)
   }
