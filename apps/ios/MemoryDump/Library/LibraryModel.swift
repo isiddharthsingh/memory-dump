@@ -22,7 +22,7 @@ final class LibraryModel {
     let label: String
     var count: Int? = nil
     var symbol: String? = nil
-    var dot: Color? = nil
+    var source: String? = nil
     var swatch: Swatch? = nil
     var id: Filter { filter }
   }
@@ -71,9 +71,10 @@ final class LibraryModel {
   private let api = APIClient.shared
   private var loadedExtras = false
 
-  init(filter: Filter = .all, tags: [TagCount] = []) {
+  init(filter: Filter = .all, tags: [TagCount] = [], pool: [ItemSummary] = []) {
     self.filter = filter
     self.tags = tags
+    self.pool = pool
   }
 
   var searchActive: Bool { searchQuery.count >= 2 }
@@ -161,7 +162,7 @@ final class LibraryModel {
       return [FilterOption(filter: .reminders, label: "Reminders", count: reminders, symbol: "bell")]
     case .from:
       guard sources.count > 1 else { return [] }
-      return sources.map { FilterOption(filter: .source($0), label: "\(Format.sourceKind($0).label)s", dot: Palette.sourceDot($0)) }
+      return sources.map { FilterOption(filter: .source($0), label: ListWording.source($0), source: $0) }
     case .kind:
       return kinds.compactMap { k in
         Format.kind(k).map { FilterOption(filter: .kind(k), label: $0.plural, symbol: $0.symbol) }

@@ -154,7 +154,7 @@ struct SmartListEditor: View {
         Section("From") {
           FlowLayout(spacing: 8) {
             ForEach(ListWording.sources, id: \.key) { s in
-              Chip(label: s.label, dot: Palette.sourceDot(s.key), selected: rules.sources.contains(s.key)) {
+              Chip(label: s.label, source: s.key, selected: rules.sources.contains(s.key)) {
                 toggle(s.key, in: \.sources)
               }
             }

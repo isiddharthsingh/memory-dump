@@ -280,14 +280,19 @@ struct Chip: View {
   let label: String
   var count: Int?
   var dot: Color?
+  var source: String?
   var symbol: String?
   var swatch: Swatch?
   var selected = false
   let action: () -> Void
+  @ScaledMetric(relativeTo: .subheadline) private var badge: CGFloat = 20
 
   var body: some View {
     Button(action: action) {
       HStack(spacing: 7) {
+        if let source {
+          BadgeOnNeutral(source: source, size: min(badge, 28))
+        }
         if let dot {
           Circle().fill(dot).frame(width: 10, height: 10)
             .overlay { Circle().strokeBorder(Palette.ink.opacity(0.18)) }

@@ -372,7 +372,7 @@ struct ItemWall: View {
 extension Chip {
   init(_ option: LibraryModel.FilterOption, selected: Bool = false, action: @escaping () -> Void) {
     self.init(
-      label: option.label, count: option.count, dot: option.dot, symbol: option.symbol, swatch: option.swatch,
+      label: option.label, count: option.count, source: option.source, symbol: option.symbol, swatch: option.swatch,
       selected: selected, action: action)
   }
 }

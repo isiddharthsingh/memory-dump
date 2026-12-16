@@ -69,6 +69,20 @@ import Testing
     #expect(Platform.googleMaps.openLabel == "Open Google Maps")
   }
 
+  @Test func everyFilterChipHasItsOwnName() {
+    let model = LibraryModel(pool: ["reddit", "twitter", "web", "instagram", "youtube", "pdf", "image"].map(item))
+    #expect(
+      model.options(.from).map(\.label)
+        == ["Articles", "YouTube", "X", "Instagram", "Reddit", "PDFs", "Images"])
+    #expect(model.options(.from).map(\.source) == ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"])
+  }
+
+  private func item(source: String) -> ItemSummary {
+    ItemSummary(
+      id: UUID(), url: "https://a.example/1", source: source, status: .ready, title: nil, summary: nil,
+      thumbnailUrl: nil, tags: nil, error: nil, createdAt: .distantPast)
+  }
+
   private func contrastWithWhite(_ hex: UInt32) -> Double {
     let channels = [16, 8, 0].map { (shift: UInt32) -> Double in
       let c = Double((hex >> shift) & 0xFF) / 255
