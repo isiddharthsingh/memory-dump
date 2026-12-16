@@ -237,18 +237,17 @@ enum ImageCache {
 
 struct StatusBadge: View {
   let status: ItemStatus
-  var onDark = false
 
   var body: some View {
     HStack(spacing: 6) {
-      Circle().fill(onDark ? Swatch.butter.fill : Palette.processingDot).frame(width: 7, height: 7)
+      Circle().fill(Palette.processingDot).frame(width: 7, height: 7)
       Text(status == .pending ? "Saving…" : "Analyzing…")
         .font(.footnote.weight(.semibold))
-        .foregroundStyle(onDark ? Swatch.butter.fill : Palette.processing)
+        .foregroundStyle(Palette.processing)
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 3)
-    .background(onDark ? Swatch.butter.fill.opacity(0.16) : Palette.processingSoft, in: .capsule)
+    .background(Palette.processingSoft, in: .capsule)
   }
 }
 

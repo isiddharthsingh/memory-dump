@@ -128,7 +128,7 @@ struct ItemCardView: View {
         .font(.display(17, .semibold))
         .foregroundStyle(.white)
         .lineLimit(6)
-      if item.status.isBusy { StatusBadge(status: item.status, onDark: true) }
+      if item.status.isBusy { StatusBadge(status: item.status) }
     }
     .padding(14)
     .frame(maxWidth: .infinity, alignment: .leading)
