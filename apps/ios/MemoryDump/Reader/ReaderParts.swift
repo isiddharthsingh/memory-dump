@@ -125,25 +125,24 @@ struct ReaderHero: View {
 
   private var sticker: some View {
     HStack(spacing: 7) {
-      Circle().fill(Palette.sourceDot(item.source)).frame(width: 9, height: 9)
+      BadgeOnNeutral(source: item.source, url: item.url, size: 20)
       Text(siteName).lineLimit(1)
     }
     .font(.footnote.weight(.bold))
     .foregroundStyle(Palette.ink)
-    .padding(.horizontal, 13)
+    .padding(.leading, 8)
+    .padding(.trailing, 13)
     .frame(minHeight: 34)
     .background(Palette.card, in: .capsule)
+    .overlay { Capsule().strokeBorder(Palette.postEdge) }
     .shadow(color: Palette.shadow(0.15), radius: 6, y: 4)
     .rotationEffect(.degrees(-3))
   }
 
   private var siteName: String {
     if Format.isUploadedFile(item.url) { return Format.sourceKind(item.source).label }
-    switch item.source {
-    case "youtube": return "YouTube"
-    case "instagram": return "Instagram"
-    default: return Format.domain(item.url)
-    }
+    if platform == .substack { return Format.domain(item.url) }
+    return platform?.name ?? Format.domain(item.url)
   }
 
   /// "@handle" from an x.com link; links without one ("/i/status/…") give nil.
