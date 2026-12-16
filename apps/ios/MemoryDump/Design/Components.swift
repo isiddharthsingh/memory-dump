@@ -39,6 +39,14 @@ struct SourceThumb: View {
     .frame(width: size, height: size)
     .clipShape(shape)
     .overlay { shape.strokeBorder(platform == nil ? .clear : Palette.postEdge) }
+    .overlay(alignment: .bottomTrailing) {
+      if thumbnailURL != nil, platform != nil {
+        BadgeOnNeutral(source: source, url: url, size: size * 0.4)
+          .padding(1.5)
+          .background(Palette.card, in: .rect(cornerRadius: size * 0.15))
+          .offset(x: 4, y: 4)
+      }
+    }
   }
 }
 
