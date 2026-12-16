@@ -57,9 +57,23 @@ import Testing
     #expect(Platform(source: "pdf", url: "file://3f2a9c1e-0000-4000-8000-000000000000/reddit.com") == nil)
   }
 
+  @Test(arguments: Platform.allCases) func whiteTextIsReadableOnEveryCard(platform: Platform) {
+    for color in platform.textSafeColors {
+      #expect(contrastWithWhite(color) >= 4.5, "\(platform) \(String(color, radix: 16))")
+    }
+  }
+
   @Test func theOpenButtonNamesThePlatform() {
     #expect(Platform.instagram.openLabel == "Open on Instagram")
     #expect(Platform.youtube.openLabel == "Watch on YouTube")
     #expect(Platform.googleMaps.openLabel == "Open Google Maps")
+  }
+
+  private func contrastWithWhite(_ hex: UInt32) -> Double {
+    let channels = [16, 8, 0].map { (shift: UInt32) -> Double in
+      let c = Double((hex >> shift) & 0xFF) / 255
+      return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+    return 1.05 / (0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] + 0.05)
   }
 }

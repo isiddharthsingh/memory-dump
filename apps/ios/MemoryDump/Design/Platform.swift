@@ -55,6 +55,47 @@ enum Platform: String, CaseIterable {
     default: "Open on \(name)"
     }
   }
+
+  var badgeColors: [UInt32] {
+    switch self {
+    case .instagram: [0x4F5BD5, 0x962FBF, 0xD62976, 0xFA7E1E, 0xFEDA75]
+    case .reddit: [0xFF4500]
+    case .youtube: [0xFF0000]
+    case .googleMaps: [0x1E8E3E]
+    case .spotify: [0x1DB954]
+    case .substack: [0xFF6719]
+    default: textSafeColors
+    }
+  }
+
+  var textSafeColors: [UInt32] {
+    switch self {
+    case .instagram: [0xD93A2B, 0xD62976, 0x8134AF]
+    case .x, .tikTok: [0x000000]
+    case .reddit: [0xD93900]
+    case .youtube: [0xE00000]
+    case .github: [0x1F2328]
+    case .facebook: [0x0866FF]
+    case .googleMaps: [0x188038]
+    case .linkedIn: [0x0A66C2]
+    case .spotify: [0x117A37]
+    case .substack: [0xC94A0C]
+    }
+  }
+
+  var badge: AnyShapeStyle { Self.badges[self]! }
+  var surface: AnyShapeStyle { Self.surfaces[self]! }
+
+  private static let badges = Dictionary(uniqueKeysWithValues: allCases.map { ($0, fill($0.badgeColors)) })
+  private static let surfaces = Dictionary(uniqueKeysWithValues: allCases.map { ($0, fill($0.textSafeColors)) })
+
+  private static func fill(_ colors: [UInt32]) -> AnyShapeStyle {
+    let colors = colors.map { Color(hex: $0) }
+    guard colors.count > 1 else { return AnyShapeStyle(colors[0]) }
+    return AnyShapeStyle(LinearGradient(colors: colors, startPoint: .topTrailing, endPoint: .bottomLeading))
+  }
+
+  var badgeInk: Color { self == .spotify ? Palette.onPastel : .white }
 }
 
 extension ItemSummary {
