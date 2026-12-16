@@ -157,6 +157,7 @@ struct ItemReaderView: View {
     let style = ItemCardView.style(source: it.source, url: it.url, hasImage: it.thumbnailUrl != nil)
     let isPost = if case .post = style { true } else { false }
     let post = it.source == "twitter" ? model.reader.post : nil
+    let heroIsColored = isPost || (it.thumbnailUrl == nil && it.platform != nil)
     let hasArticle = it.source != "twitter" || (model.reader.bodySection.map { $0 != .tweet } ?? false)
     return ScrollView {
       VStack(alignment: .leading, spacing: 0) {
@@ -232,7 +233,7 @@ struct ItemReaderView: View {
           ShareLink(item: it.url, subject: Text(title)) { Label("Share", systemImage: "square.and.arrow.up") }
           Button("Delete", systemImage: "trash", role: .destructive) { confirmDelete = true }
         }
-        .tint(isPost && heroUnderBars ? .white : nil)
+        .tint(heroIsColored && heroUnderBars ? .white : nil)
       }
     }
     .confirmationDialog("Delete this item?", isPresented: $confirmDelete, titleVisibility: .visible) {
