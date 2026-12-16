@@ -56,4 +56,10 @@ import Testing
   @Test func anUploadedFileHasNoPlatform() {
     #expect(Platform(source: "pdf", url: "file://3f2a9c1e-0000-4000-8000-000000000000/reddit.com") == nil)
   }
+
+  @Test func theOpenButtonNamesThePlatform() {
+    #expect(Platform.instagram.openLabel == "Open on Instagram")
+    #expect(Platform.youtube.openLabel == "Watch on YouTube")
+    #expect(Platform.googleMaps.openLabel == "Open Google Maps")
+  }
 }

@@ -47,6 +47,14 @@ enum Platform: String, CaseIterable {
     case .substack: "Substack"
     }
   }
+
+  var openLabel: String {
+    switch self {
+    case .youtube: "Watch on YouTube"
+    case .googleMaps: "Open Google Maps"
+    default: "Open on \(name)"
+    }
+  }
 }
 
 extension ItemSummary {
