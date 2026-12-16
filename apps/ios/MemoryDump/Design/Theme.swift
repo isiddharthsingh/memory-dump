@@ -25,6 +25,9 @@ enum Palette {
   static let accent = Color(light: 0x2B4ACB, dark: 0x8FA3FF)
   static let accentSoft = Color(light: 0xEEF1FC, dark: 0x252B47)
 
+  static let file = Color(hex: 0x3F7FCC)
+  static let otherSite = Color(hex: 0x7F7F87)
+
   static let video = Color(light: 0xFF6B4A, dark: 0xE8603F)
   static let sand = Color(light: 0xEAD7AE, dark: 0xC9B78F)
   static let fresh = Color(light: 0x1F9D6B, dark: 0x3CC48C)
@@ -48,16 +51,6 @@ enum Palette {
   }
 
   static let scrim = Color(dynamic: { .black.withAlphaComponent($0.isDark ? 0.55 : 0.18) })
-
-  static func sourceDot(_ source: String) -> Color {
-    switch source {
-    case "youtube": video
-    case "twitter", "reddit": ink
-    case "instagram": Color(hex: 0x9B87F5)
-    case "pdf", "image": Color(hex: 0x5B9BE6)
-    default: Color(hex: 0xE2B84A)
-    }
-  }
 }
 
 struct Swatch: Hashable {

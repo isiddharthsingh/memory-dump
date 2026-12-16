@@ -95,7 +95,7 @@ struct SearchResultsView: View {
         } label: {
           HStack(alignment: .top, spacing: 12) {
             if hit.kind == .item {
-              SourceThumb(source: Format.source(ofURL: hit.url), url: hit.url, size: 44)
+              SourceThumb(source: "web", url: hit.url, size: 44)
             } else {
               WikiTile(slug: hit.slug, size: 44)
             }
@@ -372,7 +372,7 @@ struct ItemWall: View {
 extension Chip {
   init(_ option: LibraryModel.FilterOption, selected: Bool = false, action: @escaping () -> Void) {
     self.init(
-      label: option.label, count: option.count, dot: option.dot, symbol: option.symbol, swatch: option.swatch,
+      label: option.label, count: option.count, source: option.source, symbol: option.symbol, swatch: option.swatch,
       selected: selected, action: action)
   }
 }

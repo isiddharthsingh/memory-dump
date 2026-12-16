@@ -15,14 +15,16 @@ struct ReaderHero: View {
   var body: some View {
     switch style {
     case .post: post
-    case .video: playable(media(fill: Palette.video, play: true))
-    case .reel: playable(media(fill: Swatch.lilac.fill, play: true))
+    case .video, .reel: playable(media(play: true))
     case .file:
-      if item.thumbnailUrl != nil { media(fill: Swatch.sky.fill, play: false) } else { file }
-    case .article(true): media(fill: Palette.sand, play: false)
+      if item.thumbnailUrl != nil { media(fallback: Swatch.sky.fill, play: false) } else { file }
+    case .article(true): media(play: false)
     case .article(false), .failed: monogram
     }
   }
+
+  private var platform: Platform? { item.platform }
+  private var surface: AnyShapeStyle { platform?.surface ?? AnyShapeStyle(Palette.sand) }
 
   private func playable(_ card: some View) -> some View {
     Button(action: play) { card }
@@ -30,11 +32,12 @@ struct ReaderHero: View {
       .accessibilityLabel("Play on \(siteName)")
   }
 
-  private func media(fill: Color, play: Bool) -> some View {
-    ThumbnailFill(url: item.thumbnailUrl, fallback: fill)
+  private func media(fallback: Color = .clear, play: Bool) -> some View {
+    ThumbnailFill(url: item.thumbnailUrl, fallback: fallback)
       .frame(height: topInset + Self.mediaHeight)
+      .background(surface)
       .overlay(alignment: .bottomTrailing) {
-        if play { PlayBadge(size: 60).padding(18) }
+        if play { PlayBadge(size: 60, platform: platform, onPicture: item.thumbnailUrl != nil).padding(18) }
       }
       .overlay(alignment: .bottomLeading) { sticker.padding(16) }
       .clipShape(Self.shape)
@@ -42,16 +45,23 @@ struct ReaderHero: View {
   }
 
   private var monogram: some View {
-    Text(Format.domain(item.url).prefix(1).uppercased())
-      .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 120))
-      .foregroundStyle(Palette.onPastel.opacity(0.85))
-      .frame(maxWidth: .infinity)
-      .frame(height: Self.plainHeight)
-      .padding(.top, topInset)
-      .background(Palette.sand)
-      .overlay(alignment: .bottomLeading) { sticker.padding(16) }
-      .clipShape(Self.shape)
-      .accessibilityHidden(true)
+    Group {
+      if let platform {
+        PlatformMark(platform: platform, size: 84).foregroundStyle(.white)
+      } else {
+        Text(Format.domain(item.url).prefix(1).uppercased())
+          .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 120))
+          .foregroundStyle(Palette.onPastel.opacity(0.85))
+      }
+    }
+    .frame(maxWidth: .infinity)
+    .frame(height: Self.plainHeight)
+    .padding(.top, topInset)
+    .background(surface)
+    .overlay(alignment: .bottomLeading) { sticker.padding(16) }
+    .clipShape(Self.shape)
+    .overlay { edge }
+    .accessibilityHidden(true)
   }
 
   private var file: some View {
@@ -79,18 +89,13 @@ struct ReaderHero: View {
             .accessibilityHidden(true)
           VStack(alignment: .leading, spacing: 1) {
             Text(author).font(.callout.weight(.bold)).foregroundStyle(.white)
-            if let handle { Text(handle).font(.subheadline).foregroundStyle(.white.opacity(0.75)) }
+            if let handle { Text(handle).font(.subheadline).foregroundStyle(.white) }
           }
         } else if let handle {
           Text(handle).font(.callout.weight(.bold)).foregroundStyle(.white)
         }
         Spacer(minLength: 0)
-        Text(item.source == "twitter" ? "X" : "r/")
-          .font(.footnote.weight(.heavy))
-          .foregroundStyle(Palette.onPastel)
-          .frame(width: 30, height: 30)
-          .background(.white, in: .circle)
-          .accessibilityHidden(true)
+        if let platform { BadgeOnColor(platform: platform, size: 30) }
       }
       Text(postText)
         .font(.display(22, .semibold, relativeTo: .title3))
@@ -105,35 +110,39 @@ struct ReaderHero: View {
       }
       Text("\(Format.domain(item.url)) · Saved \(Format.relativeTime(item.createdAt))")
         .font(.footnote)
-        .foregroundStyle(.white.opacity(0.75))
+        .foregroundStyle(.white)
     }
     .padding(EdgeInsets(top: topInset + 18, leading: 22, bottom: 24, trailing: 22))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Palette.post, in: Self.shape)
-    .overlay { Self.shape.strokeBorder(Palette.postEdge).mask(alignment: .bottom) { Rectangle().frame(height: 40) } }
+    .background(surface, in: Self.shape)
+    .overlay { edge }
+  }
+
+  private var edge: some View {
+    Self.shape.strokeBorder(platform == nil ? .clear : Palette.postEdge)
+      .mask(alignment: .bottom) { Rectangle().frame(height: 40) }
   }
 
   private var sticker: some View {
     HStack(spacing: 7) {
-      Circle().fill(Palette.sourceDot(item.source)).frame(width: 9, height: 9)
+      BadgeOnNeutral(source: item.source, url: item.url, size: 20)
       Text(siteName).lineLimit(1)
     }
     .font(.footnote.weight(.bold))
     .foregroundStyle(Palette.ink)
-    .padding(.horizontal, 13)
+    .padding(.leading, 8)
+    .padding(.trailing, 13)
     .frame(minHeight: 34)
     .background(Palette.card, in: .capsule)
+    .overlay { Capsule().strokeBorder(Palette.postEdge) }
     .shadow(color: Palette.shadow(0.15), radius: 6, y: 4)
     .rotationEffect(.degrees(-3))
   }
 
   private var siteName: String {
     if Format.isUploadedFile(item.url) { return Format.sourceKind(item.source).label }
-    switch item.source {
-    case "youtube": return "YouTube"
-    case "instagram": return "Instagram"
-    default: return Format.domain(item.url)
-    }
+    if platform == .substack { return Format.domain(item.url) }
+    return platform?.name ?? Format.domain(item.url)
   }
 
   /// "@handle" from an x.com link; links without one ("/i/status/…") give nil.
@@ -149,66 +158,59 @@ struct MiniCard: View {
 
   var body: some View {
     let style = ItemCardView.style(source: item.source, url: item.url, hasImage: item.thumbnailUrl != nil)
+    let platform = item.platform
     Group {
       if case .post = style {
         VStack(alignment: .leading, spacing: 8) {
-          Text(item.source == "twitter" ? "X" : "r/")
-            .font(.caption2.weight(.heavy))
-            .foregroundStyle(Palette.onPastel)
-            .frame(width: 22, height: 22)
-            .background(.white, in: .circle)
+          if let platform { BadgeOnColor(platform: platform, size: 22) }
           Text(title).font(.display(15, .semibold, relativeTo: .subheadline)).foregroundStyle(.white).lineLimit(5)
-          Text(meta).font(.caption2).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+          Text(meta).font(.caption2).foregroundStyle(.white).lineLimit(1)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.post)
-        .overlay { RoundedRectangle(cornerRadius: 20).strokeBorder(Palette.postEdge) }
       } else {
         VStack(alignment: .leading, spacing: 0) {
-          band(style)
+          band(style, platform)
           VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.display(14, .bold, relativeTo: .subheadline)).foregroundStyle(Palette.ink).lineLimit(3)
-            Text(meta).font(.caption2).foregroundStyle(Palette.ink2).lineLimit(1)
+            Text(title).font(.display(14, .bold, relativeTo: .subheadline))
+              .foregroundStyle(platform == nil ? Palette.ink : .white).lineLimit(3)
+            SiteLine(platform: platform, text: platform == nil ? meta : Format.domain(item.url), font: .caption2)
           }
           .multilineTextAlignment(.leading)
           .padding(EdgeInsets(top: 9, leading: 11, bottom: 12, trailing: 11))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Palette.card)
       }
     }
     .frame(width: 150)
-    .clipShape(.rect(cornerRadius: 20))
+    .saveCard(platform, cornerRadius: 20)
   }
 
   var title: String { item.title ?? Format.domain(item.url) }
   var meta: String { Format.sourceMeta(item.url, item.source) }
 
-  private func band(_ style: ItemCardView.Style) -> some View {
-    let fill: Color =
-      switch style {
-      case .video: Palette.video
-      case .reel: Swatch.lilac.fill
-      case .file: Swatch.sky.fill
-      default: Palette.sand
-      }
-    return ThumbnailFill(url: item.thumbnailUrl, fallback: fill)
+  private func band(_ style: ItemCardView.Style, _ platform: Platform?) -> some View {
+    let fallback: Color = platform != nil ? .clear : style == .file ? Swatch.sky.fill : Palette.sand
+    return ThumbnailFill(url: item.thumbnailUrl, fallback: fallback)
       .frame(height: 84)
       .overlay {
         if item.thumbnailUrl == nil {
           if case .file = style {
             Image(systemName: Format.sourceKind(item.source).symbol).font(.title2).foregroundStyle(Swatch.sky.ink)
           } else if case .article = style {
-            Text(Format.domain(item.url).prefix(1).uppercased())
-              .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 44))
-              .foregroundStyle(Palette.onPastel.opacity(0.85))
+            if let platform {
+              PlatformMark(platform: platform, size: 34).foregroundStyle(.white)
+            } else {
+              Text(Format.domain(item.url).prefix(1).uppercased())
+                .font(.custom(Font.SerifWeight.medium.rawValue, fixedSize: 44))
+                .foregroundStyle(Palette.onPastel.opacity(0.85))
+            }
           }
         }
       }
       .overlay {
         switch style {
-        case .video, .reel: PlayBadge(size: 36)
+        case .video, .reel: PlayBadge(size: 36, platform: platform, onPicture: item.thumbnailUrl != nil)
         default: EmptyView()
         }
       }

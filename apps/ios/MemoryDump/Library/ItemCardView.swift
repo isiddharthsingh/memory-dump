@@ -41,6 +41,11 @@ struct ItemCardView: View {
     }
   }
 
+  private var platform: Platform? { item.platform }
+  private var ink: Color { platform == nil ? Palette.ink : .white }
+  private var textInsets: EdgeInsets {
+    EdgeInsets(top: item.remindAt == nil ? 14 : 40, leading: 14, bottom: 14, trailing: 14)
+  }
   private var title: String { item.title ?? Format.domain(item.url) }
   private var meta: String {
     item.title != nil
@@ -106,97 +111,95 @@ struct ItemCardView: View {
 
   private var video: some View {
     VStack(alignment: .leading, spacing: 0) {
-      thumbnail(height: 104, fallback: Palette.video)
-        .overlay { PlayBadge(size: 46) }
-      footer
+      thumbnail(height: 104)
+        .overlay { PlayBadge(size: 46, platform: platform, onPicture: item.thumbnailUrl != nil) }
+      VStack(alignment: .leading, spacing: 5) {
+        Text(title).font(.cardTitle).foregroundStyle(ink).lineLimit(4)
+        status(or: meta)
+      }
+      .padding(EdgeInsets(top: 11, leading: 13, bottom: 14, trailing: 13))
     }
-    .background(Palette.card)
-    .clipShape(.rect(cornerRadius: 22))
+    .saveCard(platform, cornerRadius: 22)
   }
 
   private var post: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack(spacing: 8) {
-        Text(item.source == "twitter" ? "X" : "r/")
-          .font(.caption.weight(.heavy))
-          .foregroundStyle(Palette.onPastel)
-          .frame(width: 24, height: 24)
-          .background(.white, in: .circle)
-        Text(meta).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1)
+        if let platform { BadgeOnColor(platform: platform, size: 24) }
+        Text(meta).font(.caption).foregroundStyle(.white).lineLimit(1)
       }
       Text(title)
         .font(.display(17, .semibold))
         .foregroundStyle(.white)
         .lineLimit(6)
-      if item.status.isBusy { StatusBadge(status: item.status, onDark: true) }
+      if item.status.isBusy { StatusBadge(status: item.status) }
     }
-    .padding(14)
+    .padding(textInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Palette.post, in: .rect(cornerRadius: 22))
-    .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.postEdge) }
+    .saveCard(platform, cornerRadius: 22)
   }
 
   private var reel: some View {
     VStack(alignment: .leading, spacing: 0) {
-      thumbnail(height: 150, fallback: Swatch.lilac.fill)
-        .overlay { PlayBadge(size: 52) }
+      thumbnail(height: 150)
+        .overlay { PlayBadge(size: 52, platform: platform, onPicture: item.thumbnailUrl != nil) }
         .clipShape(.rect(cornerRadius: 16))
         .padding([.horizontal, .top], 8)
+        .background(Platform.reelPicture)
       VStack(alignment: .leading, spacing: 4) {
-        Text(title).font(.cardTitle).foregroundStyle(Palette.onPastel).lineLimit(3)
-        if item.status.isBusy {
-          StatusBadge(status: item.status)
-        } else {
-          Text(meta).font(.caption).foregroundStyle(Swatch.lilac.ink).lineLimit(1)
-        }
+        Text(title).font(.cardTitle).foregroundStyle(ink).lineLimit(3)
+        status(or: meta)
       }
       .padding(EdgeInsets(top: 10, leading: 13, bottom: 14, trailing: 13))
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Platform.reelText)
     }
-    .background(Swatch.lilac.fill, in: .rect(cornerRadius: 22))
+    .clipShape(.rect(cornerRadius: 22))
   }
 
   private var imageArticle: some View {
     VStack(alignment: .leading, spacing: 0) {
-      thumbnail(height: 118, fallback: Palette.sand)
+      thumbnail(height: 118)
       VStack(alignment: .leading, spacing: 7) {
         if let tag = item.tags?.first {
           Text(Format.humanizeTag(tag))
             .font(.caption2.weight(.bold))
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(platform == nil ? Palette.ink : Palette.onPastel)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Palette.ground, in: .capsule)
+            .background(platform == nil ? Palette.ground : .white, in: .capsule)
         }
-        Text(title).font(.cardTitle).foregroundStyle(Palette.ink).lineLimit(4)
-        status(or: Text(Format.domain(item.url)))
+        Text(title).font(.cardTitle).foregroundStyle(ink).lineLimit(4)
+        status(or: Format.domain(item.url))
       }
       .padding(EdgeInsets(top: 11, leading: 13, bottom: 14, trailing: 13))
     }
-    .background(Palette.card)
-    .clipShape(.rect(cornerRadius: 22))
+    .saveCard(platform, cornerRadius: 22)
   }
 
   private var quoteArticle: some View {
     VStack(alignment: .leading, spacing: 6) {
       Text("“")
         .font(.display(40, .heavy))
-        .foregroundStyle(Palette.accent)
+        .foregroundStyle(platform == nil ? Palette.accent : .white)
         .frame(height: 22, alignment: .top)
         .accessibilityHidden(true)
-      Text(title).font(.display(17, .bold)).foregroundStyle(Palette.ink).lineLimit(5)
+      Text(title).font(.display(17, .bold)).foregroundStyle(ink).lineLimit(5)
       if let summary = item.summary, !item.status.isBusy {
-        Text(summary).font(.footnote).foregroundStyle(Palette.ink2).lineLimit(3)
+        Text(summary).font(.footnote).foregroundStyle(platform == nil ? Palette.ink2 : .white).lineLimit(3)
       }
-      status(or: Text(meta)).padding(.top, 2)
+      status(or: meta).padding(.top, 2)
     }
-    .padding(14)
+    .padding(textInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(Palette.card, in: .rect(cornerRadius: 22))
+    .saveCard(platform, cornerRadius: 22)
   }
 
   private var file: some View {
     VStack(alignment: .leading, spacing: 0) {
-      if item.thumbnailUrl != nil { thumbnail(height: 118, fallback: Swatch.sky.fill) }
+      if item.thumbnailUrl != nil {
+        ThumbnailFill(url: item.thumbnailUrl, fallback: Swatch.sky.fill).frame(height: 118)
+      }
       VStack(alignment: .leading, spacing: 8) {
         Image(systemName: Format.sourceKind(item.source).symbol)
           .font(.title3.weight(.semibold))
@@ -225,8 +228,11 @@ struct ItemCardView: View {
       Text(title).font(.cardTitle).foregroundStyle(Palette.ink).lineLimit(3)
       Text(Format.friendlyIngestError(item.error, url: item.url))
         .font(.footnote.weight(.medium)).foregroundStyle(Palette.failed).lineLimit(2)
-      Text(Format.isUploadedFile(item.url) ? "\(meta) · Share it again to retry" : meta)
-        .font(.caption).foregroundStyle(Palette.ink3).lineLimit(2)
+      HStack(spacing: 6) {
+        if platform != nil { BadgeOnNeutral(source: item.source, url: item.url) }
+        Text(Format.isUploadedFile(item.url) ? "\(meta) · Share it again to retry" : meta)
+          .font(.caption).foregroundStyle(Palette.ink3).lineLimit(2)
+      }
       if !Format.isUploadedFile(item.url) {
         Button("Retry", action: onRetry)
           .font(.footnote.weight(.semibold))
@@ -242,23 +248,15 @@ struct ItemCardView: View {
     .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.failed.opacity(0.25)) }
   }
 
-  private func thumbnail(height: CGFloat, fallback: Color) -> some View {
-    ThumbnailFill(url: item.thumbnailUrl, fallback: fallback).frame(height: height)
+  private func thumbnail(height: CGFloat) -> some View {
+    ThumbnailFill(url: item.thumbnailUrl, fallback: platform == nil ? Palette.sand : .clear).frame(height: height)
   }
 
-  private var footer: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      Text(title).font(.cardTitle).foregroundStyle(Palette.ink).lineLimit(4)
-      status(or: Text(meta))
-    }
-    .padding(EdgeInsets(top: 11, leading: 13, bottom: 14, trailing: 13))
-  }
-
-  @ViewBuilder private func status(or meta: Text) -> some View {
+  @ViewBuilder private func status(or site: String) -> some View {
     if item.status.isBusy {
       StatusBadge(status: item.status)
     } else {
-      meta.font(.caption).foregroundStyle(Palette.ink2).lineLimit(1)
+      SiteLine(platform: platform, text: site)
     }
   }
 }
@@ -280,14 +278,19 @@ struct ReminderTag: View {
 
 struct PlayBadge: View {
   let size: CGFloat
+  let platform: Platform?
+  let onPicture: Bool
 
   var body: some View {
+    let youtube = platform == .youtube && onPicture
     Image(systemName: "play.fill")
       .font(.system(size: size * 0.4))
-      .foregroundStyle(Palette.onPastel)
+      .foregroundStyle(youtube ? AnyShapeStyle(.white) : platform?.surface ?? AnyShapeStyle(Palette.onPastel))
       .offset(x: size * 0.04)
-      .frame(width: size, height: size)
-      .background(.white, in: .circle)
+      .frame(width: youtube ? size * 1.2 : size, height: youtube ? size * 0.84 : size)
+      .background(
+        youtube ? Platform.youtube.badge : AnyShapeStyle(.white),
+        in: .rect(cornerRadius: youtube ? size * 0.25 : size / 2))
       .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
       .accessibilityHidden(true)
   }

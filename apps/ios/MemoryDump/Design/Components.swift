@@ -13,21 +13,15 @@ struct SourceThumb: View {
 
   var body: some View {
     let shape = RoundedRectangle(cornerRadius: size >= 48 ? 12 : 8)
+    let platform = Platform(source: source, url: url)
     Group {
       if let thumbnailURL {
         CachedImage(url: thumbnailURL) { Palette.fill }
-      } else if source == "youtube" || source == "twitter" {
-        Image(systemName: Format.sourceKind(source).symbol)
-          .font(.system(size: size * 0.32, weight: .semibold))
-          .foregroundStyle(.white)
+      } else if let platform {
+        PlatformMark(platform: platform, size: size * 0.46)
+          .foregroundStyle(platform.badgeInk)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(source == "youtube" ? Palette.video : Palette.post)
-      } else if source == "instagram" {
-        Image(systemName: Format.sourceKind(source).symbol)
-          .font(.system(size: size * 0.34, weight: .semibold))
-          .foregroundStyle(Swatch.lilac.ink)
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .background(Swatch.lilac.fill)
+          .background(platform.badge)
       } else if let url, let letter = Format.domain(url).first, !Format.isUploadedFile(url) {
         Text(String(letter).uppercased())
           .font(.serif(size * 0.44, .medium))
@@ -44,6 +38,15 @@ struct SourceThumb: View {
     }
     .frame(width: size, height: size)
     .clipShape(shape)
+    .overlay { shape.strokeBorder(platform == nil ? .clear : Palette.postEdge) }
+    .overlay(alignment: .bottomTrailing) {
+      if thumbnailURL != nil, platform != nil {
+        BadgeOnNeutral(source: source, url: url, size: size * 0.4)
+          .padding(1.5)
+          .background(Palette.card, in: .rect(cornerRadius: size * 0.15))
+          .offset(x: 4, y: 4)
+      }
+    }
   }
 }
 
@@ -234,18 +237,17 @@ enum ImageCache {
 
 struct StatusBadge: View {
   let status: ItemStatus
-  var onDark = false
 
   var body: some View {
     HStack(spacing: 6) {
-      Circle().fill(onDark ? Swatch.butter.fill : Palette.processingDot).frame(width: 7, height: 7)
+      Circle().fill(Palette.processingDot).frame(width: 7, height: 7)
       Text(status == .pending ? "Saving…" : "Analyzing…")
         .font(.footnote.weight(.semibold))
-        .foregroundStyle(onDark ? Swatch.butter.fill : Palette.processing)
+        .foregroundStyle(Palette.processing)
     }
     .padding(.horizontal, 8)
     .padding(.vertical, 3)
-    .background(onDark ? Swatch.butter.fill.opacity(0.16) : Palette.processingSoft, in: .capsule)
+    .background(Palette.processingSoft, in: .capsule)
   }
 }
 
@@ -277,36 +279,54 @@ struct Chip: View {
   let label: String
   var count: Int?
   var dot: Color?
+  var source: String?
   var symbol: String?
   var swatch: Swatch?
   var selected = false
   let action: () -> Void
+  @ScaledMetric(relativeTo: .subheadline) private var badge: CGFloat = 20
 
   var body: some View {
+    let platform = source.flatMap { Platform(source: $0) }
+    let selectedInk = platform == nil ? Palette.onInk : .white
     Button(action: action) {
       HStack(spacing: 7) {
+        if let platform, selected {
+          BadgeOnColor(platform: platform, size: min(badge, 28))
+        } else if let source {
+          BadgeOnNeutral(source: source, size: min(badge, 28))
+        }
         if let dot {
           Circle().fill(dot).frame(width: 10, height: 10)
             .overlay { Circle().strokeBorder(Palette.ink.opacity(0.18)) }
         }
         if let symbol {
           Image(systemName: symbol).font(.footnote.weight(.semibold))
-            .foregroundStyle(selected ? Palette.onInk : swatch?.ink ?? Palette.accent)
+            .foregroundStyle(selected ? selectedInk : swatch?.ink ?? Palette.accent)
         }
         Text(label)
-        if let count { Text("\(count)").foregroundStyle(selected ? Palette.onInk.opacity(0.7) : swatch?.ink ?? Palette.ink3) }
+        if let count { Text("\(count)").foregroundStyle(selected ? selectedInk.opacity(0.7) : swatch?.ink ?? Palette.ink3) }
       }
       .font(.subheadline.weight(.semibold))
-      .foregroundStyle(selected ? Palette.onInk : swatch == nil ? Palette.ink : Palette.onPastel)
+      .foregroundStyle(selected ? selectedInk : swatch == nil ? Palette.ink : Palette.onPastel)
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
       .frame(minHeight: 40)
-      .background(selected ? Palette.ink : swatch?.fill ?? Palette.card, in: Self.wrappingCapsule)
-      .overlay { Self.wrappingCapsule.strokeBorder(selected || swatch != nil ? .clear : Palette.hairline) }
+      .background(fill(platform), in: Self.wrappingCapsule)
+      .overlay { Self.wrappingCapsule.strokeBorder(edge(platform)) }
       .contentShape(Self.wrappingCapsule)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func fill(_ platform: Platform?) -> AnyShapeStyle {
+    selected ? platform?.surface ?? AnyShapeStyle(Palette.ink) : AnyShapeStyle(swatch?.fill ?? Palette.card)
+  }
+
+  private func edge(_ platform: Platform?) -> Color {
+    if selected { return platform == nil ? .clear : Palette.postEdge }
+    return swatch == nil ? Palette.hairline : .clear
   }
 
   private static let wrappingCapsule = RoundedRectangle(cornerRadius: 20)

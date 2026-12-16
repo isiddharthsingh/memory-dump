@@ -321,8 +321,11 @@ private struct ReminderRow: View {
           Text(item.title ?? Format.domain(item.url))
             .font(.subheadline.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
           if let at = item.remindAt {
-            Text(at > .now ? ReminderChoice.describe(at) : "Reminded \(Format.relativeTime(at))")
-              .font(.footnote).foregroundStyle(Palette.ink2)
+            HStack(spacing: 6) {
+              BadgeOnNeutral(source: item.source, url: item.url)
+              Text(at > .now ? ReminderChoice.describe(at) : "Reminded \(Format.relativeTime(at))")
+                .font(.footnote).foregroundStyle(Palette.ink2)
+            }
           }
         }
         Spacer(minLength: 0)
@@ -340,27 +343,28 @@ private struct TryOneCard: View {
   let open: () -> Void
 
   var body: some View {
+    let platform = item.platform
     Button(action: open) {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 4) {
           Text(item.title ?? Format.domain(item.url))
-            .font(.cardTitle).foregroundStyle(Palette.ink).lineLimit(2)
+            .font(.cardTitle).foregroundStyle(platform == nil ? Palette.ink : .white).lineLimit(2)
             .multilineTextAlignment(.leading)
           Text(TryOne.shared.isTodaysPick(item.id) ? "Today’s how-to" : "A how-to you haven’t done yet")
-            .font(.footnote).foregroundStyle(Palette.ink2)
-          Text(Format.domain(item.url)).font(.footnote).foregroundStyle(Palette.ink3).lineLimit(1)
+            .font(.footnote).foregroundStyle(platform == nil ? Palette.ink2 : .white)
+          SiteLine(platform: platform, text: Format.domain(item.url), font: .footnote)
         }
         Spacer(minLength: 0)
         Text("Start")
           .fixedSize()
           .font(.subheadline.weight(.bold))
-          .foregroundStyle(Palette.onInk)
+          .foregroundStyle(platform == nil ? Palette.onInk : Palette.onPastel)
           .padding(.horizontal, 16)
           .frame(minHeight: 36)
-          .background(Palette.ink, in: .capsule)
+          .background(platform == nil ? Palette.ink : .white, in: .capsule)
       }
       .padding(16)
-      .background(Palette.card, in: .rect(cornerRadius: 20))
+      .saveCard(platform, cornerRadius: 20)
     }
     .buttonStyle(PressableCardStyle())
   }

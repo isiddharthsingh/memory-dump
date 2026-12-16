@@ -424,9 +424,7 @@ private struct AskTurnView: View {
     let host = c.url.map(Format.domain) ?? ""
     let where_ = isWiki ? "Wiki" : host.isEmpty ? "Saved item" : host
     let title = isWiki ? Format.topicTitle(c.title ?? c.slug ?? "") : c.title ?? where_
-    let kind = Format.source(ofURL: c.url)
-    let isVideo = kind == "youtube"
-    let isPost = kind == "twitter"
+    let platform = Platform(source: "web", url: c.url)
     let swatch = Swatch.topic(c.slug ?? "")
     return Button {
       router.push(isWiki ? .wiki(c.slug ?? "") : .item(c.id))
@@ -446,31 +444,35 @@ private struct AskTurnView: View {
           .background(swatch.fill)
         } else {
           VStack(alignment: .leading, spacing: 0) {
-            (isVideo ? Palette.video : isPost ? Palette.post : Palette.sand)
-              .frame(height: 40)
-              .overlay {
-                if isVideo || isPost {
-                  Image(systemName: isVideo ? "play.fill" : "xmark").font(.caption.bold()).foregroundStyle(.white)
-                }
+            Group {
+              if let platform {
+                BadgeOnColor(platform: platform, size: 24)
+              } else {
+                Palette.sand
               }
-            Text(title).font(.caption.weight(.bold)).foregroundStyle(Palette.ink).lineLimit(3)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            Text(title).font(.caption.weight(.bold)).foregroundStyle(platform == nil ? Palette.ink : .white).lineLimit(3)
               .multilineTextAlignment(.leading)
               .padding(.horizontal, 10).padding(.top, 8)
             Spacer(minLength: 0)
-            Text(where_).font(.caption2).foregroundStyle(Palette.ink2).lineLimit(1)
+            Text(where_).font(.caption2).foregroundStyle(platform == nil ? Palette.ink2 : .white).lineLimit(1)
               .padding(.horizontal, 10).padding(.bottom, 8)
           }
-          .background(Palette.card)
+          .background(platform?.surface ?? AnyShapeStyle(Palette.card))
         }
       }
       .frame(width: 124, height: 124, alignment: .topLeading)
       .clipShape(.rect(cornerRadius: 18))
+      .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(platform == nil ? .clear : Palette.postEdge) }
       .shadow(color: Palette.shadow(0.10), radius: 8, y: 4)
       .overlay(alignment: .topLeading) {
         Text("\(source.n)")
           .font(.caption.weight(.heavy)).foregroundStyle(Palette.onInk)
           .frame(width: 22, height: 22)
           .background(Palette.ink, in: .circle)
+          .overlay { Circle().strokeBorder(Palette.ground, lineWidth: 1.5).padding(-1.5) }
           .offset(x: -6, y: -6)
       }
       .rotationEffect(.degrees(Self.tilts[(source.n - 1) % Self.tilts.count]))

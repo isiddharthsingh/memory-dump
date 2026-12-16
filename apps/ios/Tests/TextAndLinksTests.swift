@@ -297,14 +297,6 @@ import Testing
     #expect(long.sizeThatFits(in: row).height > short.sizeThatFits(in: row).height)
   }
 
-  @Test func sourceComesFromTheHost() {
-    #expect(Format.source(ofURL: "https://www.youtube.com/watch?v=1") == "youtube")
-    #expect(Format.source(ofURL: "https://youtu.be/1") == "youtube")
-    #expect(Format.source(ofURL: "https://x.com/a/status/1") == "twitter")
-    #expect(Format.source(ofURL: "https://notyoutube.com/x") == "web")
-    #expect(Format.source(ofURL: nil) == "web")
-  }
-
   @Test func cardStyleFollowsTheSource() {
     #expect(ItemCardView.style(source: "image", url: "file://1/a.png", hasImage: true) == .file)
     #expect(ItemCardView.style(source: "webpage", url: "file://1/a.pdf", hasImage: false) == .file)

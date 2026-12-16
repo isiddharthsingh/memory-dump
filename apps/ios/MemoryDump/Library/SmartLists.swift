@@ -154,7 +154,7 @@ struct SmartListEditor: View {
         Section("From") {
           FlowLayout(spacing: 8) {
             ForEach(ListWording.sources, id: \.key) { s in
-              Chip(label: s.label, dot: Palette.sourceDot(s.key), selected: rules.sources.contains(s.key)) {
+              Chip(label: s.label, source: s.key, selected: rules.sources.contains(s.key)) {
                 toggle(s.key, in: \.sources)
               }
             }
@@ -191,7 +191,7 @@ struct SmartListEditor: View {
               .font(.display(17, .heavy, relativeTo: .headline))
             ForEach(preview.items) { item in
               HStack(spacing: 10) {
-                Circle().fill(Palette.sourceDot(item.source)).frame(width: 8, height: 8)
+                BadgeOnNeutral(source: item.source, url: item.url)
                 Text(item.title ?? Format.domain(item.url)).lineLimit(1)
               }
               .font(.subheadline)
