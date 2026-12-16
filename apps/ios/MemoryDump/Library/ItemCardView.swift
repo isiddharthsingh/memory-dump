@@ -161,10 +161,10 @@ struct ItemCardView: View {
         if let tag = item.tags?.first {
           Text(Format.humanizeTag(tag))
             .font(.caption2.weight(.bold))
-            .foregroundStyle(Palette.ink)
+            .foregroundStyle(platform == nil ? Palette.ink : Palette.onPastel)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(Palette.ground, in: .capsule)
+            .background(platform == nil ? Palette.ground : .white, in: .capsule)
         }
         Text(title).font(.cardTitle).foregroundStyle(ink).lineLimit(4)
         status(or: Format.domain(item.url))
