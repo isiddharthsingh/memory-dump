@@ -288,9 +288,13 @@ struct Chip: View {
   @ScaledMetric(relativeTo: .subheadline) private var badge: CGFloat = 20
 
   var body: some View {
+    let platform = source.flatMap { Platform(source: $0) }
+    let selectedInk = platform == nil ? Palette.onInk : .white
     Button(action: action) {
       HStack(spacing: 7) {
-        if let source {
+        if let platform, selected {
+          BadgeOnColor(platform: platform, size: min(badge, 28))
+        } else if let source {
           BadgeOnNeutral(source: source, size: min(badge, 28))
         }
         if let dot {
@@ -299,22 +303,31 @@ struct Chip: View {
         }
         if let symbol {
           Image(systemName: symbol).font(.footnote.weight(.semibold))
-            .foregroundStyle(selected ? Palette.onInk : swatch?.ink ?? Palette.accent)
+            .foregroundStyle(selected ? selectedInk : swatch?.ink ?? Palette.accent)
         }
         Text(label)
-        if let count { Text("\(count)").foregroundStyle(selected ? Palette.onInk.opacity(0.7) : swatch?.ink ?? Palette.ink3) }
+        if let count { Text("\(count)").foregroundStyle(selected ? selectedInk.opacity(0.7) : swatch?.ink ?? Palette.ink3) }
       }
       .font(.subheadline.weight(.semibold))
-      .foregroundStyle(selected ? Palette.onInk : swatch == nil ? Palette.ink : Palette.onPastel)
+      .foregroundStyle(selected ? selectedInk : swatch == nil ? Palette.ink : Palette.onPastel)
       .padding(.horizontal, 14)
       .padding(.vertical, 8)
       .frame(minHeight: 40)
-      .background(selected ? Palette.ink : swatch?.fill ?? Palette.card, in: Self.wrappingCapsule)
-      .overlay { Self.wrappingCapsule.strokeBorder(selected || swatch != nil ? .clear : Palette.hairline) }
+      .background(fill(platform), in: Self.wrappingCapsule)
+      .overlay { Self.wrappingCapsule.strokeBorder(edge(platform)) }
       .contentShape(Self.wrappingCapsule)
     }
     .buttonStyle(.plain)
     .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+
+  private func fill(_ platform: Platform?) -> AnyShapeStyle {
+    selected ? platform?.surface ?? AnyShapeStyle(Palette.ink) : AnyShapeStyle(swatch?.fill ?? Palette.card)
+  }
+
+  private func edge(_ platform: Platform?) -> Color {
+    if selected { return platform == nil ? .clear : Palette.postEdge }
+    return swatch == nil ? Palette.hairline : .clear
   }
 
   private static let wrappingCapsule = RoundedRectangle(cornerRadius: 20)
