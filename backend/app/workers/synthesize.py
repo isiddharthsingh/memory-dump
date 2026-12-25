@@ -216,9 +216,11 @@ async def _draft_pages(
 
     async def ahead() -> None:
         await asyncio.sleep(HEAD_START_S)
+        if not todo or not first_try:
+            return
         if 0 < get_settings().anthropic_max_concurrency < AHEAD_MIN_CALLS:
             return
-        if not first_try or await routing.on_any_own_key():
+        if await routing.on_any_own_key():
             return
         while todo and only_job():
             each = todo.pop(0)
@@ -239,7 +241,9 @@ async def _draft_pages(
                 await second
     finally:
         second.cancel()
-        await asyncio.gather(second, return_exceptions=True)
+        (ended,) = await asyncio.gather(second, return_exceptions=True)
+        if isinstance(ended, Exception):
+            log.warning("synthesize: no page was drafted ahead: %r", ended)
     return drafts
 
 

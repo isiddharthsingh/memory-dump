@@ -453,13 +453,16 @@ def test_a_page_that_fails_ahead_of_its_turn_is_drafted_in_its_turn(
     assert _pages(client, auth, slugs) == [(f"Old. New [item:{item_id}].", 2)] * 2
 
 
-def test_a_save_tried_again_has_one_page_drafted_at_a_time(
+@pytest.mark.parametrize(("job_try", "head_start_s"), [(2, 0), (1, 60)])
+def test_a_save_tried_again_or_in_its_head_start_has_one_page_drafted_at_a_time(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     db: Any,
     embed: None,
     no_head_start: None,
     monkeypatch: pytest.MonkeyPatch,
+    job_try: int,
+    head_start_s: int,
 ) -> None:
     _, user_id = account
     item_id = _wiki_save(db, user_id, ["rust", "async", "tokio"])
@@ -473,11 +476,45 @@ def test_a_save_tried_again_has_one_page_drafted_at_a_time(
         running -= 1
         return _patched(kwargs)
 
+    monkeypatch.setattr(synthesize_worker, "HEAD_START_S", head_start_s)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
-    outcome = client.portal.call(synthesize_topics, {"job_try": 2}, str(item_id))
+    outcome = client.portal.call(synthesize_topics, {"job_try": job_try}, str(item_id))
     assert outcome == "ok:rust,async,tokio"
     assert most == 1
+
+
+@pytest.mark.parametrize("slugs", [["rust"], ["rust", "async"]])
+def test_keys_are_looked_up_only_for_a_second_page_and_a_failed_lookup_is_logged(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    no_head_start: None,
+    monkeypatch: pytest.MonkeyPatch,
+    slugs: list[str],
+) -> None:
+    _, user_id = account
+    item_id = _wiki_save(db, user_id, slugs)
+    logged: list[str] = []
+
+    async def on_any_own_key() -> bool:
+        raise RuntimeError("no connection")
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        await asyncio.sleep(0.1)
+        return _patched(kwargs)
+
+    monkeypatch.setattr(synthesize_worker.routing, "on_any_own_key", on_any_own_key)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+    monkeypatch.setattr(
+        synthesize_worker.log, "warning", lambda message, *args: logged.append(message % args)
+    )
+
+    outcome = client.portal.call(synthesize_topics, {}, str(item_id))
+    assert outcome == f"ok:{','.join(slugs)}"
+    failed = "synthesize: no page was drafted ahead: RuntimeError('no connection')"
+    assert logged == ([failed] if len(slugs) > 1 else [])
 
 
 @pytest.mark.parametrize("error", [ProviderUnavailable("anthropic", 1), Refused("cyber")])
