@@ -86,14 +86,31 @@ final class Reminders {
   private func fetchAndSchedule() async {
     guard SessionStore.shared.current() != nil else { return }
     let started = generation
-    guard
-      let all = try? await APIClient.everyPage(limit: 200, { before in
-        try await APIClient.shared.listItems(limit: 200, before: before, reminder: true)
-      })
-    else { return }
-    guard started == generation else { return }
+    let answered = await load(
+      { api in
+        try await APIClient.everyPage(limit: 200) { before in
+          try await api.listItems(limit: 200, before: before, reminder: true)
+        }
+      }, savedTime: { try? await APIClient.saved.item($0).remindAt })
+    if answered { await schedule(started) }
+  }
+
+  /// The phone's list can be older than its copy of a save, which every change made here updates,
+  /// so until the server answers only the reminders the two agree on show.
+  func load(
+    _ read: (APIClient) async throws -> [ItemSummary], savedTime: (UUID) async -> Date?
+  ) async -> Bool {
+    let started = generation
+    if items.isEmpty, let saved = try? await read(.saved) {
+      var agreed: [ItemSummary] = []
+      for item in saved {
+        if Self.isCurrent(item.remindAt, await savedTime(item.id)) { agreed.append(item) }
+      }
+      if started == generation { items = agreed }
+    }
+    guard let all = try? await read(.shared), started == generation else { return false }
     items = all.sorted { ($0.remindAt ?? .distantFuture) < ($1.remindAt ?? .distantFuture) }
-    await schedule(started)
+    return true
   }
 
   nonisolated static func isCurrent(_ scheduled: Date?, _ now: Date?) -> Bool {
