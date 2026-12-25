@@ -225,11 +225,13 @@ async def _draft_pages(
             try:
                 drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
             except Exception as exc:
+                log.warning("synthesize: page %s failed: %r", slug, exc)
                 failed.append(exc)
 
     await asyncio.gather(*(one(*each) for each in todo))
     if failed:
-        raise failed[0]
+        # Trying again can't help a refused page, however busy the other one was.
+        raise next((exc for exc in failed if not is_transient(exc)), failed[0])
     return drafts
 
 
