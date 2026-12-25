@@ -6,19 +6,22 @@ enum OfflineSync {
     var wiki: [String: Int] = [:]
     var chats: [UUID: Date] = [:]
     var itemsUntil: String?
+    /// True once the library's file came from the server's list, not from the saves on the phone. Missing
+    /// from a manifest older than that file.
+    var libraryIsWhole: Bool?
   }
 
   private static let manifestKey = "offline-sync"
-  private static var isRunning = false
+  private static var syncing: UUID?
 
   /// True when it reached the server and walked everything; false when it was
   /// offline, failed partway or another run was already going.
   @discardableResult
   static func run(using api: APIClient = .shared) async -> Bool {
-    guard !isRunning, let user = SessionStore.shared.current()?.user.id else { return false }
-    isRunning = true
-    defer { isRunning = false }
-    let saves = SavedResponses.shared
+    guard syncing == nil, let user = api.store.current()?.user.id else { return false }
+    syncing = user
+    defer { syncing = nil }
+    let saves = api.saves
     var manifest =
       saves.read(manifestKey, user: user).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
       ?? Manifest()
@@ -26,30 +29,57 @@ enum OfflineSync {
     do {
       let changes = try await live(api) { try await api.itemChanges(since: manifest.itemsUntil) }
       var missed = false
-      func save(_ id: UUID) async throws {
-        manifest.items[id] = try await fetch(api) { try await api.item(id).status }
-        if manifest.items[id] == nil { missed = true }
-      }
-      func forget(_ id: UUID) {
+      func forget(_ id: UUID) async {
         saves.remove("/items/\(id.lower)", user: user)
         saves.remove("/items/\(id.lower)/related", user: user)
         manifest.items[id] = nil
+        await AppModel.forgetDeleted(id)
       }
-      if changes.full {
-        let items = try await walkLibrary(api)
-        let ids = Set(items.map(\.id))
-        for id in manifest.items.keys where !ids.contains(id) {
-          forget(id)
-          await AppModel.forgetDeleted(id)
+      let hasLibrary = manifest.libraryIsWhole == true && saves.hasLibrary(user: user)
+      if changes.full || !changes.changed.isEmpty || !changes.deleted.isEmpty || !hasLibrary {
+        var library = await saves.library(user: user)
+        let isWhole = hasLibrary && library != nil && !changes.full
+        func keep(_ rows: [ItemSummary]) async throws {
+          guard rows != library else { return }
+          guard let data = await SavedResponses.encoded(rows), api.store.current()?.user.id == user,
+            saves.write(data, SavedResponses.libraryKey, user: user)
+          else { throw CocoaError(.fileWriteUnknown) }
+          library = rows
         }
-        for item in items where manifest.items[item.id] != item.status { try await save(item.id) }
-      } else {
-        for id in changes.deleted {
-          forget(id)
-          await AppModel.forgetDeleted(id)
+        if library == nil, manifest.itemsUntil != nil,
+          let rows = await saves.libraryFromItems(Array(manifest.items.keys), user: user)
+        {
+          try await keep(rows)
         }
-        for id in changes.changed where !changes.deleted.contains(id) { try await save(id) }
-        if !changes.changed.isEmpty || !changes.deleted.isEmpty { _ = try await walkLibrary(api) }
+        // Before the library's file: the Library opens on this page and reads on from that file, so an older
+        // page over a newer file would hide the saves between them.
+        _ = try await live(api) { try await api.listItems(limit: LibraryModel.pageSize) }
+        let deleted = Set(changes.deleted)
+        if let rows = library { try await keep(rows.filter { !deleted.contains($0.id) }) }
+        for id in deleted { await forget(id) }
+
+        if !isWhole {
+          let rows = try await walkLibrary(api)
+          try await keep(rows)
+          if manifest.libraryIsWhole != true {
+            await saves.removeLibraryPages(after: rows.map(\.id) + changes.deleted, user: user)
+          }
+          manifest.libraryIsWhole = true
+        }
+        let rows = library ?? []
+        var stale = changes.changed.filter { !deleted.contains($0) }
+        if changes.full {
+          let ids = Set(rows.map(\.id))
+          for id in manifest.items.keys where !ids.contains(id) { await forget(id) }
+          stale = rows.filter { manifest.items[$0.id] != $0.status }.map(\.id)
+        }
+        var fresh: [ItemSummary] = []
+        for id in stale {
+          let row = try await fetch(api) { try await api.itemRow(id) }
+          manifest.items[id] = row?.status
+          if let row { fresh.append(row) } else { missed = true }
+        }
+        try await keep(rows.replacing(with: fresh))
       }
 
       let pages = try await live(api) { try await api.wiki(limit: APIClient.wikiLimit) }
@@ -84,7 +114,7 @@ enum OfflineSync {
       synced = true
     } catch {
     }
-    guard SessionStore.shared.current()?.user.id == user,
+    guard api.store.current()?.user.id == user,
       let data = try? JSONEncoder().encode(manifest)
     else { return false }
     saves.write(data, manifestKey, user: user)
@@ -92,14 +122,15 @@ enum OfflineSync {
   }
 
   private static func walkLibrary(_ api: APIClient) async throws -> [ItemSummary] {
-    try await APIClient.everyPage(limit: LibraryModel.pageSize) { before in
-      try await live(api) { try await api.listItems(limit: LibraryModel.pageSize, before: before) }
+    try await APIClient.everyPage(limit: LibraryModel.maxPage) { before in
+      try await live(api) { try await api.listItems(limit: LibraryModel.maxPage, before: before, saves: false) }
     }
   }
 
   private static func live<T>(_ api: APIClient, _ work: () async throws -> T) async throws -> T {
     let value = try await work()
     if api.isOffline { throw URLError(.cannotConnectToHost) }
+    guard api.store.current()?.user.id == syncing else { throw APIError.signedOut }
     return value
   }
 

@@ -42,7 +42,7 @@ final class LibraryModel {
   }
 
   static let pageSize = 25
-  private static let maxPage = 200
+  static let maxPage = 200
   private static let poolSize = 200
   private static let maxTopics = 30
   private static let sourceOrder = ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"]

@@ -152,6 +152,11 @@ final class APIClient {
     try await send("/items/\(id.lower)")
   }
 
+  /// Saves the whole answer but reads only its row, so details this build can't decode don't fail it.
+  func itemRow(_ id: UUID) async throws -> ItemSummary {
+    try await send("/items/\(id.lower)")
+  }
+
   func retryItem(_ id: UUID) async throws -> ItemDetail {
     try await send("/items/\(id.lower)/retry", method: "POST", saveAs: "/items/\(id.lower)")
   }
