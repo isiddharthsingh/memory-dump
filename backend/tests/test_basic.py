@@ -70,10 +70,13 @@ def test_the_storage_client_is_built_at_startup_off_the_event_loop(
 
 
 @pytest.mark.usefixtures("unreachable_s3")
-def test_the_api_starts_without_working_storage_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_api_starts_without_working_storage_settings(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(get_settings(), "s3_endpoint_url", "not a url")
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
+    assert "no storage client" in caplog.text
 
 
 def test_large_responses_are_compressed() -> None:
