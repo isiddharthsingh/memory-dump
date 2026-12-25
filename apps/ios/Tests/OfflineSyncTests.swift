@@ -611,6 +611,76 @@ extension OfflineSyncTests {
     #expect(model.items == Array(server.library().prefix(model.items.count)))
   }
 
+  @Test(arguments: [false, true])
+  func theNextRowsStillComeWhenANewSavePushesOffTheRowTheyFollow(serverGoesAway: Bool) async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .seconds(60))
+    await model.reload()
+    server.silent = true
+    let more = Task { await model.loadMore() }
+    try await until { !server.waiting.isEmpty }
+    let held = server.waiting
+    server.waiting = []
+    server.silent = false
+    server.save(at: server.newest + 60)
+    await model.reload()
+    #expect(model.items == Array(server.library().prefix(25)))
+    server.off = serverGoesAway
+    held.forEach { $0() }
+    await more.value
+    #expect(model.items == Array(server.library().prefix(50)))
+  }
+
+  @Test func aFilterThatEndsAtTheSameRowAsksForItsOwnNextRows() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .seconds(60))
+    await model.reload()
+    server.silent = true
+    let before = Task { await model.loadMore() }
+    try await until { !server.waiting.isEmpty }
+    let opening = Task { await model.setFilter(.source("web")) }
+    try await until { model.filter == .source("web") && model.loaded }
+    #expect(!model.isLoadingMore)
+    let more = Task { await model.loadMore() }
+    try await until { model.isLoadingMore }
+    server.silent = false
+    for task in [before, opening, more] { await task.value }
+    #expect(model.items == Array(server.library().prefix(50)))
+  }
+
+  @Test func aFilterOpenedWhileThePhonesRowsAreReadIsNotAskedForTheRowsOfTheOneBefore() async throws {
+    let (server, phone) = try await mixed(saves: 240)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    server.silent = true
+    let first = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    let last = try #require(model.items.last)
+    let second = Task.immediate { await model.loadMore() }
+    let opening = Task.immediate { await model.setFilter(.source("youtube")) }
+    try await until { model.loaded }
+    server.silent = false
+    for task in [first, second, opening] { await task.value }
+    #expect(!server.asked.contains { $0.contains("before=\(last.id.lower)") })
+    #expect(model.items == Array(server.library().filter { $0.source == "youtube" }.prefix(25)))
+  }
+
+  @Test func aListWithNewRulesDoesNotTakeTheNextRowsOfTheOldOnes() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(filter: .list(UUID()), api: phone.api, patience: .zero)
+    await model.reload()
+    server.silent = true
+    let before = Task { await model.loadMore() }
+    try await until { !server.waiting.isEmpty }
+    let held = server.waiting
+    server.waiting = []
+    server.silent = false
+    await model.restart()
+    held.forEach { $0() }
+    await before.value
+    #expect(model.items == Array(server.library().prefix(25)))
+  }
+
   @Test func rowsPastTheFirstPageStayOnScreenWhenTheServerGoesAway() async throws {
     let (server, phone) = try await synced(saves: 60)
     let earlier = LibraryModel(api: phone.api)

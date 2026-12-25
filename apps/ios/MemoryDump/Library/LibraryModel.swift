@@ -66,7 +66,8 @@ final class LibraryModel {
   private(set) var loaded = false {
     didSet { if loaded { Self.markShown() } }
   }
-  private var loadingAfter: UUID?
+  /// The row whose next rows are on their way, and the call that brings them.
+  private var loading: (after: UUID, by: UUID)?
   /// The request for this list's next rows that the server hasn't answered.
   private var asking: UUID?
   private(set) var error: Error?
@@ -84,6 +85,7 @@ final class LibraryModel {
   private(set) var lists: [SmartList] = []
 
   private let api: APIClient
+  private let saved: APIClient
   private let patience: Duration
   private var loadedExtras = false
 
@@ -95,12 +97,13 @@ final class LibraryModel {
     self.tags = tags
     self.pool = pool
     self.api = api
+    saved = APIClient(savedOnly: true, saves: api.saves, store: api.store)
     self.patience = patience
   }
 
   var searchActive: Bool { searchQuery.count >= 2 }
 
-  var isLoadingMore: Bool { loadingAfter != nil && loadingAfter == items.last?.id }
+  var isLoadingMore: Bool { loading != nil && loading?.after == items.last?.id }
 
   var sections: [DateSection] {
     Self.grouped(items, by: \.createdAt).map { DateSection(title: $0.title, items: $0.values) }
@@ -117,7 +120,7 @@ final class LibraryModel {
   }
 
   var subtitle: String? {
-    if APIClient.shared.isOffline { return Format.offline }
+    if api.isOffline { return Format.offline }
     guard filter == .all, !items.isEmpty else { return nil }
     let failed = items.filter { $0.status == .failed }.count
     var s = "\(Self.savedCount(loaded: items.count, hasMore: hasMore, total: total)) saved"
@@ -142,9 +145,9 @@ final class LibraryModel {
     if !loadedExtras {
       loadedExtras = true
       await showSaved(Self.pageSize)
-      tags = (try? await APIClient.saved.tags()) ?? []
-      pool = (try? await APIClient.saved.listItems(limit: Self.poolSize, status: .ready)) ?? []
-      lists = (try? await APIClient.saved.lists()) ?? []
+      tags = (try? await saved.tags()) ?? []
+      pool = (try? await saved.listItems(limit: Self.poolSize, status: .ready)) ?? []
+      lists = (try? await saved.lists()) ?? []
       await refreshAll()
     } else {
       async let r: Void = reload()
@@ -209,6 +212,7 @@ final class LibraryModel {
     Haptics.selection()
     filter = filter == f ? .all : f
     items = []
+    loading = nil
     asking = nil
     loaded = false
     await reload()
@@ -216,6 +220,7 @@ final class LibraryModel {
 
   func restart() async {
     items = []
+    loading = nil
     asking = nil
     hasMore = false
     loaded = false
@@ -252,7 +257,7 @@ final class LibraryModel {
 
   private func showSaved(_ count: Int) async {
     let requested = filter
-    guard !loaded, let page = try? await firstPage(limit: count, from: .saved), requested == filter else { return }
+    guard !loaded, let page = try? await firstPage(limit: count, from: saved), requested == filter else { return }
     items = Self.dedupe(page.items)
     hasMore = page.items.count == count
     if requested == .all, let n = page.count { total = n }
@@ -277,46 +282,58 @@ final class LibraryModel {
   /// A server that takes longer than `patience` still gets to answer, in place of the phone's own rows.
   func loadMore() async {
     guard hasMore, !isLoadingMore, let last = items.last else { return }
-    loadingAfter = last.id
-    defer { if loadingAfter == last.id { loadingAfter = nil } }
-    if asking != nil, await addFromLibrary(after: last), asking != nil { return }
     let request = UUID()
+    loading = (last.id, request)
+    defer { if loading?.by == request { loading = nil } }
+    if asking != nil, await addFromLibrary(after: last), asking != nil { return }
+    // Another list may have been opened while the phone's rows were read.
+    guard loading?.by == request else { return }
     asking = request
     defer { if asking == request { asking = nil } }
     let filling = Task {
       if !api.isOffline { try await Task.sleep(for: patience) }
-      _ = await addFromLibrary(after: last)
+      if asking == request { _ = await addFromLibrary(after: last) }
     }
     defer { filling.cancel() }
     do {
-      try await ask(after: last)
+      try await ask(after: last, as: request)
     } catch where error.isUnknownCursor {
       await reload()
     } catch {
-      _ = await addFromLibrary(after: last)
+      if asking == request { _ = await addFromLibrary(after: last) }
     }
   }
 
-  private func addFromLibrary(after last: ItemSummary) async -> Bool {
+  private func addFromLibrary(after row: ItemSummary) async -> Bool {
     let requested = filter
+    let last = place(of: row) ?? row
     guard let rows = await libraryRows(after: last, limit: Self.pageSize) else { return false }
     if !Task.isCancelled, requested == filter, items.last?.id == last.id { put(rows, after: last) }
     return true
   }
 
   /// Goes on for as long as the rows below are the phone's.
-  private func ask(after first: ItemSummary) async throws {
+  private func ask(after first: ItemSummary, as request: UUID) async throws {
     let requested = filter
     var last = first
     while true {
       let page = try await fetch(limit: Self.pageSize, after: last)
       // Without the server this is an older copy.
       if api.isOffline, await addFromLibrary(after: last) { return }
-      guard requested == filter, items.contains(where: { $0.id == last.id }) else { return }
+      guard requested == filter, asking == request, let place = place(of: last) else { return }
+      guard place.id == last.id else {
+        last = place
+        continue
+      }
       put(page, after: last)
       guard page.count == Self.pageSize, let end = page.last, end.id != items.last?.id else { return }
       last = end
     }
+  }
+
+  /// The row itself, or the one above its place once it's deleted or new saves have pushed it off the list.
+  private func place(of row: ItemSummary) -> ItemSummary? {
+    items.last { !row.isListedBefore($0) }
   }
 
   /// The page takes the place of every row between `last` and its own end.
