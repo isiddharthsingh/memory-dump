@@ -205,7 +205,7 @@ def _linkable_slugs(
 async def _draft_pages(
     snap: _Snapshot, todo: list[_ToDraft], related: list[str]
 ) -> dict[str, _Draft]:
-    gate = asyncio.Semaphore(PAGES_AT_ONCE)
+    gate = asyncio.Semaphore(1 if await routing.on_own_key() else PAGES_AT_ONCE)
     drafts: dict[str, _Draft] = {}
     failed: list[Exception] = []
 

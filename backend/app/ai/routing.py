@@ -133,6 +133,11 @@ async def _caller() -> Account | None:
     return acct
 
 
+async def on_own_key() -> bool:
+    acct = await _caller()
+    return acct is not None and (acct.on_own_key or acct.on_own_voyage)
+
+
 def _check_free(acct: Account) -> None:
     limit = free_limit()
     if limit is not None and not acct.is_admin and acct.platform_spent >= limit:
