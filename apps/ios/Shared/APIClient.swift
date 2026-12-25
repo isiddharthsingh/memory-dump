@@ -472,8 +472,9 @@ final class APIClient {
     }
   }
 
+  /// Not a new list or a wiki correction: sent again, there would be two.
   static func checksServer(method: String, path: String) -> Bool {
-    method != "GET"
+    method != "GET" && !(method == "POST" && path == "/lists")
       && ["/items/", "/lists", "/lines/", "/search"].contains(where: path.hasPrefix)
   }
 
@@ -500,27 +501,32 @@ final class APIClient {
   private static let unanswered: Set<URLError.Code> = [
     .timedOut, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .networkConnectionLost,
   ]
-  private static let checkTimeout: TimeInterval = 4
+  /// Long enough for a phone that is just rejoining its network to find the server.
+  private static let checkTimeout: TimeInterval = 9
   /// Its own connection, which pictures and slow answers can't hold up.
   @ObservationIgnored private lazy var checks = URLSession(configuration: http.configuration)
 
-  @ObservationIgnored private var answers = 0
+  @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
   @ObservationIgnored private var waiting = 0
   @ObservationIgnored private var changesWaiting = 0
   @ObservationIgnored private var changeUnanswered = false
 
-  /// Looks only once a read or an earlier change got no answer. An answer to anything since the change was
-  /// sent means the link is slow, not dead. So can a read still waiting, such as a picture: iOS ends one
-  /// after 10 s of silence. Another change can't: iOS gives it a minute.
+  /// Looks only once a read or an earlier change got no answer, and only when the server has been silent for
+  /// a minute: on a link still full of pictures nobody waits for any more, it was silent for 39 s.
+  /// A read still waiting can mean a slow link too: iOS ends one after 10 s of silence. Another change
+  /// can't: iOS gives it a minute.
   private func isServerGone() async -> Bool {
     guard let check = try? request("/healthz", token: nil, timeout: Self.checkTimeout) else { return false }
-    let before = answers
-    while (try? await Task.sleep(for: .seconds(1))) != nil, answers == before {
-      guard isOffline || changeUnanswered else { continue }
+    while (try? await Task.sleep(for: .seconds(1))) != nil {
+      guard isOffline || changeUnanswered, isSilent else { continue }
       if (try? await checks.data(for: check)) != nil { return false }
-      if waiting == changesWaiting, answers == before, !Task.isCancelled { return true }
+      if waiting == changesWaiting, isSilent, !Task.isCancelled { return true }
     }
     return false
+  }
+
+  private var isSilent: Bool {
+    lastAnswer.map { $0.duration(to: .now) > .seconds(60) } ?? true
   }
 
   static func everyPage<T: Identifiable>(
@@ -585,7 +591,7 @@ final class APIClient {
       (result, resp) = try await perform(make(session.accessToken))
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-    answers += 1
+    lastAnswer = .now
     changeUnanswered = false
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {

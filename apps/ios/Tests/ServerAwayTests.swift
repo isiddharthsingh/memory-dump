@@ -19,7 +19,6 @@ import Testing
       ("Delete", { try await phone.api.deleteItem(Self.id) }),
       ("Note", { _ = try await phone.api.updateNote(Self.id, note: "Read this again") }),
       ("Reminder", { _ = try await phone.api.setReminder(Self.id, at: .now) }),
-      ("New list", { _ = try await phone.api.createList(name: "Later", rules: ListRules()) }),
       ("Search", { _ = try await phone.api.search("later") }),
     ]
     await phone.learnsItIsOffline()
@@ -35,10 +34,28 @@ import Testing
   }
 
   @Test func aServerThatAnswersAnythingGetsTheWholeWait() async throws {
-    let phone = Phone { path in path == "/healthz" ? .now(status: 503) : .after(.seconds(2)) }
+    let broken = Phone { path in path == "/healthz" ? .now(status: 503) : .after(.seconds(2)) }
+    let foundLate = Phone { path in path == "/healthz" ? .after(.seconds(5)) : .after(.milliseconds(6500)) }
+    await broken.learnsItIsOffline()
+    await foundLate.learnsItIsOffline()
+    async let late: Void = foundLate.api.deleteItem(Self.id)
+    try await broken.api.deleteItem(Self.id)
+    try await late
+    for phone in [broken, foundLate] { #expect(phone.asked.filter { $0 == "/healthz" }.count == 1) }
+  }
+
+  @Test func anAnswerInTheLastMinuteMeansTheLinkIsSlow() async throws {
+    let phone = Phone { path in
+      switch path {
+      case "/healthz": .fails(.timedOut)
+      case "/items/places": .now
+      default: .after(.milliseconds(1500))
+      }
+    }
+    _ = try await phone.api.places()
     await phone.learnsItIsOffline()
     try await phone.api.deleteItem(Self.id)
-    #expect(phone.asked.filter { $0 == "/healthz" }.count == 1)
+    #expect(!phone.asked.contains("/healthz"))
   }
 
   @Test func aReadStillWaitingCanMeanTheServerIsThere() async throws {
@@ -136,13 +153,13 @@ import Testing
   }
 
   @Test func askingUploadingSharingAndSigningInAreLeftAlone() {
-    for path in ["/items/x/done", "/items/x", "/items/x/reminder", "/lists", "/lists/x", "/search"] {
+    for path in ["/items/x/done", "/items/x", "/items/x/reminder", "/lists/x", "/search"] {
       #expect(APIClient.checksServer(method: "PUT", path: path))
       #expect(!APIClient.checksServer(method: "GET", path: path))
     }
     for path in [
       "/ask/stream", "/ingest", "/ingest/file", "/chats/x", "/auth/session/refresh", "/auth/signin", "/auth/signout",
-      "/auth/me", "/ai/keys/x", "/devices/register", "/wiki/x/corrections",
+      "/auth/me", "/ai/keys/x", "/devices/register", "/wiki/x/corrections", "/lists",
     ] {
       #expect(!APIClient.checksServer(method: "POST", path: path))
     }
