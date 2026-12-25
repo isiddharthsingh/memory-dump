@@ -15,7 +15,7 @@ from app.db.models import Item, User
 from app.db.session import get_engine, get_sessionmaker
 from app.extractors import instagram
 from app.logging_setup import configure_logging
-from app.workers.ingest import keep_picture
+from app.workers.ingest import draw_link, keep_picture
 
 log = logging.getLogger(__name__)
 
@@ -61,10 +61,10 @@ async def keep_pictures(user_id: uuid.UUID | None = None) -> Counts:
     for row in rows:
         structlog.contextvars.bind_contextvars(user_id=str(row.user_id), item_id=str(row.id))
         try:
-            path = await keep_picture(row.id, row.thumbnail_url)
+            path = await keep_picture(row.id, draw_link(row.id, row.thumbnail_url))
             if path is None and row.source == "instagram":
                 if fresh := await instagram.page_picture(row.url):
-                    path = await keep_picture(row.id, *fresh)
+                    path = await keep_picture(row.id, draw_link(row.id, *fresh))
                 await asyncio.sleep(PAGE_PAUSE_S)
             if path is None:
                 counts.failed += 1
