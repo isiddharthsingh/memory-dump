@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.breaker import Breaker
 from app.ai.embed import embed_query, rerank
-from app.errors import ProviderUnavailable, is_transient
+from app.errors import ProviderUnavailable, is_transient, retry_after
 
 log = logging.getLogger(__name__)
 
@@ -25,7 +25,7 @@ class SearchFailed(ProviderUnavailable):
     """No keyword matched and Voyage didn't answer: there may still be a match."""
 
     def __init__(self, cause: BaseException) -> None:
-        super().__init__("voyage", Breaker.COOLDOWN_S)
+        super().__init__("voyage", retry_after(cause) or Breaker.COOLDOWN_S)
         self.timed_out = isinstance(cause, TimeoutError)
 
     def __str__(self) -> str:
@@ -368,6 +368,6 @@ async def hybrid_search(
     except Exception as exc:
         if min_score is not None:
             fused_candidates = [c for c in fused_candidates if (c.kind, str(c.chunk_id)) in keyword]
-            if not fused_candidates and isinstance(exc, TimeoutError):
+            if not fused_candidates and isinstance(exc, TimeoutError | ProviderUnavailable):
                 raise SearchFailed(exc) from exc
         return _cap(fused_candidates, per_parent)[:final_limit]

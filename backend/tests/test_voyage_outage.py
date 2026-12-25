@@ -239,6 +239,21 @@ def test_a_search_that_found_nothing_by_keyword_says_voyage_is_out(
         assert "Try again" in resp.json()["detail"]
 
 
+def test_a_query_embedded_before_says_voyage_is_out_too(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    breaker: Breaker,
+) -> None:
+    asked = {"json": {"q": uuid.uuid4().hex}, "headers": account[0]}
+    assert client.post("/v1/search", **asked).json()["hits"]
+    breaker.open_until = time.monotonic() + 5
+    resp = client.post("/v1/search", **asked)
+    assert resp.status_code == 503, resp.text
+    assert int(resp.headers["retry-after"]) <= 5
+
+
 @pytest.mark.parametrize(("act", "status"), [(silence, 503), (busy, 200)])
 def test_only_a_reranker_that_never_answers_makes_no_word_matched_an_error(
     client: TestClient,
