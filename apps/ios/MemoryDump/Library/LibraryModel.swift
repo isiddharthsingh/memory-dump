@@ -68,16 +68,13 @@ final class LibraryModel {
   var filter: Filter = .all
   private(set) var lists: [SmartList] = []
 
-  private let api: APIClient
+  private let api = APIClient.shared
   private var loadedExtras = false
 
-  init(
-    filter: Filter = .all, tags: [TagCount] = [], pool: [ItemSummary] = [], api: APIClient = .shared
-  ) {
+  init(filter: Filter = .all, tags: [TagCount] = [], pool: [ItemSummary] = []) {
     self.filter = filter
     self.tags = tags
     self.pool = pool
-    self.api = api
   }
 
   var searchActive: Bool { searchQuery.count >= 2 }
@@ -207,8 +204,6 @@ final class LibraryModel {
     do {
       let page = try await firstPage(limit: count)
       guard requested == filter else { return }
-      // The sync refreshes only the first page's copy, so a longer one can be older than what's on screen.
-      if api.isOffline, count > Self.pageSize { return }
       var tail: [ItemSummary] = []
       if items.count > count, let last = page.items.last,
         let i = items.firstIndex(where: { $0.id == last.id })
@@ -236,12 +231,10 @@ final class LibraryModel {
 
   func loadMore() async {
     guard hasMore, !isLoadingMore, let last = items.last else { return }
-    let requested = filter
     isLoadingMore = true
     defer { isLoadingMore = false }
     do {
       let page = try await fetch(limit: Self.pageSize, after: last)
-      guard requested == filter, items.contains(where: { $0.id == last.id }) else { return }
       items = Self.dedupe(items + page)
       hasMore = page.count == Self.pageSize
     } catch where error.isUnknownCursor {
@@ -257,17 +250,16 @@ final class LibraryModel {
     }
   }
 
-  private func firstPage(limit: Int, from client: APIClient? = nil) async throws
+  private func firstPage(limit: Int, from api: APIClient = .shared) async throws
     -> (items: [ItemSummary], count: Int?)
   {
-    if filter == .all { return try await (client ?? api).libraryPage(limit: limit) }
-    return (try await fetch(limit: limit, from: client), nil)
+    if filter == .all { return try await api.libraryPage(limit: limit) }
+    return (try await fetch(limit: limit, from: api), nil)
   }
 
-  private func fetch(limit: Int, after last: ItemSummary? = nil, from client: APIClient? = nil) async throws
+  private func fetch(limit: Int, after last: ItemSummary? = nil, from api: APIClient = .shared) async throws
     -> [ItemSummary]
   {
-    let api = client ?? api
     let before = last?.id
     return switch filter {
     case .all: try await api.libraryRows(limit: limit, after: last)
