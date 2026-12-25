@@ -8,7 +8,9 @@ private final class FakeServer: WikiSource {
   var saved: Set<UUID> = []
   var hasSavedPage = false
   var failing: Set<UUID> = []
+  var gone: Set<UUID> = []
   var isSilent = false
+  var isOffline = false
   var asked: [UUID] = []
   var running = 0
   var mostAtOnce = 0
@@ -44,12 +46,19 @@ private final class FakeServer: WikiSource {
     defer { running -= 1 }
     try await Task.sleep(for: .milliseconds(20))
     if failing.remove(id) != nil { throw URLError(.timedOut) }
-    return item(id, title: "latest")
+    if gone.contains(id) { throw APIError.http(404, "") }
+    if isOffline, !saved.contains(id) { throw URLError(.cannotConnectToHost) }
+    return item(id, title: isOffline ? "stored" : "latest")
   }
+
+  func addCorrection(_ slug: String, text: String) async throws -> TopicPageDetail { page }
+
+  func removeCorrection(_ slug: String, id: UUID) async throws -> TopicPageDetail { page }
 }
 
 private struct Phone: WikiSource {
   let server: FakeServer
+  let isOffline = false
 
   func wikiPage(_ slug: String) async throws -> TopicPageDetail {
     guard server.hasSavedPage else { throw APIError.notSaved }
@@ -62,6 +71,10 @@ private struct Phone: WikiSource {
     guard server.saved.contains(id) else { throw APIError.notSaved }
     return server.item(id, title: "stored")
   }
+
+  func addCorrection(_ slug: String, text: String) async throws -> TopicPageDetail { throw APIError.notSaved }
+
+  func removeCorrection(_ slug: String, id: UUID) async throws -> TopicPageDetail { throw APIError.notSaved }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct WikiSourcesTests {
@@ -101,5 +114,62 @@ private struct Phone: WikiSource {
     await model.load()
     #expect(server.asked == server.sources + failing)
     #expect(model.sources.count == 4)
+  }
+
+  @Test func aSourceTheServerNoLongerHasIsAskedForOnce() async throws {
+    let server = FakeServer(sources: 3)
+    server.gone = [server.sources[0]]
+    let model = WikiPageModel(slug: "bread", api: server, phone: Phone(server: server))
+    await model.load()
+    await model.load()
+    #expect(server.asked == server.sources)
+  }
+
+  @Test func storedCopiesGivenOfflineAreAskedForAgain() async throws {
+    let server = FakeServer(sources: 3)
+    server.saved = Set(server.sources)
+    server.isOffline = true
+    let model = WikiPageModel(slug: "bread", api: server, phone: Phone(server: server))
+    await model.load()
+    #expect(titles(model) == ["stored", "stored", "stored"])
+
+    server.isOffline = false
+    await model.load()
+    #expect(titles(model) == ["latest", "latest", "latest"])
+  }
+
+  @Test func twoLoadsAtOnceStillAskForOneSourceAtATime() async throws {
+    let server = FakeServer(sources: 4)
+    server.saved = Set(server.sources)
+    let model = WikiPageModel(slug: "bread", api: server, phone: Phone(server: server))
+    async let first: Void = model.load()
+    async let second: Void = model.load()
+    _ = await (first, second)
+    #expect(server.asked == server.sources)
+    #expect(server.mostAtOnce == 1)
+  }
+
+  @Test func leavingThePageStopsTheAsking() async throws {
+    let server = FakeServer(sources: 5)
+    let model = WikiPageModel(slug: "bread", api: server, phone: Phone(server: server))
+    let load = Task { await model.load() }
+    while server.asked.isEmpty { await Task.yield() }
+    load.cancel()
+    await load.value
+    #expect(server.asked.count == 1)
+
+    await model.load()
+    #expect(model.sources.count == 5)
+  }
+
+  @Test func leavingBeforeThePageArrivesIsNotAnError() async throws {
+    let server = FakeServer(sources: 1)
+    server.isSilent = true
+    let model = WikiPageModel(slug: "bread", api: server, phone: Phone(server: server))
+    let load = Task { await model.load() }
+    await Task.yield()
+    load.cancel()
+    await load.value
+    #expect(model.error == nil)
   }
 }

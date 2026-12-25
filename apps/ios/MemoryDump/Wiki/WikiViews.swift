@@ -216,9 +216,12 @@ struct TopicTile: View {
 }
 
 protocol WikiSource {
+  var isOffline: Bool { get }
   func wikiPage(_ slug: String) async throws -> TopicPageDetail
   func wiki(limit: Int) async throws -> [TopicPageSummary]
   func item(_ id: UUID) async throws -> ItemDetail
+  func addCorrection(_ slug: String, text: String) async throws -> TopicPageDetail
+  func removeCorrection(_ slug: String, id: UUID) async throws -> TopicPageDetail
 }
 
 extension APIClient: WikiSource {}
@@ -236,7 +239,8 @@ final class WikiPageModel {
 
   private let api: any WikiSource & Sendable
   private let phone: any WikiSource
-  private var fetched: Set<String> = []
+  private var answered: Set<String> = []
+  private var asking: Task<Void, Never>?
 
   init(
     slug: String, api: any WikiSource & Sendable = APIClient.shared, phone: any WikiSource = APIClient.saved
@@ -258,13 +262,13 @@ final class WikiPageModel {
     do {
       async let pageResult = api.wikiPage(slug)
       async let list = try? api.wiki(limit: APIClient.wikiLimit)
-      // After the page is asked for: the sources' pictures can take every connection.
+      // The request for the page still goes out ahead of the sources' pictures, which can take every connection.
       await showSavedSources()
       let page = try await pageResult
       show(page, list: await list)
       error = nil
     } catch {
-      if page == nil { self.error = error }
+      if page == nil, !Task.isCancelled { self.error = error }
     }
     await loadSources()
   }
@@ -280,17 +284,17 @@ final class WikiPageModel {
   }
 
   func correct(_ text: String) async throws {
-    let sent = try await APIClient.shared.addCorrection(slug, text: text)
+    let sent = try await api.addCorrection(slug, text: text)
     show(sent)
     rewriting = true
     Task {
       defer { rewriting = false }
       for _ in 0..<Self.rewritePolls {
         try? await Task.sleep(for: Self.rewritePollInterval)
-        guard let now = try? await APIClient.shared.wikiPage(slug) else { continue }
+        guard let now = try? await api.wikiPage(slug) else { continue }
         if now.version != sent.version {
           show(now)
-          await loadSources()
+          Task { await loadSources() }
           return
         }
       }
@@ -298,7 +302,7 @@ final class WikiPageModel {
   }
 
   func remove(_ correction: Correction) async {
-    if let page = try? await APIClient.shared.removeCorrection(slug, id: correction.id) {
+    if let page = try? await api.removeCorrection(slug, id: correction.id) {
       show(page)
       Haptics.success()
     } else {
@@ -312,14 +316,32 @@ final class WikiPageModel {
     }
   }
 
-  /// Missing ones first, then the rest. One that fails is asked for again in its place.
+  /// One at a time, also when a corrected page comes in while the sources are still loading.
   private func loadSources() async {
     await showSavedSources()
-    let stale = order.filter { !fetched.contains($0) }
-    for id in stale.filter({ sources[$0] == nil }) + stale where !fetched.contains(id) {
-      guard let uuid = UUID(uuidString: id), let item = try? await api.item(uuid) else { continue }
-      sources[id] = item
-      fetched.insert(id)
+    let before = asking
+    let task = Task {
+      await before?.value
+      await askForSources()
+    }
+    asking = task
+    await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+  }
+
+  /// Missing ones first, then the rest. One that fails is asked for again in its place.
+  private func askForSources() async {
+    let stale = order.filter { !answered.contains($0) }
+    for id in stale.filter({ sources[$0] == nil }) + stale where !answered.contains(id) {
+      guard !Task.isCancelled else { return }
+      guard let uuid = UUID(uuidString: id) else { continue }
+      do {
+        let item = try await api.item(uuid)
+        sources[id] = item
+        // Offline, that was the phone's own copy.
+        if !api.isOffline { answered.insert(id) }
+      } catch APIError.http(404, _, _) {
+        answered.insert(id)
+      } catch {}
     }
   }
 }
