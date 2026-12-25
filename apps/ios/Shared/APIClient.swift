@@ -518,7 +518,8 @@ final class APIClient {
     guard var session = store.current() else { throw APIError.signedOut }
     var (result, resp) = try await perform(make(session.accessToken))
     store.keepReplacement(in: resp, sentWith: session)
-    if (resp as? HTTPURLResponse)?.statusCode == 401 {
+    // Twice, because the tokens the other process wrote can have expired too.
+    for _ in 0..<2 where (resp as? HTTPURLResponse)?.statusCode == 401 {
       session = try await store.refresh(after: session)
       (result, resp) = try await perform(make(session.accessToken))
       store.keepReplacement(in: resp, sentWith: session)

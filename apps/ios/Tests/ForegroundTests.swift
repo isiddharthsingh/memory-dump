@@ -332,8 +332,27 @@ import Testing
     #expect(app.current() == replaced(session("2"), by: "new"))
   }
 
+  @Test func tokensTheOtherProcessWroteAreRefreshedWhenTheyHaveExpiredToo() async throws {
+    let app = SessionStore(key: key) { [session] _ in session("3", Self.user) }
+    let share = SessionStore(key: key)
+    defer { app.clear() }
+    var signedOut = false
+    app.onSignedOut = { signedOut = true }
+    app.save(session("1"))
+    share.save(session("2"))
+    var sent: [String?] = []
+    try await send(with: app) {
+      sent.append($0)
+      return answer(nil, status: $0 == "Bearer access-3" ? 200 : 401)
+    }
+    #expect(sent == ["Bearer access-1", "Bearer access-2", "Bearer access-3"])
+    #expect(app.current() == session("3"))
+    #expect(!signedOut)
+    #expect(SessionStore(key: key).current() == session("3"))
+  }
+
   @Test func aRefusedRetryEndsTheSession() async {
-    let app = SessionStore(key: key)
+    let app = SessionStore(key: key) { [session] _ in session("3", Self.user) }
     let share = SessionStore(key: key)
     var signedOut = false
     app.onSignedOut = { signedOut = true }
