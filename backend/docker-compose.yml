@@ -162,7 +162,7 @@ services:
       - uploads:/uploads
       - ../secrets:/run/secrets:ro
     healthcheck:
-      test: ["CMD", "arq", "--check", "app.workers.worker.WorkerSettings"]
+      test: ["CMD", "python", "-m", "app.workers.health"]
       interval: 30s
       timeout: 15s
       retries: 3
