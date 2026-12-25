@@ -133,7 +133,7 @@ async def _caller() -> Account | None:
     return acct
 
 
-async def on_own_key() -> bool:
+async def on_any_own_key() -> bool:
     acct = await _caller()
     return acct is not None and (acct.on_own_key or acct.on_own_voyage)
 

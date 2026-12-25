@@ -16,6 +16,7 @@ from app.db.session import get_sessionmaker
 from app.errors import from_site, retry_after
 from app.metrics import JOB_SECONDS, JOBS
 
+MAX_JOBS = 4
 MAX_TRIES = 8
 SITE_MAX_TRIES = 3
 MAX_DELAY_S = 30 * 60

@@ -14,7 +14,7 @@ from app.workers.compact import compact_topics, compact_user
 from app.workers.correct import correct_page
 from app.workers.digest import DIGEST_KEEP_RESULT_S, digest_user, weekly_digest
 from app.workers.ingest import ingest_file, ingest_item
-from app.workers.jobs import JOB_TIMEOUT_S, MAX_TRIES
+from app.workers.jobs import JOB_TIMEOUT_S, MAX_JOBS, MAX_TRIES
 from app.workers.line import line_item
 from app.workers.reconcile import observe_queue, requeue_stuck, sweep_files
 from app.workers.synthesize import forget_item, synthesize_topics
@@ -63,7 +63,7 @@ class WorkerSettings:
     ]
     on_startup = startup
     keep_result_forever = False
-    max_jobs = 4
+    max_jobs = MAX_JOBS
     max_tries = MAX_TRIES
     job_timeout = JOB_TIMEOUT_S
     health_check_interval = 30

@@ -956,16 +956,28 @@ async def test_own_key_jobs_leave_a_slot_for_the_users_own_requests(
     assert limits == [clients.OWN_CONCURRENCY, clients.OWN_CONCURRENCY - 1]
 
 
-@pytest.mark.parametrize(("provider", "at_once"), [(None, 2), ("openai", 1), ("voyage", 1)])
-def test_pages_are_drafted_one_at_a_time_on_a_users_own_key(
+@pytest.mark.parametrize(
+    ("provider", "limit", "at_once"),
+    [
+        (None, 16, 2),
+        (None, 11, 2),
+        (None, 10, 1),
+        (None, 0, 2),
+        ("openai", 16, 1),
+        ("voyage", 16, 1),
+    ],
+)
+def test_pages_are_drafted_one_at_a_time_on_an_own_key_or_with_few_calls(
     client: TestClient,
     db: Any,
     account: tuple[dict[str, str], uuid.UUID],
     accepted: list[tuple[str, str, str | None]],
     monkeypatch: pytest.MonkeyPatch,
     provider: str | None,
+    limit: int,
     at_once: int,
 ) -> None:
+    monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", limit)
     headers, user_id = account
     if provider:
         client.put(f"/v1/ai/keys/{provider}", json={"key": KEY}, headers=headers)
@@ -987,6 +999,7 @@ def test_pages_are_drafted_one_at_a_time_on_a_users_own_key(
                 )
             )
     running = most = 0
+    two = asyncio.Event()
 
     async def propose_slugs(**_: Any) -> Any:
         return synthesize_ai.ProposedSlugs(["ramen", "soba"])
@@ -995,7 +1008,10 @@ def test_pages_are_drafted_one_at_a_time_on_a_users_own_key(
         nonlocal running, most
         running += 1
         most = max(most, running)
-        await asyncio.sleep(0.05)
+        if running == 2:
+            two.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(two.wait(), 5 if at_once == 2 else 0.2)
         running -= 1
         return synthesize_ai.PatchedPage(kwargs["slug"], kwargs["slug"], "Patched.", [])
 

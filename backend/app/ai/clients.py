@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import random
 import time
 import uuid
@@ -98,6 +99,11 @@ def _cap(limit: int) -> int:
     if limit <= 0 or "job" not in structlog.contextvars.get_contextvars():
         return limit
     return max(1, int(limit * JOB_SHARE))
+
+
+def claude_calls() -> float:
+    limit = _cap(get_settings().anthropic_max_concurrency)
+    return limit if limit > 0 else math.inf
 
 
 @asynccontextmanager

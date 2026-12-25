@@ -12,7 +12,7 @@ from sqlalchemy import Text, delete, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai import routing
+from app.ai import clients, routing
 from app.ai.synthesize import (
     WIKILINK_RE,
     PatchedPage,
@@ -27,7 +27,7 @@ from app.briefs import forget_in_briefs
 from app.db.models import Chat, Item, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient
-from app.workers.jobs import job, last_try, later
+from app.workers.jobs import MAX_JOBS, job, last_try, later
 
 log = logging.getLogger(__name__)
 
@@ -202,10 +202,19 @@ def _linkable_slugs(
     )
 
 
+async def _pages_at_once(todo: list[_ToDraft]) -> int:
+    to_write = sum(1 for _, page, holder, _ in todo if page or holder)
+    # With fewer calls than every job's pages need, a page can wait too long for
+    # its turn, and its whole save starts over.
+    if to_write < 2 or clients.claude_calls() < MAX_JOBS * PAGES_AT_ONCE:
+        return 1
+    return 1 if await routing.on_any_own_key() else PAGES_AT_ONCE
+
+
 async def _draft_pages(
     snap: _Snapshot, todo: list[_ToDraft], related: list[str]
 ) -> dict[str, _Draft]:
-    gate = asyncio.Semaphore(1 if await routing.on_own_key() else PAGES_AT_ONCE)
+    gate = asyncio.Semaphore(await _pages_at_once(todo))
     drafts: dict[str, _Draft] = {}
     failed: list[Exception] = []
 
