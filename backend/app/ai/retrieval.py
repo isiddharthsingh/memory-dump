@@ -20,6 +20,14 @@ CandidateKind = Literal["item", "topic_page"]
 SOURCES = ("youtube", "twitter", "instagram", "reddit", "web", "pdf", "image")
 
 
+class NotEmbedded(Exception):
+    """No keyword matched and the query couldn't be embedded: there may still be a match."""
+
+    def __init__(self, reason: BaseException) -> None:
+        super().__init__(repr(reason))
+        self.reason = reason
+
+
 @dataclass
 class Candidate:
     kind: CandidateKind
@@ -307,6 +315,8 @@ async def hybrid_search(
     qv: list[float] | None = None
     if isinstance(embedded, BaseException):
         log.warning("query embedding failed, searching by keyword only", exc_info=embedded)
+        if not lexical:
+            raise NotEmbedded(embedded)
         # Voyage has had all the time it gets from someone waiting: don't ask it to rerank too.
         if clock() - started >= get_settings().voyage_query_timeout_s:
             use_reranker = False

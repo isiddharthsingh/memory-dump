@@ -2,7 +2,9 @@ import asyncio
 import socket
 import time
 import uuid
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
+from datetime import UTC
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,11 +14,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, insert
 from voyageai import error as voyage_error
 
+from app.ai import ask as ask_module
 from app.ai import clients
+from app.ai.ask_tools import Toolbox
 from app.ai.breaker import Breaker
 from app.config import get_settings
 from app.db.models import EMBED_DIM, Item, ItemChunk
-from app.db.session import get_engine
+from app.db.session import get_engine, get_sessionmaker
 from app.errors import ProviderUnavailable
 from app.main import app
 from tests.conftest import signup
@@ -27,6 +31,10 @@ LIMIT_S = 0.2
 
 async def silence() -> None:
     await asyncio.sleep(60)
+
+
+async def busy() -> None:
+    raise voyage_error.RateLimitError("slow down", None, 429)
 
 
 async def answer() -> None:
@@ -214,3 +222,90 @@ async def test_a_search_waits_no_longer_for_a_slot_than_for_the_call(
         with pytest.raises(ProviderUnavailable):
             await clients.voyage_embed(["text"], input_type="query")
     assert voyage.calls == []
+
+
+def test_a_search_that_found_nothing_by_keyword_says_voyage_is_out(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], voyage: Voyage
+) -> None:
+    for act in (silence, busy):
+        voyage.act = act
+        resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
+        assert resp.status_code == 503, resp.text
+        assert "Try again" in resp.json()["detail"]
+
+
+class Claude:
+    def __init__(self, source: str | None = None) -> None:
+        self.source = source
+        self.context = ""
+
+    async def claude_json(self, **_: Any) -> dict[str, Any]:
+        query = f"ramen -{uuid.uuid4().hex}"
+        return {"query": query, "source": self.source, "since": None, "until": None}
+
+    @asynccontextmanager
+    async def claude_stream(self, **params: Any) -> AsyncIterator[Any]:
+        self.context = params["messages"][-1]["content"]
+
+        async def text() -> AsyncIterator[str]:
+            yield "Ichiran."
+
+        async def final() -> Any:
+            return SimpleNamespace(
+                content=[SimpleNamespace(type="text", text="Ichiran.")], stop_reason="end_turn"
+            )
+
+        yield SimpleNamespace(text_stream=text(), get_final_message=final)
+
+
+@pytest.mark.parametrize("act", [silence, busy])
+@pytest.mark.parametrize("source", [None, "youtube"])
+def test_ask_never_says_nothing_is_saved_when_it_couldnt_search(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+    act: Callable[[], Awaitable[None]],
+    source: str | None,
+) -> None:
+    fake = Claude(source)
+    monkeypatch.setattr(ask_module, "claude_json", fake.claude_json)
+    voyage.act = act
+    asked = {"json": {"question": "Ramen?"}, "headers": account[0]}
+    stream = client.post("/v1/ask/stream", **asked)
+    assert stream.text.startswith("event: error\n") and "Try again in a minute" in stream.text
+    assert client.post("/v1/ask", **asked).status_code == 503
+
+    voyage.act = answer
+    monkeypatch.setattr(clients, "_breakers", {"voyage": Breaker("voyage")})
+    assert "I don't have anything saved about that." in client.post("/v1/ask/stream", **asked).text
+
+
+def test_ask_still_answers_from_what_the_keywords_found(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = Claude(source="youtube")
+    monkeypatch.setattr(ask_module, "claude_json", fake.claude_json)
+    monkeypatch.setattr(ask_module, "claude_stream", fake.claude_stream)
+    voyage.act = silence
+    resp = client.post("/v1/ask", json={"question": "Ramen?"}, headers=account[0])
+    assert resp.status_code == 200 and resp.json()["answer"] == "Ichiran."
+    assert f"[item:{ramen}]" in fake.context
+
+
+def test_a_lookup_that_couldnt_search_is_an_error_not_an_empty_result(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], voyage: Voyage
+) -> None:
+    async def look_up() -> str:
+        async with get_sessionmaker()() as session:
+            args = {"query": uuid.uuid4().hex}
+            return await Toolbox(session, account[1], None, UTC).run("search", args)
+
+    assert client.portal.call(look_up) == "Nothing saved matches that."
+    voyage.act = busy
+    with pytest.raises(LookupError, match="isn't working right now"):
+        client.portal.call(look_up)

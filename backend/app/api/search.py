@@ -4,12 +4,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.retrieval import hybrid_search
+from app.ai.retrieval import NotEmbedded, hybrid_search
 from app.api.schemas import SearchHit, SearchRequest, SearchResponse
 from app.auth.rate_limit import rate_limit
 from app.db.models import User
 from app.db.session import get_session
 from app.deps import get_current_user
+from app.errors import is_transient
 
 _search_rate_limit = rate_limit("search", "rate_limit_search_per_hour")
 
@@ -55,9 +56,15 @@ async def search(
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> SearchResponse:
-    chunks = await hybrid_search(
-        session, body.q, current_user.id, final_limit=body.limit, min_score=_MIN_SCORE
-    )
+    try:
+        chunks = await hybrid_search(
+            session, body.q, current_user.id, final_limit=body.limit, min_score=_MIN_SCORE
+        )
+    except NotEmbedded as exc:
+        # Without consent, or past the limit, keywords are all the search there is.
+        if is_transient(exc.reason):
+            raise exc.reason from exc
+        chunks = []
     hits = [
         SearchHit(
             kind=c.kind,

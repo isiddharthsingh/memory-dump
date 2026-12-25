@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.analyze import KINDS
-from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, hybrid_search
+from app.ai.retrieval import SOURCES, Candidate, Filters, NotEmbedded, Scope, hybrid_search
 from app.db.models import Item, TopicPage
 
 SEARCH_CHUNKS = 8
@@ -213,15 +213,20 @@ class Toolbox:
         query = str(args.get("query") or "").strip()
         if not query:
             raise LookupError("search needs a query.")
-        chunks = await hybrid_search(
-            self.session,
-            query,
-            self.user_id,
-            final_limit=SEARCH_CHUNKS,
-            scope=self.scope,
-            filters=self._filters(args) or None,
-            per_parent=None if self.scope is not None and self.scope.one_item else PER_SOURCE,
-        )
+        try:
+            chunks = await hybrid_search(
+                self.session,
+                query,
+                self.user_id,
+                final_limit=SEARCH_CHUNKS,
+                scope=self.scope,
+                filters=self._filters(args) or None,
+                per_parent=None if self.scope is not None and self.scope.one_item else PER_SOURCE,
+            )
+        except NotEmbedded as exc:
+            raise LookupError(
+                "The search isn't working right now: there may be saves it didn't find."
+            ) from exc
         return format_chunks(chunks, self.tz) if chunks else "Nothing saved matches that."
 
     async def _list(self, args: dict[str, Any]) -> str:

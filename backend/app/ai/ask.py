@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import uuid
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.ask_tools import TOOLS, StreamStep, Toolbox, echo, format_chunks, lookups
 from app.ai.clients import claude_json, claude_stream
-from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, hybrid_search
+from app.ai.retrieval import SOURCES, Candidate, Filters, NotEmbedded, Scope, hybrid_search
 from app.config import get_settings
 from app.db.models import Item, TopicPage
 
@@ -247,10 +248,14 @@ async def retrieve(
             per_parent=None if one_item else PER_SOURCE,
         )
 
-    chunks = await search(plan.filters or None)
-    if not chunks and plan.filters:
-        chunks = await search(None)
-    return chunks
+    if plan.filters:
+        with contextlib.suppress(NotEmbedded):
+            if chunks := await search(plan.filters):
+                return chunks
+    try:
+        return await search(None)
+    except NotEmbedded as exc:
+        raise exc.reason from exc
 
 
 def _messages(
