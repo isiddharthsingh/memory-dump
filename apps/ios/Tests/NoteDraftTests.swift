@@ -66,6 +66,39 @@ import Testing
     #expect(draft.canSave)
   }
 
+  @Test func aSavedCopyWithoutANoteCanGetOneBeforeTheServerAnswers() async {
+    var before: String?
+    let draft = await open(saved: .success(nil), server: .failure(away)) {
+      before = $0.shown
+      $0.text = "typed"
+    }
+    #expect(before == "")
+    #expect(draft.text == "typed")
+    #expect(draft.canSave)
+    #expect(draft.problem == nil)
+  }
+
+  @Test func theWarningGoesOnceBothNotesAreTheSame() async {
+    let draft = await open(saved: .success("mine"), server: .success("from the iPad")) { $0.text = "typed" }
+    #expect(draft.problem != nil)
+    draft.text = "from the iPad"
+    #expect(draft.problem == nil)
+  }
+
+  @Test func typingWhatTheServerHasIsNoConflict() async {
+    let draft = await open(saved: .success("mine"), server: .success("from the iPad")) { $0.text = "from the iPad" }
+    #expect(draft.problem == nil)
+  }
+
+  @Test func loadingAgainAfterAFailureShowsTheNoteWithoutTheProblem() async {
+    let draft = await open(saved: .failure(APIError.notSaved), server: .failure(away))
+    _ = await open(draft, saved: .failure(APIError.notSaved), server: .success("mine")) {
+      #expect($0.problem == nil)
+    }
+    #expect(draft.text == "mine")
+    #expect(draft.problem == nil)
+  }
+
   @Test func loadingAgainKeepsWhatWasTyped() async {
     let draft = await open(saved: .success("mine"), server: .success("mine")) { $0.text = "typed" }
     _ = await open(draft, saved: .success("mine"), server: .success("mine"))

@@ -226,25 +226,30 @@ final class NoteDraft {
   var text = ""
   private(set) var shown: String?
   private(set) var canSave = false
-  private(set) var problem: String?
+  private var failure: String?
+  private var changedElsewhere = false
+
+  var problem: String? {
+    guard let shown else { return failure }
+    guard changedElsewhere, !shown.isEmpty, text != shown else { return nil }
+    return "This note was changed somewhere else, and saving replaces it with yours. It now says: \(shown)"
+  }
 
   func load(_ read: (APIClient) async throws -> String?) async {
-    if let saved = try? await read(.saved) { show(saved ?? "") }
+    failure = nil
+    if let saved = try? await read(.saved) ?? "" { show(saved) }
     do {
       show(try await read(.shared) ?? "")
     } catch {
-      if shown == nil { problem = "Couldn’t load your note. \(error.localizedDescription)" }
+      failure = "Couldn’t load your note. \(error.localizedDescription)"
     }
     canSave = shown != nil
   }
 
   private func show(_ note: String) {
     guard note != shown else { return }
-    if text == shown ?? "" {
-      text = note
-    } else if !note.isEmpty {
-      problem = "This note was changed somewhere else, and saving replaces it with yours. It now says: \(note)"
-    }
+    changedElsewhere = text != shown ?? ""
+    if !changedElsewhere { text = note }
     shown = note
   }
 }
@@ -278,9 +283,15 @@ struct NoteEditor: View {
                 .allowsHitTesting(false)
             }
           }
-        if let problem = error ?? draft.problem {
-          Text(problem).font(.footnote).foregroundStyle(Palette.failed).lineLimit(6)
+        if let problem = draft.problem {
+          ScrollView {
+            Text(problem).font(.footnote).foregroundStyle(Palette.failed).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .frame(maxHeight: 96)
+          .fixedSize(horizontal: false, vertical: true)
         }
+        if let error { Text(error).font(.footnote).foregroundStyle(Palette.failed) }
       }
       .padding(20)
       .navigationTitle("Your note")
@@ -304,6 +315,7 @@ struct NoteEditor: View {
 
   private func save() async {
     saving = true
+    error = nil
     defer { saving = false }
     do {
       let note = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
