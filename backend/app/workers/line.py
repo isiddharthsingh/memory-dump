@@ -62,7 +62,7 @@ Fill in:
 separate lines is one part per line, at most 4. A sentence or two of prose \
 is one part. Each part at most 200 characters. An empty list when the post \
 has no such line: ads, promotions, news, tips and how-to steps, lists, \
-jokes, or text too broken to read.
+jokes, text that only describes the post, or text too broken to read.
 - meaning: what the line means, in plain English, when it isn't in English; \
 "" when it is.
 - said_by: the person the post says said or wrote the line (a poet, a \
