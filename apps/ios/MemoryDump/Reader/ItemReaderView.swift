@@ -1,5 +1,12 @@
 import SwiftUI
 
+protocol ReaderSource {
+  func item(_ id: UUID) async throws -> ItemDetail
+  func related(_ id: UUID) async throws -> RelatedResponse
+}
+
+extension APIClient: ReaderSource {}
+
 @Observable
 final class ItemReaderModel {
   let id: UUID
@@ -13,21 +20,55 @@ final class ItemReaderModel {
   var retrying = false
   private(set) var retryError: String?
 
+  private let api: any ReaderSource & Sendable
+  private let phone: any ReaderSource
+  private var hasLatestRelated = false
+
+  private static let relatedCards = 5
   private static let previewMaxChars = 1200
   private static let collapseThreshold = 1600
 
-  init(id: UUID) { self.id = id }
+  init(
+    id: UUID, api: any ReaderSource & Sendable = APIClient.shared, phone: any ReaderSource = APIClient.saved
+  ) {
+    self.id = id
+    self.api = api
+    self.phone = phone
+  }
 
   func load() async {
-    if item == nil, let saved = try? await APIClient.saved.item(id) { apply(saved) }
+    if item == nil, let saved = try? await phone.item(id) { apply(saved) }
+    // Both are asked for before the stored cards show, whose pictures can take every connection.
+    let isReady = item?.status == .ready, asksForRelated = isReady && !hasLatestRelated
+    async let latestItem = api.item(id)
+    async let latestRelated = asksForRelated ? try? api.related(id) : nil
+    if isReady, related == nil { related = await savedRelated() }
     do {
-      let item = try await APIClient.shared.item(id)
+      let item = try await latestItem
       apply(item)
       error = nil
-      if item.status == .ready, related == nil { related = try? await APIClient.shared.related(id) }
+      guard item.status == .ready, !hasLatestRelated else { return }
+      var latest = await latestRelated
+      if latest == nil { latest = try? await api.related(id) }
+      if let latest {
+        related = RelatedResponse(
+          inWiki: latest.inWiki.keepingPlaces(of: related?.inWiki ?? []),
+          related: Array(latest.related.prefix(Self.relatedCards)).keepingPlaces(of: related?.related ?? []))
+        hasLatestRelated = true
+      }
     } catch {
       if item == nil { self.error = error }
     }
+  }
+
+  /// Nothing when one of its saves isn't on the phone: that save may be deleted.
+  private func savedRelated() async -> RelatedResponse? {
+    guard let saved = try? await phone.related(id) else { return nil }
+    let cards = Array(saved.related.prefix(Self.relatedCards))
+    for card in cards {
+      guard (try? await phone.item(card.id)) != nil else { return nil }
+    }
+    return RelatedResponse(inWiki: saved.inWiki, related: cards)
   }
 
   func pollWhileBusy() async {
@@ -109,6 +150,15 @@ final class ItemReaderModel {
   }
 }
 
+extension Array where Element: Identifiable {
+  /// The same elements, with those already in `shown` left where they are on screen.
+  func keepingPlaces(of shown: [Element]) -> [Element] {
+    let latest = Dictionary(map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+    let before = Set(shown.map(\.id))
+    var new = filter { !before.contains($0.id) }[...]
+    return shown.compactMap { latest[$0.id] ?? new.popFirst() } + new
+  }
+}
 
 struct ItemReaderView: View {
   @Environment(AppModel.self) private var app
@@ -401,7 +451,7 @@ struct ItemReaderView: View {
         section("More like this") {
           ScrollView(.horizontal, showsIndicators: false) {
             HStack(alignment: .top, spacing: 10) {
-              ForEach(related.related.prefix(5)) { r in
+              ForEach(related.related) { r in
                 let card = MiniCard(item: r)
                 Button { router.push(.item(r.id)) } label: { card }
                   .buttonStyle(PressableCardStyle())
