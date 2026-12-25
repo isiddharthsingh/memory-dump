@@ -430,6 +430,7 @@ final class APIClient {
     timeout: TimeInterval? = nil
   ) async throws -> (Data, HTTPURLResponse?) {
     let isRead = method == "GET"
+    let isChecked = Self.checksServer(method: method, path: path)
     let key = keep ? (isRead ? Self.savedKey(path, query) : saveAs) : nil
     let user = store.current()?.user.id
     if savedOnly {
@@ -447,8 +448,10 @@ final class APIClient {
         if let cached { req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match") }
         return req
       } perform: { req in
-        try await Self.checksServer(method: method, path: path)
-          ? self.answer(to: req) : self.http.data(for: req)
+        let isLongChange = !isRead && req.timeoutInterval > Self.localFallbackTimeout
+        if isLongChange { self.changesWaiting += 1 }
+        defer { if isLongChange { self.changesWaiting -= 1 } }
+        return try await isChecked ? self.answer(to: req) : self.http.data(for: req)
       }
       isOffline = false
       if resp.statusCode == 304, let cached { return (cached.data, resp) }
@@ -456,13 +459,16 @@ final class APIClient {
         saves.write(data, key, user: user, etag: resp.value(forHTTPHeaderField: "ETag"))
       }
       return (data, resp)
-    } catch APIError.http(404, _, _) where method == "DELETE" && Self.checksServer(method: method, path: path) {
+    } catch let error where method == "DELETE" && error.isAlreadyDeleted {
       // An earlier try got through and only its answer was lost.
+      isOffline = false
       return (Data(), nil)
     } catch let error where error.isUnreachable {
       if isRead { isOffline = true }
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
-      throw error
+      guard isChecked, Self.isNoAnswer(error) else { throw error }
+      changeUnanswered = true
+      throw APIError.noAnswer
     }
   }
 
@@ -472,24 +478,23 @@ final class APIClient {
   }
 
   private func answer(to change: URLRequest) async throws -> (Data, URLResponse) {
-    changesWaiting += 1
-    defer { changesWaiting -= 1 }
-    do {
-      return try await withThrowingTaskGroup(of: (Data, URLResponse)?.self) { group in
-        defer { group.cancelAll() }
-        group.addTask { try await self.http.data(for: change) }
-        group.addTask {
-          if await self.isServerGone() { throw APIError.noAnswer }
-          return nil
-        }
-        while let answer = try await group.next() {
-          if let answer { return answer }
-        }
-        throw APIError.noAnswer
+    try await withThrowingTaskGroup(of: (Data, URLResponse)?.self) { group in
+      defer { group.cancelAll() }
+      group.addTask { try await self.http.data(for: change) }
+      group.addTask {
+        if await self.isServerGone() { throw APIError.noAnswer }
+        return nil
       }
-    } catch let error as URLError where Self.unanswered.contains(error.code) {
+      while let answer = try await group.next() {
+        if let answer { return answer }
+      }
       throw APIError.noAnswer
     }
+  }
+
+  private static func isNoAnswer(_ error: Error) -> Bool {
+    if let error = error as? URLError { return unanswered.contains(error.code) }
+    return error as? APIError == .noAnswer
   }
 
   private static let unanswered: Set<URLError.Code> = [
@@ -502,14 +507,16 @@ final class APIClient {
   @ObservationIgnored private var answers = 0
   @ObservationIgnored private var waiting = 0
   @ObservationIgnored private var changesWaiting = 0
+  @ObservationIgnored private var changeUnanswered = false
 
-  /// Looks only once a read has failed. An answer to anything since the change was sent means the link is
-  /// slow, not dead. So can a read still waiting, such as a picture: iOS ends one after 10 s of silence.
+  /// Looks only once a read or an earlier change got no answer. An answer to anything since the change was
+  /// sent means the link is slow, not dead. So can a read still waiting, such as a picture: iOS ends one
+  /// after 10 s of silence. Another change can't: iOS gives it a minute.
   private func isServerGone() async -> Bool {
     guard let check = try? request("/healthz", token: nil, timeout: Self.checkTimeout) else { return false }
     let before = answers
     while (try? await Task.sleep(for: .seconds(1))) != nil, answers == before {
-      guard isOffline else { continue }
+      guard isOffline || changeUnanswered else { continue }
       if (try? await checks.data(for: check)) != nil { return false }
       if waiting == changesWaiting, answers == before, !Task.isCancelled { return true }
     }
@@ -579,6 +586,7 @@ final class APIClient {
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     answers += 1
+    changeUnanswered = false
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
         store.expire()

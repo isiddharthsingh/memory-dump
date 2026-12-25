@@ -457,6 +457,7 @@ import Testing
     #expect(ShareQueue.waits(after: URLError(.cancelled)))
     #expect(ShareQueue.waits(after: CancellationError()))
     #expect(ShareQueue.waits(after: APIError.signedOut))
+    #expect(ShareQueue.waits(after: APIError.noAnswer))
     #expect(ShareQueue.waits(after: APIError.http(502, "")))
     #expect(ShareQueue.waits(after: APIError.http(500, "")))
     #expect(ShareQueue.waits(after: APIError.http(429, "slow down")))

@@ -83,6 +83,14 @@ extension Error {
     return nil
   }
 
+  /// Only the server's own words: a proxy, or a server without the route, answers 404 too.
+  var isAlreadyDeleted: Bool {
+    if case .http(404, let detail, _)? = self as? APIError {
+      return ["Item not found", "List not found"].contains(detail)
+    }
+    return false
+  }
+
   var isUnknownCursor: Bool {
     if case .http(404, "Unknown cursor", _)? = self as? APIError { return true }
     return false

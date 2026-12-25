@@ -56,6 +56,33 @@ import Testing
     #expect(phone.asked.contains("/healthz"))
   }
 
+  @Test func anotherChangeStillWaitingSaysNothing() async {
+    let phone = Phone { path in path == "/healthz" ? .fails(.timedOut) : .never }
+    await phone.learnsItIsOffline()
+    let correction = Task { try await phone.api.addCorrection("coffee", text: "It’s a V60") }
+    defer { correction.cancel() }
+    let waited = await ContinuousClock().measure {
+      await #expect(throws: APIError.noAnswer) { try await phone.api.setDone(Self.id, true) }
+    }
+    #expect(phone.asked.contains("/wiki/coffee/corrections"))
+    #expect(waited < .seconds(10))
+  }
+
+  @Test func theNextChangeAfterOneWithoutAnAnswerIsChecked() async {
+    var tries = 0
+    let phone = Phone { path in
+      if path == "/healthz" { return .fails(.timedOut) }
+      tries += 1
+      return tries == 1 ? .fails(.timedOut) : .never
+    }
+    await #expect(throws: APIError.noAnswer) { try await phone.api.setDone(Self.id, true) }
+    #expect(!phone.api.isOffline)
+    let waited = await ContinuousClock().measure {
+      await #expect(throws: APIError.noAnswer) { try await phone.api.setDone(Self.id, true) }
+    }
+    #expect(waited < .seconds(10))
+  }
+
   @Test func anythingAnsweredSinceMeansTheServerIsThere() async throws {
     let phone = Phone { path in
       switch path {
@@ -85,10 +112,16 @@ import Testing
   }
 
   @Test func deletingWhatAnEarlierTryDeletedIsNotAnError() async throws {
-    let gone = Phone { _ in .now(status: 404) }
+    let gone = Phone { path in
+      .now(status: 404, #"{"detail":"\#(path.hasPrefix("/lists") ? "List" : "Item") not found"}"#)
+    }
+    await gone.learnsItIsOffline()
     try await gone.api.deleteItem(Self.id)
+    #expect(!gone.api.isOffline)
     try await gone.api.deleteList(Self.id)
-    await #expect(throws: APIError.http(404, "")) { try await gone.api.setDone(Self.id, true) }
+    await #expect(throws: APIError.http(404, "Item not found")) { try await gone.api.setDone(Self.id, true) }
+    let proxy = Phone { _ in .now(status: 404, #"{"detail":"Not Found"}"#) }
+    await #expect(throws: APIError.http(404, "Not Found")) { try await proxy.api.deleteItem(Self.id) }
     let broken = Phone { _ in .now(status: 500) }
     await #expect(throws: APIError.http(500, "")) { try await broken.api.deleteItem(Self.id) }
   }
@@ -109,7 +142,7 @@ import Testing
     }
     for path in [
       "/ask/stream", "/ingest", "/ingest/file", "/chats/x", "/auth/session/refresh", "/auth/signin", "/auth/signout",
-      "/auth/me", "/ai/keys/x", "/devices/register",
+      "/auth/me", "/ai/keys/x", "/devices/register", "/wiki/x/corrections",
     ] {
       #expect(!APIClient.checksServer(method: "POST", path: path))
     }
@@ -128,12 +161,12 @@ import Testing
 
 private final class Phone {
   enum Answer {
-    case after(Duration, status: Int = 200)
+    case after(Duration, status: Int = 200, body: String = "[]")
     case fails(URLError.Code, after: Duration = .zero)
     case never
 
     static let now = Answer.after(.zero)
-    static func now(status: Int) -> Answer { .after(.zero, status: status) }
+    static func now(status: Int, _ body: String = "[]") -> Answer { .after(.zero, status: status, body: body) }
   }
 
   static var all: [String: Phone] = [:]
@@ -154,6 +187,7 @@ private final class Phone {
     api = APIClient(saves: saves, store: store, http: URLSession(configuration: config))
     let user = User(id: UUID(), email: "e@x.com", displayName: nil, createdAt: .now)
     store.save(Session(accessToken: "a", refreshToken: "r", user: user))
+    Keychain.delete("test-away-\(name)")  // the store keeps its copy in memory
     Self.all[name] = self
   }
 
@@ -187,9 +221,9 @@ private nonisolated final class PhoneConnection: URLProtocol {
   @MainActor private func reply() async {
     let url = request.url!, phone = Phone.all[request.value(forHTTPHeaderField: Self.header)!]!
     switch phone.reply(to: url) {
-    case .after(let wait, let status):
+    case .after(let wait, let status, let body):
       try? await Task.sleep(for: wait)
-      send(url, status, Data("[]".utf8))
+      send(url, status, Data(body.utf8))
       client?.urlProtocolDidFinishLoading(self)
     case .fails(let code, let wait):
       try? await Task.sleep(for: wait)
