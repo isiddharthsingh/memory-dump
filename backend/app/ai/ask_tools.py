@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.analyze import KINDS
-from app.ai.retrieval import SOURCES, Candidate, Filters, NotEmbedded, Scope, hybrid_search
+from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, SearchFailed, hybrid_search
 from app.db.models import Item, TopicPage
 
 SEARCH_CHUNKS = 8
@@ -223,7 +223,7 @@ class Toolbox:
                 filters=self._filters(args) or None,
                 per_parent=None if self.scope is not None and self.scope.one_item else PER_SOURCE,
             )
-        except NotEmbedded as exc:
+        except SearchFailed as exc:
             raise LookupError(
                 "The search isn't working right now: there may be saves it didn't find."
             ) from exc

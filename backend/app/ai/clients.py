@@ -74,7 +74,9 @@ def _voyage(route: Route, timeout_s: float | None = None) -> voyageai.AsyncClien
 
 
 _breakers = {"anthropic": _Breaker("anthropic"), "voyage": _Breaker("voyage")}
-_own_voyage: dict[uuid.UUID | None, _Breaker] = {}
+# What someone waits for: one of Voyage's two calls still answering mustn't hide that the other
+# doesn't. By call and by whose key it is.
+_waited: dict[tuple[str, uuid.UUID | None], _Breaker] = {}
 
 _ACQUIRE = """
 local t = redis.call('TIME')
@@ -142,6 +144,9 @@ async def _calling(provider: str, slot_wait_s: float | None = None) -> AsyncIter
     async with _slot(provider, _cap(limit), slot_wait_s):
         try:
             yield
+        except ProviderUnavailable:
+            # Given up on before the call was made.
+            raise
         except Exception as exc:
             breaker.failed(exc)
             PROVIDER_CALLS.labels(provider, "transient" if is_transient(exc) else "error").inc()
@@ -169,6 +174,8 @@ async def _calling_own(route: Route, slot_wait_s: float | None = None) -> AsyncI
         try:
             with _as_provider_errors(route.provider):
                 yield
+        except ProviderUnavailable:
+            raise
         except Exception as exc:
             PROVIDER_CALLS.labels(label, "transient" if is_transient(exc) else "error").inc()
             raise
@@ -182,11 +189,9 @@ def _call(route: Route, slot_wait_s: float | None = None) -> AbstractAsyncContex
 
 
 @asynccontextmanager
-async def _waited_for(route: Route) -> AsyncIterator[None]:
+async def _waited_for(route: Route, call: Literal["embed", "rerank"]) -> AsyncIterator[None]:
     limit = get_settings().voyage_query_timeout_s
-    breaker = _breakers["voyage"]
-    if route.own:
-        breaker = _own_voyage.setdefault(route.user_id, _Breaker("voyage"))
+    breaker = _waited.setdefault((call, route.user_id), _Breaker("voyage"))
     breaker.check()
     try:
         async with _call(route, limit):
@@ -198,11 +203,9 @@ async def _waited_for(route: Route) -> AsyncIterator[None]:
             except TimeoutError as exc:
                 raise voyage_error.Timeout(f"no answer in {limit:g}s") from exc
     except Exception as exc:
-        if route.own:
-            breaker.failed(exc)
+        breaker.failed(exc)
         raise
-    if route.own:
-        breaker.succeeded()
+    breaker.succeeded()
 
 
 def _sdk(route: Route, timeout_s: float | None) -> Any:
@@ -450,7 +453,7 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
     voyage = _voyage(route)
     out: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH):
-        async with _waited_for(route) if input_type == "query" else _call(route):
+        async with _waited_for(route, "embed") if input_type == "query" else _call(route):
             result = await voyage.embed(
                 texts=texts[start : start + EMBED_BATCH],
                 model=model,
@@ -465,7 +468,7 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
 async def voyage_rerank(query: str, documents: list[str], top_k: int) -> list[tuple[int, float]]:
     route = await routing.voyage()
     model = get_settings().voyage_rerank_model
-    async with _waited_for(route):
+    async with _waited_for(route, "rerank"):
         result = await _voyage(route).rerank(
             query=query, documents=documents, model=model, top_k=top_k
         )

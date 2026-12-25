@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embed import embed_query, rerank
 from app.config import get_settings
+from app.errors import ProviderUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -20,8 +21,8 @@ CandidateKind = Literal["item", "topic_page"]
 SOURCES = ("youtube", "twitter", "instagram", "reddit", "web", "pdf", "image")
 
 
-class NotEmbedded(Exception):
-    """No keyword matched and the query couldn't be embedded: there may still be a match."""
+class SearchFailed(Exception):
+    """No keyword matched and Voyage couldn't search by meaning: there may still be a match."""
 
     def __init__(self, reason: BaseException) -> None:
         super().__init__(repr(reason))
@@ -298,7 +299,13 @@ async def hybrid_search(
     scope: Scope | None = None,
     filters: Filters | None = None,
     per_parent: int | None = None,
+    not_embedded: BaseException | None = None,
 ) -> list[Candidate]:
+    async def by_meaning() -> list[float]:
+        if not_embedded is not None:
+            raise not_embedded
+        return await embed_query(query)
+
     async def by_keyword() -> list[Candidate]:
         found = await _lexical_search(session, query, candidate_limit, user_id, scope, filters)
         # The embedding can take seconds more: give the connection back meanwhile.
@@ -307,18 +314,18 @@ async def hybrid_search(
 
     clock = asyncio.get_running_loop().time
     started = clock()
-    embedded, lexical = await asyncio.gather(
-        embed_query(query), by_keyword(), return_exceptions=True
-    )
+    embedded, lexical = await asyncio.gather(by_meaning(), by_keyword(), return_exceptions=True)
     if isinstance(lexical, BaseException):
         raise lexical
     qv: list[float] | None = None
     if isinstance(embedded, BaseException):
         log.warning("query embedding failed, searching by keyword only", exc_info=embedded)
         if not lexical:
-            raise NotEmbedded(embedded)
-        # Voyage has had all the time it gets from someone waiting: don't ask it to rerank too.
-        if clock() - started >= get_settings().voyage_query_timeout_s:
+            raise SearchFailed(embedded)
+        # Voyage is out, or has had all the time it gets from someone waiting: don't ask it to
+        # rerank too.
+        waited = clock() - started >= get_settings().voyage_query_timeout_s
+        if waited or not_embedded is not None or isinstance(embedded, ProviderUnavailable):
             use_reranker = False
     else:
         qv = embedded
@@ -364,7 +371,9 @@ async def hybrid_search(
                 c for c in reranked if c.score >= min_score or (c.kind, str(c.chunk_id)) in keyword
             ]
         return _cap(reranked, per_parent)[:final_limit]
-    except Exception:
+    except Exception as exc:
         if min_score is not None:
             fused_candidates = [c for c in fused_candidates if (c.kind, str(c.chunk_id)) in keyword]
+            if not fused_candidates:
+                raise SearchFailed(exc) from None
         return _cap(fused_candidates, per_parent)[:final_limit]

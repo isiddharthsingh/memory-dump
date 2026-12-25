@@ -75,7 +75,7 @@ def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
 def breaker(monkeypatch: pytest.MonkeyPatch) -> Breaker:
     fresh = Breaker("voyage")
     monkeypatch.setitem(clients._breakers, "voyage", fresh)
-    monkeypatch.setattr(clients, "_own_voyage", {})
+    monkeypatch.setattr(clients, "_waited", {})
     monkeypatch.setattr(get_settings(), "voyage_query_timeout_s", LIMIT_S)
     return fresh
 
@@ -109,6 +109,16 @@ def ramen(account: tuple[dict[str, str], uuid.UUID]) -> uuid.UUID:
         )
     engine.dispose()
     return item_id
+
+
+def _use_own_key(
+    client: TestClient, auth: dict[str, str], voyage: Voyage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(clients.voyageai, "AsyncClient", lambda **_: voyage)
+    monkeypatch.setattr(get_settings(), "keys_secret", "test-secret-" + "x" * 32)
+    key = {"key": "pa-test-0123456789abcdVOYG"}
+    assert client.put("/v1/ai/keys/voyage", json=key, headers=auth).status_code == 200
+    voyage.calls.clear()
 
 
 def _search(client: TestClient, auth: dict[str, str]) -> list[str]:
@@ -171,11 +181,7 @@ def test_a_voyage_that_stays_silent_is_skipped_then_tried_again(
 ) -> None:
     auth, user_id = account
     if own:
-        monkeypatch.setattr(clients.voyageai, "AsyncClient", lambda **_: voyage)
-        monkeypatch.setattr(get_settings(), "keys_secret", "test-secret-" + "x" * 32)
-        key = {"key": "pa-test-0123456789abcdVOYG"}
-        assert client.put("/v1/ai/keys/voyage", json=key, headers=auth).status_code == 200
-        voyage.calls.clear()
+        _use_own_key(client, auth, voyage, monkeypatch)
 
     voyage.act = silence
     for _ in range(Breaker.THRESHOLD):
@@ -184,13 +190,41 @@ def test_a_voyage_that_stays_silent_is_skipped_then_tried_again(
     assert _search(client, auth) == [str(ramen)]
     assert len(voyage.calls) == Breaker.THRESHOLD
 
-    opened = clients._own_voyage[user_id] if own else breaker
-    assert opened.open_until and (breaker.failures == 0) == own
-    opened.open_until = time.monotonic()
+    opened = (
+        [clients._waited["embed", user_id]] if own else [clients._waited["embed", None], breaker]
+    )
+    assert all(b.open_until for b in opened) and (breaker.failures == 0) == own
+    for b in opened:
+        b.open_until = time.monotonic()
     voyage.act = answer
     assert _search(client, auth) == [str(ramen)]
     assert voyage.calls[Breaker.THRESHOLD :] == ["embed", "rerank"]
-    assert opened.failures == 0
+    assert [b.failures for b in opened] == [0] * len(opened)
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_a_reranker_that_stays_silent_is_skipped_while_embedding_goes_on(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+    own: bool,
+) -> None:
+    async def only_embed() -> None:
+        if voyage.calls[-1] == "rerank":
+            await silence()
+
+    auth, _ = account
+    if own:
+        _use_own_key(client, auth, voyage, monkeypatch)
+    voyage.act = only_embed
+    for _ in range(Breaker.THRESHOLD):
+        assert _search(client, auth) == [str(ramen)]
+    assert voyage.calls == ["embed", "rerank"] * Breaker.THRESHOLD
+    voyage.calls.clear()
+    assert _search(client, auth) == [str(ramen)]
+    assert voyage.calls == ["embed"]
 
 
 async def test_only_what_someone_waits_for_is_cut_short(voyage: Voyage) -> None:
@@ -232,6 +266,38 @@ def test_a_search_that_found_nothing_by_keyword_says_voyage_is_out(
         resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
         assert resp.status_code == 503, resp.text
         assert "Try again" in resp.json()["detail"]
+
+
+def test_a_match_the_reranker_never_judged_is_a_failed_search_not_an_empty_one(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+) -> None:
+    async def only_embed() -> None:
+        if voyage.calls[-1] == "rerank":
+            await silence()
+
+    voyage.act = only_embed
+    resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
+    assert voyage.calls == ["embed", "rerank"]
+    assert resp.status_code == 503, resp.text
+
+
+def test_a_search_on_a_rejected_key_says_so_instead_of_finding_nothing(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def rejected() -> None:
+        raise voyage_error.AuthenticationError("Provided API key is invalid.", None, 401)
+
+    _use_own_key(client, account[0], voyage, monkeypatch)
+    voyage.act = rejected
+    resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
+    assert resp.status_code == 424, resp.text
+    assert resp.json()["detail"] == "Voyage didn't accept your API key. Check it in Settings."
 
 
 class Claude:
@@ -294,6 +360,8 @@ def test_ask_still_answers_from_what_the_keywords_found(
     voyage.act = silence
     resp = client.post("/v1/ask", json={"question": "Ramen?"}, headers=account[0])
     assert resp.status_code == 200 and resp.json()["answer"] == "Ichiran."
+    # Not waited for again to search without the source.
+    assert voyage.calls == ["embed"]
     assert f"[item:{ramen}]" in fake.context
 
 

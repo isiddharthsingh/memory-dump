@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import re
 import uuid
@@ -16,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.ask_tools import TOOLS, StreamStep, Toolbox, echo, format_chunks, lookups
 from app.ai.clients import claude_json, claude_stream
-from app.ai.retrieval import SOURCES, Candidate, Filters, NotEmbedded, Scope, hybrid_search
+from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, SearchFailed, hybrid_search
 from app.config import get_settings
 from app.db.models import Item, TopicPage
 
@@ -237,7 +236,9 @@ async def retrieve(
     plan = await plan_query(question, history, today or datetime.now(tz).date(), tz)
     one_item = scope is not None and scope.one_item
 
-    async def search(filters: Filters | None) -> list[Candidate]:
+    async def search(
+        filters: Filters | None, not_embedded: BaseException | None = None
+    ) -> list[Candidate]:
         return await hybrid_search(
             session,
             plan.query,
@@ -246,15 +247,20 @@ async def retrieve(
             scope=scope,
             filters=filters,
             per_parent=None if one_item else PER_SOURCE,
+            not_embedded=not_embedded,
         )
 
+    # The query is the same without the filters: don't wait on Voyage for it twice.
+    not_embedded: BaseException | None = None
     if plan.filters:
-        with contextlib.suppress(NotEmbedded):
+        try:
             if chunks := await search(plan.filters):
                 return chunks
+        except SearchFailed as exc:
+            not_embedded = exc.reason
     try:
-        return await search(None)
-    except NotEmbedded as exc:
+        return await search(None, not_embedded)
+    except SearchFailed as exc:
         raise exc.reason from exc
 
 
