@@ -45,7 +45,7 @@ This starts Postgres, Redis, the SuperTokens core (accounts and sessions),
 SeaweedFS (uploaded files and their thumbnails), the api and the worker; a one-off `migrate` service runs the migrations before the
 api and worker start. `docker compose up` merges `docker-compose.override.yml`
 (published database ports, hot reload); in production run
-`docker compose -f docker-compose.yml up -d` behind a TLS-terminating proxy.
+`docker compose -f docker-compose.yml up -d --build` behind a TLS-terminating proxy.
 Smoke test:
 
 ```bash
