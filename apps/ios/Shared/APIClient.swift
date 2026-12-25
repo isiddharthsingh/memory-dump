@@ -21,14 +21,20 @@ final class APIClient {
   private(set) var updateRequired: String?
   var onUpdateRequired: ((String) -> Void)?
 
+  let saves: SavedResponses
+  let store: SessionStore
   private let savedOnly: Bool
-  private let saves = SavedResponses.shared
-  private let store = SessionStore.shared
-  private let http = APIClient.session
+  private let http: URLSession
   private let decoder = JSONDecoder.api
 
-  private init(savedOnly: Bool = false) {
+  init(
+    savedOnly: Bool = false, saves: SavedResponses = .shared, store: SessionStore = .shared,
+    http: URLSession = APIClient.session
+  ) {
     self.savedOnly = savedOnly
+    self.saves = saves
+    self.store = store
+    self.http = http
   }
 
   func listItems(
@@ -441,7 +447,8 @@ final class APIClient {
         if let cached { req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match") }
         return req
       } perform: { req in
-        try await self.http.data(for: req)
+        try await Self.checksServer(method: method, path: path)
+          ? self.answer(to: req) : self.http.data(for: req)
       }
       isOffline = false
       if resp.statusCode == 304, let cached { return (cached.data, resp) }
@@ -454,6 +461,56 @@ final class APIClient {
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
       throw error
     }
+  }
+
+  static func checksServer(method: String, path: String) -> Bool {
+    method != "GET"
+      && ["/items/", "/lists", "/lines/", "/search"].contains(where: path.hasPrefix)
+  }
+
+  private func answer(to change: URLRequest) async throws -> (Data, URLResponse) {
+    changesWaiting += 1
+    defer { changesWaiting -= 1 }
+    do {
+      return try await withThrowingTaskGroup(of: (Data, URLResponse)?.self) { group in
+        defer { group.cancelAll() }
+        group.addTask { try await self.http.data(for: change) }
+        group.addTask {
+          if await self.isServerGone() { throw APIError.noAnswer }
+          return nil
+        }
+        while let answer = try await group.next() {
+          if let answer { return answer }
+        }
+        throw APIError.noAnswer
+      }
+    } catch let error as URLError where Self.unanswered.contains(error.code) {
+      throw APIError.noAnswer
+    }
+  }
+
+  private static let unanswered: Set<URLError.Code> = [
+    .timedOut, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .networkConnectionLost,
+  ]
+  private static let checkTimeout: TimeInterval = 4
+  /// Its own connection, which pictures and slow answers can't hold up.
+  @ObservationIgnored private lazy var checks = URLSession(configuration: http.configuration)
+
+  @ObservationIgnored private var answers = 0
+  @ObservationIgnored private var waiting = 0
+  @ObservationIgnored private var changesWaiting = 0
+
+  /// Looks only once a read has failed. An answer to anything since the change was sent means the link is
+  /// slow, not dead. So can a read still waiting, such as a picture: iOS ends one after 10 s of silence.
+  private func isServerGone() async -> Bool {
+    guard let check = try? request("/healthz", token: nil, timeout: Self.checkTimeout) else { return false }
+    let before = answers
+    while (try? await Task.sleep(for: .seconds(1))) != nil, answers == before {
+      guard isOffline else { continue }
+      if (try? await checks.data(for: check)) != nil { return false }
+      if waiting == changesWaiting, answers == before, !Task.isCancelled { return true }
+    }
+    return false
   }
 
   static func everyPage<T: Identifiable>(
@@ -507,6 +564,8 @@ final class APIClient {
     perform: (URLRequest) async throws -> (R, URLResponse),
     detail: (R) async throws -> Data = { $0 as? Data ?? Data() }
   ) async throws -> (R, HTTPURLResponse) {
+    waiting += 1
+    defer { waiting -= 1 }
     guard !savedOnly else { throw APIError.notSaved }
     if let updateRequired { throw APIError.updateRequired(updateRequired) }
     guard var session = store.current() else { throw APIError.signedOut }
@@ -516,6 +575,7 @@ final class APIClient {
       (result, resp) = try await perform(make(session.accessToken))
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    answers += 1
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
         store.expire()

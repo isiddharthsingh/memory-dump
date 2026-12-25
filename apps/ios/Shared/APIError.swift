@@ -31,6 +31,7 @@ enum APIError: LocalizedError, Equatable {
   case refused(Refusal)
   case auth(String)
   case notSaved
+  case noAnswer
   case updateRequired(String)
 
   init(status: Int, body: Data, response: HTTPURLResponse?) {
@@ -56,6 +57,7 @@ enum APIError: LocalizedError, Equatable {
     case .refused(let refusal): refusal.detail
     case .auth(let message): message
     case .notSaved: "Not saved on this phone yet."
+    case .noAnswer: "Memory Dump didn’t answer. Check your connection and try again."
     case .updateRequired(let detail):
       detail.isEmpty ? "This version of Memory Dump is no longer supported. Update the app." : detail
     }
@@ -73,7 +75,7 @@ extension Error {
   var isUnreachable: Bool {
     if let error = self as? URLError { return error.code != .cancelled }
     if case .http(let status, _, _)? = self as? APIError { return [502, 503, 504].contains(status) }
-    return false
+    return self as? APIError == .noAnswer
   }
 
   var retryAfter: TimeInterval? {
