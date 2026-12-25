@@ -1,7 +1,8 @@
+import asyncio
 import base64
 import io
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from typing import Any
 
 import httpx
@@ -13,6 +14,7 @@ from sqlalchemy import create_engine, insert, select, update
 from app import thumbnails
 from app.ai import embed
 from app.ai.analyze import Analysis
+from app.ai.providers import VisionResult
 from app.config import get_settings
 from app.db.models import EMBED_DIM, Item
 from app.extractors import instagram, webpage
@@ -21,7 +23,7 @@ from app.main import app
 from app.storage import get_storage
 from app.workers import ingest as ingest_worker
 from app.workers import keep_pictures
-from app.workers.ingest import ingest_item
+from app.workers.ingest import ingest_file, ingest_item
 from tests.conftest import Handler, signup
 
 CDN = "https://scontent-lga3-1.cdninstagram.com/v/t51/cover.jpg?oe=6A000000"
@@ -192,6 +194,176 @@ def test_a_later_read_without_a_picture_it_can_keep_leaves_the_copy(
     assert _thumbnail(db, none) == thumbnails.path(none)
     assert _thumbnail(db, link) == thumbnails.path(link)
     assert _thumbnail(db, fresh) == EXPIRED
+
+
+class Provider:
+    """Claude and the drawing, each doing what a test says."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.drawing = asyncio.Event()
+        self.draws_on = False
+        self.stopped = False
+        self.refuses = False
+
+        class Extractor:
+            async def extract(self, url: str, share_text: str | None = None) -> ExtractedContent:
+                if url.endswith(".pdf"):
+                    return ExtractedContent(title="Paper", pdf=b"%PDF-1.4")
+                return ExtractedContent(
+                    title="Reel", thumbnail_url=CDN, extra={"image_b64": "YWJj"}
+                )
+
+        monkeypatch.setattr(ingest_worker, "get_extractor", lambda source: Extractor())
+        monkeypatch.setattr(ingest_worker, "get_vision_provider", lambda: self)
+        monkeypatch.setattr(ingest_worker, "analyze", self.analyze)
+        monkeypatch.setattr(thumbnails, "draw", self.draw)
+
+    async def draw(self, data: bytes, mime: str) -> bytes:
+        self.drawing.set()
+        try:
+            if self.draws_on:
+                await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.stopped = True
+            raise
+        return b"drawn"
+
+    async def analyze(self, content: ExtractedContent, **_: Any) -> Analysis:
+        async with asyncio.timeout(5):
+            await self.drawing.wait()
+        if self.refuses:
+            await asyncio.sleep(0.2)
+            raise ValueError("Claude can't read it")
+        return Analysis("Read", "Read.", [], [], [], [], [])
+
+    async def analyze_pdf(self, data: bytes, filename: str) -> VisionResult:
+        return VisionResult(await self.analyze(ExtractedContent()), "")
+
+    async def analyze_image(self, data: bytes, mime_type: str) -> VisionResult:
+        return VisionResult(await self.analyze(ExtractedContent()), "")
+
+
+async def _bytes(data: bytes) -> AsyncIterator[bytes]:
+    yield data
+
+
+REEL = "https://www.instagram.com/reel/video/"
+PDF = "https://example.com/paper.pdf"
+UPLOAD = "file://upload/shot.png"
+
+
+@pytest.mark.parametrize("url", [REEL, PDF, UPLOAD])
+def test_the_picture_is_drawn_while_claude_reads(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    embedded: None,
+    url: str,
+) -> None:
+    _, user_id = account
+    Provider(monkeypatch)
+    upload = f"{uuid.uuid4()}.png" if url == UPLOAD else None
+    item_id = _item(db, user_id, url, upload_key=upload, upload_mime="image/png")
+    run, store = client.portal.call, get_storage()
+    if upload:
+        run(store.save, upload, _bytes(b"png"))
+    try:
+        ingest = ingest_file if upload else ingest_item
+        assert run(ingest, {"job_try": 1}, str(item_id), 0) == "ready"
+        assert _thumbnail(db, item_id) == thumbnails.path(item_id)
+        assert run(store.read, thumbnails.key(item_id)) == b"drawn"
+    finally:
+        for key in (upload, thumbnails.key(item_id)):
+            if key:
+                run(store.delete, key)
+
+
+@pytest.mark.parametrize("draws_on", [False, True])
+def test_a_refused_reading_stops_the_drawing_and_leaves_an_earlier_picture(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    embedded: None,
+    draws_on: bool,
+) -> None:
+    _, user_id = account
+    provider = Provider(monkeypatch)
+    provider.refuses, provider.draws_on = True, draws_on
+    item_id = _item(db, user_id, REEL)
+    run, store = client.portal.call, get_storage()
+    run(store.save, thumbnails.key(item_id), _bytes(b"earlier"))
+    try:
+        assert run(ingest_item, {"job_try": 1}, str(item_id), 0) == "failed"
+        with db.connect() as conn:
+            row = conn.execute(select(Item.status, Item.error).where(Item.id == item_id)).one()
+        assert tuple(row) == ("failed", "ValueError: Claude can't read it")
+        assert provider.stopped == draws_on
+        assert run(store.read, thumbnails.key(item_id)) == b"earlier"
+    finally:
+        run(store.delete, thumbnails.key(item_id))
+
+
+def test_a_cancelled_save_stops_the_drawing(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    embedded: None,
+) -> None:
+    _, user_id = account
+    provider = Provider(monkeypatch)
+    provider.draws_on = True
+    item_id = _item(db, user_id, REEL)
+
+    async def cancelled() -> set[asyncio.Task[Any]]:
+        others = asyncio.all_tasks()
+        job = asyncio.create_task(ingest_item({"job_try": 1}, str(item_id), 0))
+        async with asyncio.timeout(5):
+            await provider.drawing.wait()
+        job.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await job
+        return asyncio.all_tasks() - others
+
+    assert client.portal.call(cancelled) == set()
+    assert provider.stopped
+    with pytest.raises(FileNotFoundError):
+        client.portal.call(get_storage().read, thumbnails.key(item_id))
+
+
+def test_storage_being_down_costs_a_link_its_copy_and_a_pdf_its_save(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    embedded: None,
+) -> None:
+    _, user_id = account
+    provider = Provider(monkeypatch)
+    provider.drawing.set()
+
+    async def down(key: str, chunks: AsyncIterator[bytes]) -> None:
+        raise RuntimeError("storage is down")
+
+    monkeypatch.setattr(get_storage(), "save", down)
+    run = client.portal.call
+    reel, pdf, refused = (_item(db, user_id, url) for url in (REEL, PDF, f"{PDF}?2.pdf"))
+    assert run(ingest_item, {"job_try": 1}, str(reel), 0) == "ready"
+    assert _thumbnail(db, reel) == CDN
+    assert run(ingest_item, {"job_try": 1}, str(pdf), 0) == "failed"
+    provider.refuses = True
+    assert run(ingest_item, {"job_try": 1}, str(refused), 0) == "failed"
+    with db.connect() as conn:
+        errors = {
+            item_id: conn.scalar(select(Item.error).where(Item.id == item_id))
+            for item_id in (pdf, refused)
+        }
+    assert errors == {
+        pdf: "RuntimeError: storage is down",
+        refused: "ValueError: Claude can't read it",
+    }
 
 
 def test_keep_pictures_gives_earlier_saves_a_copy(
