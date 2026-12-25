@@ -259,4 +259,80 @@ import Testing
     #expect(app.current() == replaced(session("1", user: consented), by: "new"))
     #expect(SessionStore(key: key).current() == app.current())
   }
+
+  private func send(
+    with store: SessionStore, _ answer: (_ authorization: String?) -> HTTPURLResponse
+  ) async throws {
+    let api = APIClient(store: store)
+    _ = try await api.authorized { token in
+      try api.request("/items", token: token)
+    } perform: { req in
+      (Data(), answer(req.value(forHTTPHeaderField: "Authorization")))
+    }
+  }
+
+  @Test func theNextRequestSendsTheReplacementTheLastAnswerCarried() async throws {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    var sent: [String?] = []
+    for replacement in ["new", nil] {
+      try await send(with: app) {
+        sent.append($0)
+        return answer(replacement)
+      }
+    }
+    #expect(sent == ["Bearer access-1", "Bearer new"])
+    #expect(app.current() == replaced(session("1"), by: "new"))
+  }
+
+  @Test func theRetryAfterARefreshKeepsItsOwnReplacement() async throws {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    share.save(session("2"))
+    var sent: [String?] = []
+    try await send(with: app) {
+      sent.append($0)
+      return sent.count == 1 ? answer("old", status: 401) : answer("new")
+    }
+    #expect(sent == ["Bearer access-1", "Bearer access-2"])
+    #expect(app.current() == replaced(session("2"), by: "new"))
+  }
+
+  @Test func aRefusedRetryEndsTheSession() async {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    var signedOut = false
+    app.onSignedOut = { signedOut = true }
+    app.save(session("1"))
+    share.save(session("2"))
+    await #expect(throws: APIError.self) {
+      try await send(with: app) { _ in answer("new", status: 401) }
+    }
+    #expect(app.current() == nil)
+    #expect(signedOut)
+    #expect(SessionStore(key: key).current() == nil)
+  }
+
+  @Test func aRefusedRetryLeavesTheAccountSignedInSinceAlone() async {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    defer { app.clear() }
+    let other = User(id: UUID(), email: "b@x.com", displayName: nil, createdAt: Self.user.createdAt)
+    var signedOut = false
+    app.onSignedOut = { signedOut = true }
+    app.save(session("1"))
+    share.save(session("2"))
+    await #expect(throws: APIError.self) {
+      try await send(with: app) { authorization in
+        if authorization == "Bearer access-2" { app.save(session("3", user: other)) }
+        return answer(nil, status: 401)
+      }
+    }
+    #expect(app.current() == session("3", user: other))
+    #expect(!signedOut)
+    #expect(SessionStore(key: key).current() == session("3", user: other))
+  }
 }
