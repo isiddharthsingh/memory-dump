@@ -11,6 +11,7 @@ import structlog
 from sqlalchemy import delete, exists, func, select
 
 from app import kv
+from app.ai import clients
 from app.ai.analyze import Analysis
 from app.ai.embed import chunk_text, embed_chunks
 from app.ai.synthesize import embed_page_chunks
@@ -173,6 +174,7 @@ async def _main(user_id: uuid.UUID | None) -> Counts:
         return await reembed(user_id)
     finally:
         await kv.close()
+        await clients.close()
         await get_engine().dispose()
 
 
