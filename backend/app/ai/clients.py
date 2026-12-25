@@ -176,6 +176,8 @@ def _as_provider_errors(provider: str) -> Iterator[None]:
         raise wire.ProviderError(provider, None, repr(exc)) from exc
     except voyage_error.VoyageError as exc:
         raise wire.ProviderError(provider, exc.http_status, str(exc)) from exc
+    except aiohttp.ClientError as exc:
+        raise wire.ProviderError(provider, None, repr(exc)) from exc
 
 
 @asynccontextmanager
