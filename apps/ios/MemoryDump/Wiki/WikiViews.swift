@@ -215,6 +215,14 @@ struct TopicTile: View {
   }
 }
 
+protocol WikiSource {
+  func wikiPage(_ slug: String) async throws -> TopicPageDetail
+  func wiki(limit: Int) async throws -> [TopicPageSummary]
+  func item(_ id: UUID) async throws -> ItemDetail
+}
+
+extension APIClient: WikiSource {}
+
 @Observable
 final class WikiPageModel {
   let slug: String
@@ -226,7 +234,17 @@ final class WikiPageModel {
   private(set) var titles: [String: String] = [:]
   private(set) var rewriting = false
 
-  init(slug: String) { self.slug = slug }
+  private let api: any WikiSource & Sendable
+  private let phone: any WikiSource
+  private var fetched: Set<String> = []
+
+  init(
+    slug: String, api: any WikiSource & Sendable = APIClient.shared, phone: any WikiSource = APIClient.saved
+  ) {
+    self.slug = slug
+    self.api = api
+    self.phone = phone
+  }
 
   private static let rewritePolls = 20
   private static let rewritePollInterval: Duration = .seconds(3)
@@ -234,12 +252,14 @@ final class WikiPageModel {
   var title: String { page.map { Format.topicTitle($0.title) } ?? "" }
 
   func load() async {
-    if page == nil, let saved = try? await APIClient.saved.wikiPage(slug) {
-      show(saved, list: try? await APIClient.saved.wiki(limit: APIClient.wikiLimit))
+    if page == nil, let saved = try? await phone.wikiPage(slug) {
+      show(saved, list: try? await phone.wiki(limit: APIClient.wikiLimit))
     }
     do {
-      async let pageResult = APIClient.shared.wikiPage(slug)
-      async let list = try? APIClient.shared.wiki(limit: APIClient.wikiLimit)
+      async let pageResult = api.wikiPage(slug)
+      async let list = try? api.wiki(limit: APIClient.wikiLimit)
+      // After the page is asked for: the sources' pictures can take every connection.
+      await showSavedSources()
       let page = try await pageResult
       show(page, list: await list)
       error = nil
@@ -286,13 +306,20 @@ final class WikiPageModel {
     }
   }
 
-  private func loadSources() async {
-    let missing = order.filter { sources[$0] == nil }.compactMap { id in UUID(uuidString: id).map { (id, $0) } }
-    for (id, uuid) in missing {
-      if let item = try? await APIClient.saved.item(uuid) { sources[id] = item }
+  private func showSavedSources() async {
+    for id in order where sources[id] == nil {
+      if let uuid = UUID(uuidString: id), let item = try? await phone.item(uuid) { sources[id] = item }
     }
-    for (id, uuid) in missing {
-      if let item = try? await APIClient.shared.item(uuid) { sources[id] = item }
+  }
+
+  /// Missing ones first, then the rest. One that fails is asked for again in its place.
+  private func loadSources() async {
+    await showSavedSources()
+    let stale = order.filter { !fetched.contains($0) }
+    for id in stale.filter({ sources[$0] == nil }) + stale where !fetched.contains(id) {
+      guard let uuid = UUID(uuidString: id), let item = try? await api.item(uuid) else { continue }
+      sources[id] = item
+      fetched.insert(id)
     }
   }
 }
