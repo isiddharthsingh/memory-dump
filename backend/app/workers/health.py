@@ -18,13 +18,19 @@ def _ask(redis: BufferedRWPair, *words: str) -> bytes:
     redis.write(b"*%d\r\n" % len(sent) + b"".join(b"$%d\r\n%b\r\n" % (len(w), w) for w in sent))
     redis.flush()
     reply = redis.readline()
-    if not reply or reply.startswith(b"-"):
-        raise ConnectionError(f"{words[0]}: {reply.decode().strip() or 'Redis hung up'}")
-    return redis.read(max(int(reply[1:]), 0)) if reply.startswith(b"$") else reply
+    if reply and not reply.startswith((b"+", b"$")):
+        raise ConnectionError(f"{words[0]}: {reply.decode(errors='replace').strip()}")
+    size = max(int(reply[1:]), 0) if reply.startswith(b"$") else 0
+    value = redis.read(size)
+    if not reply or len(value) < size:
+        raise ConnectionError(f"{words[0]}: Redis hung up")
+    return value
 
 
 def heartbeat(url: str) -> bytes:
     to = urlsplit(url)
+    if to.scheme not in ("redis", "rediss"):
+        raise ValueError("this check reads only redis:// and rediss:// addresses")
     host = to.hostname or "localhost"
     database = int(parse_qs(to.query).get("db", [to.path.strip("/") or "0"])[0])
     connection = socket.create_connection((host, to.port or 6379))
@@ -47,7 +53,7 @@ def main() -> None:
     faulthandler.dump_traceback_later(DEADLINE_S, exit=True)
     found = heartbeat(os.environ["REDIS_URL"])
     if not found:
-        sys.exit(f"{KEY} is gone from Redis: the worker stopped renewing it")
+        sys.exit(f"{KEY} is not in Redis: the worker isn't renewing it")
     sys.stdout.buffer.write(found)
 
 

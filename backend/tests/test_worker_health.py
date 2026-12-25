@@ -65,7 +65,10 @@ class _Client(socketserver.StreamRequestHandler):
                 size = int(self.rfile.readline()[1:])
                 words.append(self.rfile.read(size + 2)[:-2].decode())
             self.server.heard.append(words)
-            self.wfile.write(self.server.replies.get(words[0], b"+OK\r\n"))
+            reply = self.server.replies.get(words[0], b"+OK\r\n")
+            self.wfile.write(reply)
+            if not reply.endswith(b"\r\n"):
+                return
 
 
 @pytest.fixture
@@ -143,6 +146,9 @@ def test_rediss_wants_a_trusted_certificate(redis: _Redis, tmp_path: Path) -> No
         ("SELECT", b"-ERR DB index is out of range\r\n", "SELECT: -ERR DB index"),
         ("GET", b"-LOADING Redis is loading the dataset in memory\r\n", "GET: -LOADING"),
         ("GET", b"$-1\r\n", health.KEY),
+        ("GET", b"HTTP/1.1 400 Bad Request\r\n", "GET: HTTP/1.1 400 Bad Request"),
+        ("GET", b"$50\r\nDec-25 01:0", "GET: Redis hung up"),
+        ("GET", b"", "GET: Redis hung up"),
     ],
 )
 def test_unhealthy_says_why(redis: _Redis, command: str, reply: bytes, reason: str) -> None:
@@ -157,6 +163,11 @@ def test_unhealthy_when_redis_is_down() -> None:
         port = listener.getsockname()[1]
     checked = _run(f"redis://127.0.0.1:{port}")
     assert checked.returncode == 1 and "Connection refused" in checked.stderr
+
+
+def test_refuses_an_address_it_cannot_read() -> None:
+    checked = _run("unix:///run/redis.sock?db=1")
+    assert checked.returncode == 1 and "only redis:// and rediss://" in checked.stderr
 
 
 def test_gives_up_on_a_silent_redis_before_docker_does() -> None:
