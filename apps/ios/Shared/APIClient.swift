@@ -511,9 +511,11 @@ final class APIClient {
     if let updateRequired { throw APIError.updateRequired(updateRequired) }
     guard var session = store.current() else { throw APIError.signedOut }
     var (result, resp) = try await perform(make(session.accessToken))
+    store.keepReplacement(in: resp, sentWith: session)
     if (resp as? HTTPURLResponse)?.statusCode == 401 {
       session = try await store.refresh(after: session)
       (result, resp) = try await perform(make(session.accessToken))
+      store.keepReplacement(in: resp, sentWith: session)
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {

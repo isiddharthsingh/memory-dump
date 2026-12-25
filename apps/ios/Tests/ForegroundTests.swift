@@ -150,4 +150,113 @@ import Testing
     #expect(app.current() == session("2", user: consented))
     #expect(share.reload() == session("2", user: consented))
   }
+
+  private func answer(_ replacement: String?, status: Int = 200) -> HTTPURLResponse {
+    HTTPURLResponse(
+      url: URL(string: "https://example.com/v1/items")!, statusCode: status, httpVersion: nil,
+      headerFields: replacement.map { ["st-access-token": $0] })!
+  }
+
+  private func replaced(_ session: Session, by token: String) -> Session {
+    Session(accessToken: token, refreshToken: session.refreshToken, user: session.user)
+  }
+
+  @Test(arguments: [200, 304, 404, 500])
+  func aReplacementTokenIsUsedAtOnceAndReachesTheKeychain(status: Int) async {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    let write = app.keepReplacement(in: answer("new", status: status), sentWith: session("1"))
+    #expect(app.current() == replaced(session("1"), by: "new"))
+    await write?.value
+    #expect(app.current() == replaced(session("1"), by: "new"))
+    #expect(SessionStore(key: key).current() == replaced(session("1"), by: "new"))
+  }
+
+  @Test(arguments: [nil, ""])
+  func anAnswerWithoutAReplacementChangesNothing(header: String?) {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    #expect(app.keepReplacement(in: answer(header), sentWith: session("1")) == nil)
+    #expect(app.current() == session("1"))
+  }
+
+  @Test func onlyTheFirstOfSeveralReplacementsIsKeptAndWritten() async {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    let writes = ["a", "b", "c"].map { app.keepReplacement(in: answer($0), sentWith: session("1")) }
+    for write in writes { await write?.value }
+    #expect(writes.compactMap(\.self).count == 1)
+    #expect(app.current() == replaced(session("1"), by: "a"))
+    #expect(SessionStore(key: key).current() == replaced(session("1"), by: "a"))
+  }
+
+  @Test func aLateReplacementLeavesANewerSessionAlone() {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    let other = User(id: UUID(), email: "b@x.com", displayName: nil, createdAt: Self.user.createdAt)
+    for newer in [session("2"), session("2", user: other), nil] {
+      app.save(session("1"))
+      if let newer { app.save(newer) } else { app.clear() }
+      #expect(app.keepReplacement(in: answer("late"), sentWith: session("1")) == nil)
+      #expect(app.current() == newer)
+      #expect(SessionStore(key: key).current() == newer)
+    }
+  }
+
+  @Test func aSessionThatChangesBeforeTheKeychainWriteStays() async {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    let other = User(id: UUID(), email: "b@x.com", displayName: nil, createdAt: Self.user.createdAt)
+    for newer in [session("2"), session("2", user: other), nil] {
+      app.save(session("1"))
+      let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
+      if let newer { app.save(newer) } else { app.clear() }
+      await write?.value
+      #expect(app.current() == newer)
+      #expect(SessionStore(key: key).current() == newer)
+    }
+  }
+
+  @Test func anOldSessionTheOtherProcessWroteBackStaysSignedOutHere() async {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
+    app.clear()
+    share.save(session("1"))
+    await write?.value
+    #expect(app.current() == nil)
+    #expect(share.reload() == session("1"))
+  }
+
+  @Test func aReplacementNeverOverwritesTheTokensTheOtherProcessRotated() async throws {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    share.save(session("2"))
+    await app.keepReplacement(in: answer("new"), sentWith: session("1"))?.value
+    #expect(app.current() == replaced(session("1"), by: "new"))
+    #expect(share.reload() == session("2"))
+    #expect(try await app.refresh(after: replaced(session("1"), by: "new")) == session("2"))
+  }
+
+  @Test func aReplacementAndAnUpdatedUserAreBothKept() async {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    let consented = User(
+      id: Self.user.id, email: Self.user.email, displayName: nil, createdAt: Self.user.createdAt,
+      aiConsentAt: Date(timeIntervalSince1970: 1_795_773_600))
+    app.save(session("1"))
+    let update = Task { await app.setUser(consented) }
+    let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
+    _ = await update.value
+    await write?.value
+    #expect(app.current() == replaced(session("1", user: consented), by: "new"))
+    #expect(SessionStore(key: key).current() == app.current())
+  }
 }

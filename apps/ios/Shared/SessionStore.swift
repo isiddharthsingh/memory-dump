@@ -73,6 +73,24 @@ final class SessionStore {
     }
   }
 
+  /// SuperTokens is asked about every request sent with a token from a refresh,
+  /// until the app sends the replacement its answers carry instead.
+  @discardableResult
+  func keepReplacement(in response: URLResponse, sentWith sent: Session) -> Task<Void, Never>? {
+    guard let token = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "st-access-token"),
+      !token.isEmpty, let now = session, now.accessToken == sent.accessToken
+    else { return nil }
+    session = Session(accessToken: token, refreshToken: now.refreshToken, user: now.user)
+    return Task {
+      try? await AppGroup.withFileLock("session.lock") {
+        guard let kept = read(), kept.accessToken == sent.accessToken,
+          kept.refreshToken == session?.refreshToken
+        else { return }
+        save(Session(accessToken: token, refreshToken: kept.refreshToken, user: kept.user))
+      }
+    }
+  }
+
   private func read() -> Session? {
     Keychain.data(key).flatMap { try? JSONDecoder.api.decode(Session.self, from: $0) }
   }
