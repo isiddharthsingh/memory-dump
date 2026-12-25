@@ -16,11 +16,16 @@ from app.db.session import get_sessionmaker
 from app.errors import from_site, retry_after
 from app.metrics import JOB_SECONDS, JOBS
 
-MAX_JOBS = 4
 MAX_TRIES = 8
 SITE_MAX_TRIES = 3
 MAX_DELAY_S = 30 * 60
 JOB_TIMEOUT_S = 600
+
+_running = 0
+
+
+def only_job() -> bool:
+    return _running == 1
 
 
 def last_try(ctx: dict[str, Any], exc: BaseException | None = None) -> bool:
@@ -40,6 +45,7 @@ def job[R](fn: Callable[..., Coroutine[Any, Any, R]]) -> Callable[..., Coroutine
     async def run(
         ctx: dict[str, Any], *args: Any, request_id: str | None = None, **kwargs: Any
     ) -> R:
+        global _running
         structlog.contextvars.clear_contextvars()
         structlog.contextvars.bind_contextvars(
             job=fn.__name__,
@@ -49,6 +55,7 @@ def job[R](fn: Callable[..., Coroutine[Any, Any, R]]) -> Callable[..., Coroutine
         )
         start = time.monotonic()
         outcome = "error"
+        _running += 1
         try:
             result = await fn(ctx, *args, **kwargs)
             outcome = "ok"
@@ -57,6 +64,7 @@ def job[R](fn: Callable[..., Coroutine[Any, Any, R]]) -> Callable[..., Coroutine
             outcome = "retry"
             raise
         finally:
+            _running -= 1
             JOBS.labels(fn.__name__, outcome).inc()
             JOB_SECONDS.labels(fn.__name__).observe(time.monotonic() - start)
 

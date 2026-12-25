@@ -960,8 +960,8 @@ async def test_own_key_jobs_leave_a_slot_for_the_users_own_requests(
     ("provider", "limit", "at_once"),
     [
         (None, 16, 2),
-        (None, 11, 2),
-        (None, 10, 1),
+        (None, 7, 2),
+        (None, 6, 1),
         (None, 0, 2),
         ("openai", 16, 1),
         ("voyage", 16, 1),
@@ -978,6 +978,7 @@ def test_pages_are_drafted_one_at_a_time_on_an_own_key_or_with_few_calls(
     at_once: int,
 ) -> None:
     monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", limit)
+    monkeypatch.setattr(synthesize_worker, "HEAD_START_S", 0)
     headers, user_id = account
     if provider:
         client.put(f"/v1/ai/keys/{provider}", json={"key": KEY}, headers=headers)

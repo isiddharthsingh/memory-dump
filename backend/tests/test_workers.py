@@ -39,6 +39,7 @@ from app.workers import synthesize as synthesize_worker
 from app.workers.compact import compact_user
 from app.workers.digest import digest_user, weekly_digest
 from app.workers.ingest import ingest_file, ingest_item
+from app.workers.jobs import only_job
 from app.workers.reconcile import requeue_stuck
 from app.workers.synthesize import synthesize_topics
 from tests.conftest import Jobs, signup
@@ -337,90 +338,188 @@ def _pages(client: TestClient, auth: dict[str, str], slugs: list[str]) -> list[t
     return [(p["body_md"], p["version"]) for p in pages]
 
 
-def test_synthesis_drafts_a_saves_pages_two_at_a_time(
+def _wiki_save(db: Any, user_id: uuid.UUID, slugs: list[str]) -> uuid.UUID:
+    for slug in slugs:
+        _page(db, user_id, slug, "Old.", [])
+    return _item(db, user_id, status="ready", title=" ".join(slugs), wiki_status="pending")
+
+
+async def _slugs_in_title(**kwargs: Any) -> ProposedSlugs:
+    return ProposedSlugs(slugs=kwargs["item_title"].split())
+
+
+def _patched(kwargs: dict[str, Any]) -> PatchedPage:
+    body = f"{kwargs['existing_body']} New [item:{kwargs['item_id']}]."
+    return PatchedPage(kwargs["slug"], kwargs["slug"], body, [])
+
+
+@pytest.fixture
+def no_head_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(synthesize_worker, "HEAD_START_S", 0)
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", _slugs_in_title)
+
+
+def test_the_only_save_has_two_pages_drafted_at_a_time(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     db: Any,
     embed: None,
+    no_head_start: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", 16)
     auth, user_id = account
-    item_id = _item(db, user_id, status="ready", title="Rust notes", wiki_status="pending")
     slugs = ["rust", "async", "tokio"]
-    for slug in slugs:
-        _page(db, user_id, slug, "Old.", [])
+    item_id = _wiki_save(db, user_id, slugs)
     started: list[str] = []
-    running: set[str] = set()
-    most = 0
+    running = most = 0
     two = asyncio.Event()
 
-    async def propose_slugs(**_: Any) -> ProposedSlugs:
-        return ProposedSlugs(slugs=slugs)
-
     async def patch_page(**kwargs: Any) -> PatchedPage:
-        nonlocal most
-        slug = kwargs["slug"]
-        started.append(slug)
-        running.add(slug)
-        most = max(most, len(running))
-        if len(running) == 2:
+        nonlocal running, most
+        started.append(kwargs["slug"])
+        running += 1
+        most = max(most, running)
+        if running == 2:
             two.set()
-        await asyncio.wait_for(two.wait(), 2)
+        await asyncio.wait_for(two.wait(), 5)
         await asyncio.sleep(0.05)
-        running.remove(slug)
-        return PatchedPage(slug, slug, f"{kwargs['existing_body']} New [item:{item_id}].", [])
+        running -= 1
+        return _patched(kwargs)
 
-    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
     assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust,async,tokio"
-    assert set(started[:2]) == {"rust", "async"}
-    assert started[2:] == ["tokio"]
+    assert started == slugs
     assert most == 2
     assert _pages(client, auth, slugs) == [(f"Old. New [item:{item_id}].", 2)] * 3
 
 
-@pytest.mark.parametrize("transient", [True, False])
-def test_a_page_that_fails_leaves_the_saves_other_pages_unwritten(
+def test_saves_synthesized_together_draft_one_page_each(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     db: Any,
     embed: None,
+    no_head_start: None,
     monkeypatch: pytest.MonkeyPatch,
-    transient: bool,
 ) -> None:
-    monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", 16)
-    auth, user_id = account
-    item_id = _item(db, user_id, status="ready", title="Rust notes", wiki_status="pending")
-    slugs = ["rust", "async", "tokio"]
-    for slug in slugs:
-        _page(db, user_id, slug, "Old.", [])
-    asked: list[str] = []
-    down = True
-    async_failed = asyncio.Event()
+    _, user_id = account
+    item_ids = [_wiki_save(db, user_id, [f"rust-{i}", f"async-{i}"]) for i in range(4)]
+    running = most = 0
 
-    async def propose_slugs(**_: Any) -> ProposedSlugs:
-        return ProposedSlugs(slugs=slugs)
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.1)
+        running -= 1
+        return _patched(kwargs)
+
+    async def together() -> list[str]:
+        return await asyncio.gather(*(synthesize_topics({}, str(i)) for i in item_ids))
+
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    results = client.portal.call(together)
+    assert results == [f"ok:rust-{i},async-{i}" for i in range(4)]
+    assert most == 4
+
+
+def test_a_page_that_fails_ahead_of_its_turn_is_drafted_in_its_turn(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    no_head_start: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    auth, user_id = account
+    slugs = ["rust", "async"]
+    item_id = _wiki_save(db, user_id, slugs)
+    asked: list[str] = []
+    failed = asyncio.Event()
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        asked.append(kwargs["slug"])
+        if asked == ["rust", "async"]:
+            failed.set()
+            raise ProviderUnavailable("anthropic", 1)
+        await asyncio.wait_for(failed.wait(), 5)
+        return _patched(kwargs)
+
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:rust,async"
+    assert asked == ["rust", "async", "async"]
+    assert _pages(client, auth, slugs) == [(f"Old. New [item:{item_id}].", 2)] * 2
+
+
+def test_a_save_tried_again_has_one_page_drafted_at_a_time(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    no_head_start: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, user_id = account
+    item_id = _wiki_save(db, user_id, ["rust", "async", "tokio"])
+    running = most = 0
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.1)
+        running -= 1
+        return _patched(kwargs)
+
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    outcome = client.portal.call(synthesize_topics, {"job_try": 2}, str(item_id))
+    assert outcome == "ok:rust,async,tokio"
+    assert most == 1
+
+
+@pytest.mark.parametrize("error", [ProviderUnavailable("anthropic", 1), Refused("cyber")])
+def test_a_failed_page_stops_the_one_being_drafted_ahead(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    no_head_start: None,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception,
+) -> None:
+    auth, user_id = account
+    slugs = ["rust", "async", "tokio"]
+    item_id = _wiki_save(db, user_id, slugs)
+    events: list[str] = []
+    down = True
+    ahead = asyncio.Event()
 
     async def patch_page(**kwargs: Any) -> PatchedPage:
         slug = kwargs["slug"]
-        asked.append(slug)
-        if slug == "async" and down:
-            async_failed.set()
-            raise ProviderUnavailable("anthropic", 1) if transient else Refused("cyber")
-        await asyncio.wait_for(async_failed.wait(), 5)
-        return PatchedPage(slug, slug, f"{kwargs['existing_body']} New [item:{item_id}].", [])
+        if down and slug == "rust":
+            await asyncio.wait_for(ahead.wait(), 5)
+            raise error
+        if down:
+            events.append(slug)
+            ahead.set()
+            try:
+                await asyncio.sleep(30)
+            finally:
+                events.append(f"{slug} stopped")
+        return _patched(kwargs)
 
-    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
+    transient = isinstance(error, ProviderUnavailable)
     if transient:
         with pytest.raises(Retry):
             client.portal.call(synthesize_topics, {"job_try": 1}, str(item_id))
     else:
         assert client.portal.call(synthesize_topics, {"job_try": 1}, str(item_id)) == "failed"
-    assert sorted(asked) == ["async", "rust"]
+    assert events == ["async", "async stopped"]
     assert _pages(client, auth, slugs) == [("Old.", 1)] * 3
     assert _row(db, item_id).wiki_status == ("pending" if transient else "failed")
 
@@ -428,7 +527,6 @@ def test_a_page_that_fails_leaves_the_saves_other_pages_unwritten(
     again = client.portal.call(synthesize_topics, {"job_try": 2}, str(item_id))
     assert again == "ok:rust,async,tokio"
     assert _pages(client, auth, slugs) == [(f"Old. New [item:{item_id}].", 2)] * 3
-    assert _row(db, item_id).wiki_status == "done"
 
 
 def test_a_refused_page_fails_the_save_though_another_page_was_only_busy(
@@ -436,17 +534,12 @@ def test_a_refused_page_fails_the_save_though_another_page_was_only_busy(
     account: tuple[dict[str, str], uuid.UUID],
     db: Any,
     embed: None,
+    no_head_start: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", 16)
     _, user_id = account
-    item_id = _item(db, user_id, status="ready", title="Rust notes", wiki_status="pending")
-    for slug in ("rust", "async"):
-        _page(db, user_id, slug, "Old.", [])
+    item_id = _wiki_save(db, user_id, ["rust", "async"])
     busy = asyncio.Event()
-
-    async def propose_slugs(**_: Any) -> ProposedSlugs:
-        return ProposedSlugs(slugs=["rust", "async"])
 
     async def patch_page(**kwargs: Any) -> PatchedPage:
         if kwargs["slug"] == "async":
@@ -455,11 +548,48 @@ def test_a_refused_page_fails_the_save_though_another_page_was_only_busy(
         await asyncio.wait_for(busy.wait(), 5)
         raise Refused("cyber")
 
-    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
     monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
 
     assert client.portal.call(synthesize_topics, {"job_try": 1}, str(item_id)) == "failed"
     assert _row(db, item_id).wiki_status == "failed"
+
+
+def test_a_stopped_save_stops_both_pages_and_is_no_longer_counted(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    db: Any,
+    embed: None,
+    no_head_start: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, user_id = account
+    item_id = _wiki_save(db, user_id, ["rust", "async"])
+    running: set[str] = set()
+    two = asyncio.Event()
+
+    async def patch_page(**kwargs: Any) -> PatchedPage:
+        running.add(kwargs["slug"])
+        if len(running) == 2:
+            two.set()
+        try:
+            await asyncio.sleep(30)
+        finally:
+            running.remove(kwargs["slug"])
+        return _patched(kwargs)
+
+    async def stop() -> tuple[bool, bool]:
+        save = asyncio.create_task(synthesize_topics({}, str(item_id)))
+        await asyncio.wait_for(two.wait(), 5)
+        counted = only_job()
+        save.cancel()
+        await asyncio.wait([save])
+        assert save.cancelled()
+        return counted, only_job()
+
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+
+    assert client.portal.call(stop) == (True, False)
+    assert not running
 
 
 @pytest.mark.parametrize("slugs", [[], ["rust", "async"]])

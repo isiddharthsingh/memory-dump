@@ -12,7 +12,7 @@ from sqlalchemy import Text, delete, func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai import clients, routing
+from app.ai import routing
 from app.ai.synthesize import (
     WIKILINK_RE,
     PatchedPage,
@@ -24,18 +24,21 @@ from app.ai.synthesize import (
     unlink_missing,
 )
 from app.briefs import forget_in_briefs
+from app.config import get_settings
 from app.db.models import Chat, Item, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient
-from app.workers.jobs import MAX_JOBS, job, last_try, later
+from app.workers.jobs import job, last_try, later, only_job
 
 log = logging.getLogger(__name__)
 
 _ANSWER_MARKER_RE = re.compile(r"\s*\[(item|wiki):([^\]]+)\]")
 
 MAX_ROUNDS = 3
-# The worker's four jobs share 12 Claude calls; at three pages each they would take every one.
-PAGES_AT_ONCE = 2
+# By then Claude has begun the first page, and the second can read what it cached of the prompt.
+HEAD_START_S = 4
+# Jobs get three quarters of the limit: with fewer, four jobs and a page ahead would not all fit.
+AHEAD_MIN_CALLS = 7
 
 
 class WikiBusy(Exception):
@@ -138,14 +141,14 @@ class _Draft:
 async def synthesize_topics(ctx: dict[str, Any], item_id: str) -> str:
     item_uuid = uuid.UUID(item_id)
     try:
-        return await _synthesize(item_uuid)
+        return await _synthesize(item_uuid, first_try=ctx.get("job_try", 1) == 1)
     except Exception as exc:
         retry_or_give_up(ctx, exc, f"synthesize {item_id}")
         await _set_wiki_status(item_uuid, "failed")
         return "failed"
 
 
-async def _synthesize(item_id: uuid.UUID) -> str:
+async def _synthesize(item_id: uuid.UUID, *, first_try: bool) -> str:
     snap = await _snapshot(item_id)
     if snap is None:
         log.info("synthesize: item %s not ready", item_id)
@@ -177,7 +180,7 @@ async def _synthesize(item_id: uuid.UUID) -> str:
             if slug in drafts and drafts[slug].basis == basis:
                 continue
             todo.append((slug, page, holder, basis))
-        drafts |= await _draft_pages(snap, todo, related)
+        drafts |= await _draft_pages(snap, todo, related, first_try)
         outcome = await _write_drafts(snap, proposed.slugs, drafts)
         if outcome is not None:
             return outcome
@@ -202,36 +205,41 @@ def _linkable_slugs(
     )
 
 
-async def _pages_at_once(todo: list[_ToDraft]) -> int:
-    to_write = sum(1 for _, page, holder, _ in todo if page or holder)
-    # With fewer calls than every job's pages need, a page can wait too long for
-    # its turn, and its whole save starts over.
-    if to_write < 2 or clients.claude_calls() < MAX_JOBS * PAGES_AT_ONCE:
-        return 1
-    return 1 if await routing.on_any_own_key() else PAGES_AT_ONCE
-
-
 async def _draft_pages(
-    snap: _Snapshot, todo: list[_ToDraft], related: list[str]
+    snap: _Snapshot, todo: list[_ToDraft], related: list[str], first_try: bool
 ) -> dict[str, _Draft]:
-    gate = asyncio.Semaphore(await _pages_at_once(todo))
+    slugs = {slug for slug, *_ in todo}
     drafts: dict[str, _Draft] = {}
-    failed: list[Exception] = []
 
-    async def one(slug: str, page: TopicPage | None, holder: _Source | None, basis: _Basis) -> None:
-        async with gate:
-            if failed:
-                return
+    async def draft(each: _ToDraft) -> None:
+        drafts[each[0]] = await _draft(snap, *each, related)
+
+    async def ahead() -> None:
+        await asyncio.sleep(HEAD_START_S)
+        if 0 < get_settings().anthropic_max_concurrency < AHEAD_MIN_CALLS:
+            return
+        if not first_try or await routing.on_any_own_key():
+            return
+        while todo and only_job():
+            each = todo.pop(0)
             try:
-                drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
+                await draft(each)
             except Exception as exc:
-                log.warning("synthesize: page %s failed: %r", slug, exc)
-                failed.append(exc)
+                # The page is asked for again in its turn, and that answer counts.
+                log.warning("synthesize: page %s failed ahead of its turn: %r", each[0], exc)
+                todo.insert(0, each)
+                return
 
-    await asyncio.gather(*(one(*each) for each in todo))
-    if failed:
-        # Trying again can't help a refused page, however busy the other one was.
-        raise next((exc for exc in failed if not is_transient(exc)), failed[0])
+    second = asyncio.create_task(ahead())
+    try:
+        while drafts.keys() != slugs:
+            if todo:
+                await draft(todo.pop(0))
+            else:
+                await second
+    finally:
+        second.cancel()
+        await asyncio.gather(second, return_exceptions=True)
     return drafts
 
 
