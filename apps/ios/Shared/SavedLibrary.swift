@@ -52,7 +52,10 @@ extension SavedResponses {
 
   @concurrent private nonisolated static func removePages(after ids: [UUID], in directory: URL) async {
     for id in ids {
-      try? FileManager.default.removeItem(at: directory.appending(path: name("/items?before=\(id.lower)&limit=25")))
+      for ext in ["json", "etag"] {
+        let page = name("/items?before=\(id.lower)&limit=25", extension: ext)
+        try? FileManager.default.removeItem(at: directory.appending(path: page))
+      }
     }
   }
 }
