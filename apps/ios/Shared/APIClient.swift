@@ -21,14 +21,20 @@ final class APIClient {
   private(set) var updateRequired: String?
   var onUpdateRequired: ((String) -> Void)?
 
+  let saves: SavedResponses
+  let store: SessionStore
   private let savedOnly: Bool
-  private let saves = SavedResponses.shared
-  private let store = SessionStore.shared
-  private let http = APIClient.session
+  private let http: URLSession
   private let decoder = JSONDecoder.api
 
-  private init(savedOnly: Bool = false) {
+  init(
+    savedOnly: Bool = false, saves: SavedResponses = .shared, store: SessionStore = .shared,
+    http: URLSession = APIClient.session
+  ) {
     self.savedOnly = savedOnly
+    self.saves = saves
+    self.store = store
+    self.http = http
   }
 
   func listItems(
