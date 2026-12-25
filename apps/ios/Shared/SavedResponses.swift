@@ -20,7 +20,8 @@ struct SavedResponses {
     return (data, String(lines[0]))
   }
 
-  func write(_ data: Data, _ key: String, user: UUID, etag: String? = nil) {
+  @discardableResult
+  func write(_ data: Data, _ key: String, user: UUID, etag: String? = nil) -> Bool {
     let dir = directory(user)
     if !FileManager.default.fileExists(atPath: dir.path(percentEncoded: false)) {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -29,12 +30,13 @@ struct SavedResponses {
       values.isExcludedFromBackup = true
       try? root.setResourceValues(values)
     }
-    try? data.write(to: file(key, user), options: .atomic)
+    let written = (try? data.write(to: file(key, user), options: .atomic)) != nil
     if let etag {
       try? Data("\(etag)\n\(Self.digest(data))".utf8).write(to: file(key, user, extension: "etag"), options: .atomic)
     } else {
       try? FileManager.default.removeItem(at: file(key, user, extension: "etag"))
     }
+    return written
   }
 
   func remove(_ key: String, user: UUID) {
@@ -46,15 +48,19 @@ struct SavedResponses {
     try? FileManager.default.removeItem(at: root)
   }
 
-  private func directory(_ user: UUID) -> URL {
+  func directory(_ user: UUID) -> URL {
     root.appending(path: user.lower, directoryHint: .isDirectory)
   }
 
   func file(_ key: String, _ user: UUID, extension ext: String = "json") -> URL {
-    directory(user).appending(path: "\(Self.digest(Data(key.utf8))).\(ext)")
+    directory(user).appending(path: Self.name(key, extension: ext))
   }
 
-  private static func digest(_ data: Data) -> String {
+  nonisolated static func name(_ key: String, extension ext: String = "json") -> String {
+    "\(digest(Data(key.utf8))).\(ext)"
+  }
+
+  private nonisolated static func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-struct ItemStatus: RawRepresentable, Codable, Hashable, Sendable {
+nonisolated struct ItemStatus: RawRepresentable, Codable, Hashable, Sendable {
   let rawValue: String
 
   static let pending = Self(rawValue: "pending")
@@ -18,7 +18,7 @@ struct RecordKind: RawRepresentable, Codable, Hashable, Sendable {
   static let topicPage = Self(rawValue: "topic_page")
 }
 
-struct ItemSummary: Codable, Identifiable, Hashable {
+nonisolated struct ItemSummary: Codable, Identifiable, Hashable {
   let id: UUID
   let url: String
   let source: String
@@ -509,11 +509,11 @@ struct DeviceResponse: Codable { let id: String }
 struct BusyCount: Codable { let count: Int }
 
 extension UUID {
-  var lower: String { uuidString.lowercased() }
+  nonisolated var lower: String { uuidString.lowercased() }
 }
 
 extension JSONDecoder {
-  static var api: JSONDecoder {
+  nonisolated static var api: JSONDecoder {
     let d = JSONDecoder()
     d.keyDecodingStrategy = .convertFromSnakeCase
     d.dateDecodingStrategy = .custom { decoder in
