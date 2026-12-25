@@ -104,7 +104,10 @@ async def _counts(
     )
     row = (
         await session.execute(
-            select(*counts).select_from(Item).join(once, true()).where(Item.user_id == user_id)
+            select(*counts)
+            .select_from(Item)
+            .join(once, true())
+            .where(Item.user_id == user_id, Item.status == "ready")
         )
     ).one()
     return [int(n) for n in row]
