@@ -6,13 +6,14 @@ import Testing
 private final class FakeServer: ReaderSource {
   let id = UUID()
   var savedItems: [UUID: ItemDetail] = [:]
+  var savedPages: Set<String> = []
   let savedRelated: RelatedResponse
   var latest: RelatedResponse?
   var isSilent = false
   var asked = 0
 
-  init(saved: [ItemSummary], related: [ItemSummary]? = nil) {
-    savedRelated = RelatedResponse(inWiki: [], related: saved)
+  init(saved: [ItemSummary], topics: [TopicPageSummary] = [], related: [ItemSummary]? = nil) {
+    savedRelated = RelatedResponse(inWiki: topics, related: saved)
     latest = related.map { RelatedResponse(inWiki: [], related: $0) }
     for save in saved { savedItems[save.id] = detail(save.id) }
     savedItems[id] = detail(id)
@@ -35,6 +36,8 @@ private final class FakeServer: ReaderSource {
     guard let latest else { throw URLError(.networkConnectionLost) }
     return latest
   }
+
+  func wikiPage(_ slug: String) async throws -> TopicPageDetail { throw URLError(.networkConnectionLost) }
 }
 
 private struct Phone: ReaderSource {
@@ -46,6 +49,13 @@ private struct Phone: ReaderSource {
   }
 
   func related(_ id: UUID) async throws -> RelatedResponse { server.savedRelated }
+
+  func wikiPage(_ slug: String) async throws -> TopicPageDetail {
+    guard server.savedPages.contains(slug) else { throw APIError.notSaved }
+    return TopicPageDetail(
+      id: UUID(), slug: slug, title: slug, backlinks: nil, sourceItemIds: nil, version: 1, updatedAt: .now,
+      bodyMd: "")
+  }
 }
 
 @Suite(.timeLimit(.minutes(1))) struct RelatedFromPhoneTests {
@@ -54,6 +64,13 @@ private struct Phone: ReaderSource {
       ItemSummary(
         id: UUID(), url: "https://example.com", source: "web", status: .ready, title: $0, summary: nil,
         thumbnailUrl: nil, tags: nil, error: nil, createdAt: .now)
+    }
+  }
+
+  private func topics(_ slugs: String...) -> [TopicPageSummary] {
+    slugs.map {
+      TopicPageSummary(
+        id: UUID(), slug: $0, title: $0, backlinks: nil, sourceItemIds: nil, version: 1, updatedAt: .now)
     }
   }
 
@@ -66,8 +83,8 @@ private struct Phone: ReaderSource {
     let load = Task { await model.load() }
     while model.item == nil { await Task.yield() }
     #expect(titles(model) == ["a", "b"])
-    try await Task.sleep(for: .milliseconds(50))
-    #expect(server.asked == 1)
+    while server.asked == 0 { await Task.yield() }
+    #expect(titles(model) == ["a", "b"])
 
     server.isSilent = false
     await load.value
@@ -89,6 +106,35 @@ private struct Phone: ReaderSource {
     server.isSilent = false
     await load.value
     #expect(titles(model) == ["a"])
+  }
+
+  @Test func aListWithATopicThatLeftThePhoneWaitsForTheServer() async throws {
+    let server = FakeServer(saved: saves("a"), topics: topics("kept", "merged"), related: saves("a"))
+    server.savedPages = ["kept"]
+    server.isSilent = true
+    let model = ItemReaderModel(id: server.id, api: server, phone: Phone(server: server))
+    let load = Task { await model.load() }
+    while model.item == nil { await Task.yield() }
+    #expect(model.related == nil)
+
+    server.isSilent = false
+    await load.value
+    #expect(model.related?.inWiki.isEmpty == true)
+  }
+
+  @Test func withoutTheServerOnlyWhatIsStillOnThePhoneShows() async throws {
+    let list = saves("a", "deleted")
+    let server = FakeServer(saved: list, topics: topics("kept", "merged"))
+    server.savedItems[list[1].id] = nil
+    server.savedPages = ["kept"]
+    let model = ItemReaderModel(id: server.id, api: server, phone: Phone(server: server))
+    await model.load()
+    #expect(titles(model) == ["a"])
+    #expect(model.related?.inWiki.map(\.slug) == ["kept"])
+
+    server.latest = RelatedResponse(inWiki: [], related: saves("c"))
+    await model.load()
+    #expect(titles(model) == ["c"])
   }
 
   @Test func theStoredListStaysWhenTheServersFailsAndIsAskedForAgain() async throws {

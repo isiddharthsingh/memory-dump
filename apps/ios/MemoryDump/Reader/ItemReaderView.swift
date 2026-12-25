@@ -3,6 +3,7 @@ import SwiftUI
 protocol ReaderSource {
   func item(_ id: UUID) async throws -> ItemDetail
   func related(_ id: UUID) async throws -> RelatedResponse
+  func wikiPage(_ slug: String) async throws -> TopicPageDetail
 }
 
 extension APIClient: ReaderSource {}
@@ -42,14 +43,17 @@ final class ItemReaderModel {
     let isReady = item?.status == .ready, asksForRelated = isReady && !hasLatestRelated
     async let latestItem = api.item(id)
     async let latestRelated = asksForRelated ? try? api.related(id) : nil
-    if isReady, related == nil { related = await savedRelated() }
+    if isReady, related == nil { related = await savedRelated(whole: true) }
     do {
       let item = try await latestItem
       apply(item)
       error = nil
       guard item.status == .ready, !hasLatestRelated else { return }
       var latest = await latestRelated
-      if latest == nil { latest = try? await api.related(id) }
+      if latest == nil {
+        if related == nil { related = await savedRelated(whole: false) }
+        latest = try? await api.related(id)
+      }
       if let latest {
         related = RelatedResponse(
           inWiki: latest.inWiki.keepingPlaces(of: related?.inWiki ?? []),
@@ -61,14 +65,19 @@ final class ItemReaderModel {
     }
   }
 
-  /// Nothing when one of its saves isn't on the phone: that save may be deleted.
-  private func savedRelated() async -> RelatedResponse? {
+  /// A save or topic that isn't on the phone may be deleted. It's left out, and `whole` gives nothing then.
+  private func savedRelated(whole: Bool) async -> RelatedResponse? {
     guard let saved = try? await phone.related(id) else { return nil }
-    let cards = Array(saved.related.prefix(Self.relatedCards))
-    for card in cards {
-      guard (try? await phone.item(card.id)) != nil else { return nil }
+    let cards = saved.related.prefix(Self.relatedCards)
+    var topicsHere: [TopicPageSummary] = [], cardsHere: [ItemSummary] = []
+    for topic in saved.inWiki {
+      if (try? await phone.wikiPage(topic.slug)) != nil { topicsHere.append(topic) }
     }
-    return RelatedResponse(inWiki: saved.inWiki, related: cards)
+    for card in cards {
+      if (try? await phone.item(card.id)) != nil { cardsHere.append(card) }
+    }
+    if whole, topicsHere.count < saved.inWiki.count || cardsHere.count < cards.count { return nil }
+    return RelatedResponse(inWiki: topicsHere, related: cardsHere)
   }
 
   func pollWhileBusy() async {
