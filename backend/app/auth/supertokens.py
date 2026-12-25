@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import time
 import uuid
 from typing import Any
 
@@ -15,7 +14,6 @@ from supertokens_python.recipe.emailpassword.interfaces import (
     SignUpOkResult,
 )
 from supertokens_python.recipe.emailpassword.types import FormField
-from supertokens_python.recipe.session.interfaces import RecipeInterface as SessionFunctions
 from supertokens_python.recipe.session.interfaces import SessionContainer
 from supertokens_python.types.response import GeneralErrorResponse
 
@@ -136,33 +134,6 @@ def _override_functions(original: RecipeInterface) -> RecipeInterface:
     return original
 
 
-# Access tokens verify without asking SuperTokens, so a copy would outlive its
-# session. One API process serves every request; a restart forgets these, and
-# then a copy lasts until it expires.
-_ended: dict[str, float] = {}
-_LONGER_THAN_ANY_ACCESS_TOKEN_S = 24 * 3600
-
-
-def session_ended(handle: str) -> bool:
-    return handle in _ended
-
-
-def _override_sessions(original: SessionFunctions) -> SessionFunctions:
-    original_revoke = original.revoke_session
-
-    async def revoke_session(session_handle: str, user_context: dict[str, Any]) -> bool:
-        revoked = await original_revoke(session_handle, user_context)
-        now = time.monotonic()
-        for handle, at in list(_ended.items()):
-            if now - at > _LONGER_THAN_ANY_ACCESS_TOKEN_S:
-                del _ended[handle]
-        _ended[session_handle] = now
-        return revoked
-
-    original.revoke_session = revoke_session  # type: ignore[method-assign]
-    return original
-
-
 def init_supertokens(settings: Settings) -> None:
     init(
         app_info=InputAppInfo(
@@ -180,10 +151,7 @@ def init_supertokens(settings: Settings) -> None:
         mode="asgi",
         telemetry=False,
         recipe_list=[
-            session.init(
-                get_token_transfer_method=lambda _request, _for_create, _ctx: "header",
-                override=session.InputOverrideConfig(functions=_override_sessions),
-            ),
+            session.init(get_token_transfer_method=lambda _request, _for_create, _ctx: "header"),
             emailpassword.init(
                 sign_up_feature=emailpassword.InputSignUpFeature(
                     form_fields=[

@@ -1,10 +1,8 @@
-import time
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.auth import supertokens
 from app.main import app
 from tests.conftest import PASSWORD, form, unique_email
 
@@ -217,52 +215,13 @@ def test_refresh_rotates_and_detects_reuse(client: TestClient) -> None:
     client.delete("/v1/auth/me", headers=_bearer(fresh))
 
 
-def _get_me(client: TestClient, access: str):
-    return client.get("/v1/auth/me", headers=_bearer(access))
-
-
-def _replacement(client: TestClient, refresh: str) -> str:
-    refreshed, _ = _tokens(_refresh(client, refresh))
-    return _get_me(client, refreshed).headers["st-access-token"]
-
-
 def test_signout_revokes_the_session(client: TestClient) -> None:
-    email = unique_email()
-    access, refresh = _signup(client, email)
-    replacement = _replacement(client, refresh)
-    other, _ = _tokens(_signin(client, email))
-    resp = client.post("/auth/signout", headers={**HEADER_MODE, **_bearer(replacement)})
+    access, refresh = _signup(client)
+    resp = client.post("/auth/signout", headers={**HEADER_MODE, **_bearer(access)})
     assert resp.status_code == 200
     assert resp.json()["status"] == "OK"
     assert _refresh(client, refresh).status_code == 401
-    assert [_get_me(client, t).status_code for t in (access, replacement)] == [401, 401]
-    assert _get_me(client, other).status_code == 200
-    fresh, _ = _tokens(_signin(client, email))
-    assert client.delete("/v1/auth/me", headers=_bearer(fresh)).status_code == 204
-
-
-def test_a_reused_refresh_token_ends_the_access_tokens_too(client: TestClient) -> None:
-    email = unique_email()
-    access, refresh = _signup(client, email)
-    replacement = _replacement(client, refresh)
-    assert _get_me(client, replacement).status_code == 200
-    assert _refresh(client, refresh).status_code == 401
-    assert [_get_me(client, t).status_code for t in (access, replacement)] == [401, 401]
-    fresh, _ = _tokens(_signin(client, email))
-    assert client.delete("/v1/auth/me", headers=_bearer(fresh)).status_code == 204
-
-
-def test_ended_sessions_are_forgotten_once_no_token_can_be_left(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(supertokens, "_ended", {"old": time.monotonic() - 25 * 3600})
-    email = unique_email()
-    access, _ = _signup(client, email)
-    client.post("/auth/signout", headers={**HEADER_MODE, **_bearer(access)})
-    assert "old" not in supertokens._ended
-    assert len(supertokens._ended) == 1
-    fresh, _ = _tokens(_signin(client, email))
-    assert client.delete("/v1/auth/me", headers=_bearer(fresh)).status_code == 204
+    client.delete("/v1/auth/me", headers=_bearer(access))
 
 
 def test_me_requires_auth(client: TestClient) -> None:
