@@ -213,20 +213,15 @@ class Toolbox:
         query = str(args.get("query") or "").strip()
         if not query:
             raise LookupError("search needs a query.")
-        try:
-            chunks = await hybrid_search(
-                self.session,
-                query,
-                self.user_id,
-                final_limit=SEARCH_CHUNKS,
-                scope=self.scope,
-                filters=self._filters(args) or None,
-                per_parent=None if self.scope is not None and self.scope.one_item else PER_SOURCE,
-            )
-        except SearchFailed as exc:
-            raise LookupError(
-                "The search isn't working right now: there may be saves it didn't find."
-            ) from exc
+        chunks = await hybrid_search(
+            self.session,
+            query,
+            self.user_id,
+            final_limit=SEARCH_CHUNKS,
+            scope=self.scope,
+            filters=self._filters(args) or None,
+            per_parent=None if self.scope is not None and self.scope.one_item else PER_SOURCE,
+        )
         return format_chunks(chunks, self.tz) if chunks else "Nothing saved matches that."
 
     async def _list(self, args: dict[str, Any]) -> str:
@@ -355,6 +350,6 @@ async def lookups(toolbox: Toolbox, calls: list[Any]) -> AsyncIterator[StreamSte
         yield StreamStep(text=toolbox.describe(call.name, args))
         try:
             result["content"] = await toolbox.run(call.name, args)
-        except LookupError as exc:
+        except (LookupError, SearchFailed) as exc:
             result |= {"content": str(exc), "is_error": True}
         yield result

@@ -74,9 +74,6 @@ def _voyage(route: Route, timeout_s: float | None = None) -> voyageai.AsyncClien
 
 
 _breakers = {"anthropic": _Breaker("anthropic"), "voyage": _Breaker("voyage")}
-# What someone waits for: one of Voyage's two calls still answering mustn't hide that the other
-# doesn't. By call and by whose key it is.
-_waited: dict[tuple[str, uuid.UUID | None], _Breaker] = {}
 
 _ACQUIRE = """
 local t = redis.call('TIME')
@@ -104,15 +101,14 @@ def _cap(limit: int) -> int:
 
 
 @asynccontextmanager
-async def _slot(provider: str, limit: int, wait_s: float | None = None) -> AsyncIterator[None]:
+async def _slot(provider: str, limit: int) -> AsyncIterator[None]:
     if limit <= 0:
         yield
         return
     key = f"slots:{provider}"
     holder = uuid.uuid4().hex
     held = False
-    wait_s = SLOT_WAIT_S if wait_s is None else wait_s
-    deadline = time.monotonic() + wait_s
+    deadline = time.monotonic() + SLOT_WAIT_S
     try:
         while True:
             try:
@@ -124,7 +120,7 @@ async def _slot(provider: str, limit: int, wait_s: float | None = None) -> Async
             if held:
                 break
             if time.monotonic() > deadline:
-                raise ProviderUnavailable(provider, retry_after=wait_s)
+                raise ProviderUnavailable(provider, retry_after=SLOT_WAIT_S)
             await asyncio.sleep(random.uniform(0.05, 0.25))
         yield
     finally:
@@ -136,17 +132,14 @@ async def _slot(provider: str, limit: int, wait_s: float | None = None) -> Async
 
 
 @asynccontextmanager
-async def _calling(provider: str, slot_wait_s: float | None = None) -> AsyncIterator[None]:
+async def _calling(provider: str) -> AsyncIterator[None]:
     breaker = _breakers[provider]
     breaker.check()
     s = get_settings()
     limit = s.anthropic_max_concurrency if provider == "anthropic" else s.voyage_max_concurrency
-    async with _slot(provider, _cap(limit), slot_wait_s):
+    async with _slot(provider, _cap(limit)):
         try:
             yield
-        except ProviderUnavailable:
-            # Given up on before the call was made.
-            raise
         except Exception as exc:
             breaker.failed(exc)
             PROVIDER_CALLS.labels(provider, "transient" if is_transient(exc) else "error").inc()
@@ -168,44 +161,20 @@ def _as_provider_errors(provider: str) -> Iterator[None]:
 
 
 @asynccontextmanager
-async def _calling_own(route: Route, slot_wait_s: float | None = None) -> AsyncIterator[None]:
+async def _calling_own(route: Route) -> AsyncIterator[None]:
     label = f"{route.provider}-own"
-    async with _slot(f"own:{route.user_id}", _cap(OWN_CONCURRENCY), slot_wait_s):
+    async with _slot(f"own:{route.user_id}", _cap(OWN_CONCURRENCY)):
         try:
             with _as_provider_errors(route.provider):
                 yield
-        except ProviderUnavailable:
-            raise
         except Exception as exc:
             PROVIDER_CALLS.labels(label, "transient" if is_transient(exc) else "error").inc()
             raise
         PROVIDER_CALLS.labels(label, "ok").inc()
 
 
-def _call(route: Route, slot_wait_s: float | None = None) -> AbstractAsyncContextManager[None]:
-    if route.own:
-        return _calling_own(route, slot_wait_s)
-    return _calling(route.provider, slot_wait_s)
-
-
-@asynccontextmanager
-async def _waited_for(route: Route, call: Literal["embed", "rerank"]) -> AsyncIterator[None]:
-    limit = get_settings().voyage_query_timeout_s
-    breaker = _waited.setdefault((call, route.user_id), _Breaker("voyage"))
-    breaker.check()
-    try:
-        async with _call(route, limit):
-            # It may have opened during the wait for a slot.
-            breaker.check()
-            try:
-                async with asyncio.timeout(limit):
-                    yield
-            except TimeoutError as exc:
-                raise voyage_error.Timeout(f"no answer in {limit:g}s") from exc
-    except Exception as exc:
-        breaker.failed(exc)
-        raise
-    breaker.succeeded()
+def _call(route: Route) -> AbstractAsyncContextManager[None]:
+    return _calling_own(route) if route.own else _calling(route.provider)
 
 
 def _sdk(route: Route, timeout_s: float | None) -> Any:
@@ -451,9 +420,10 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
     route = await routing.voyage()
     model = get_settings().voyage_embed_model
     voyage = _voyage(route)
+    limit = get_settings().voyage_query_timeout_s if input_type == "query" else None
     out: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH):
-        async with _waited_for(route, "embed") if input_type == "query" else _call(route):
+        async with _call(route), asyncio.timeout(limit):
             result = await voyage.embed(
                 texts=texts[start : start + EMBED_BATCH],
                 model=model,
@@ -468,7 +438,7 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
 async def voyage_rerank(query: str, documents: list[str], top_k: int) -> list[tuple[int, float]]:
     route = await routing.voyage()
     model = get_settings().voyage_rerank_model
-    async with _waited_for(route, "rerank"):
+    async with _call(route), asyncio.timeout(get_settings().voyage_query_timeout_s):
         result = await _voyage(route).rerank(
             query=query, documents=documents, model=model, top_k=top_k
         )

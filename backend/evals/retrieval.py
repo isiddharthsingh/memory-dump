@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from app.ai import retrieval
-from app.ai.retrieval import Candidate, hybrid_search
+from app.ai.retrieval import Candidate, SearchFailed, hybrid_search
 from app.db.session import get_sessionmaker
 from app.errors import is_transient
 from app.extractors.base import canonical_url
@@ -79,10 +79,7 @@ async def main() -> None:
         _plans.clear()
         try:
             hits = await _search(case["q"], args.user_id, today, args.raw)
-        except Exception:
-            # Voyage failed every try and no keyword matched: a miss, marked "!".
-            if not _failed:
-                raise
+        except SearchFailed:
             hits = []
         expected = {canonical_url(url) for url in case["expect"]}
         found = [canonical_url(h.url) for h in hits if h.kind == "item" and h.url]

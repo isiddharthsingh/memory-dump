@@ -236,9 +236,7 @@ async def retrieve(
     plan = await plan_query(question, history, today or datetime.now(tz).date(), tz)
     one_item = scope is not None and scope.one_item
 
-    async def search(
-        filters: Filters | None, not_embedded: BaseException | None = None
-    ) -> list[Candidate]:
+    async def search(filters: Filters | None) -> list[Candidate]:
         return await hybrid_search(
             session,
             plan.query,
@@ -247,21 +245,18 @@ async def retrieve(
             scope=scope,
             filters=filters,
             per_parent=None if one_item else PER_SOURCE,
-            not_embedded=not_embedded,
         )
 
-    # The query is the same without the filters: don't wait on Voyage for it twice.
-    not_embedded: BaseException | None = None
-    if plan.filters:
-        try:
-            if chunks := await search(plan.filters):
-                return chunks
-        except SearchFailed as exc:
-            not_embedded = exc.reason
     try:
-        return await search(None, not_embedded)
+        chunks = await search(plan.filters or None)
     except SearchFailed as exc:
-        raise exc.reason from exc
+        # Without the filters it would wait for Voyage just as long again.
+        if not plan.filters or exc.timed_out:
+            raise
+        chunks = []
+    if not chunks and plan.filters:
+        chunks = await search(None)
+    return chunks
 
 
 def _messages(

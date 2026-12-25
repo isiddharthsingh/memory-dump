@@ -16,12 +16,11 @@ from voyageai import error as voyage_error
 
 from app.ai import ask as ask_module
 from app.ai import clients
-from app.ai.ask_tools import Toolbox
+from app.ai.ask_tools import Toolbox, lookups
 from app.ai.breaker import Breaker
 from app.config import get_settings
 from app.db.models import EMBED_DIM, Item, ItemChunk
 from app.db.session import get_engine, get_sessionmaker
-from app.errors import ProviderUnavailable
 from app.main import app
 from tests.conftest import signup
 
@@ -75,7 +74,6 @@ def account(client: TestClient) -> Iterator[tuple[dict[str, str], uuid.UUID]]:
 def breaker(monkeypatch: pytest.MonkeyPatch) -> Breaker:
     fresh = Breaker("voyage")
     monkeypatch.setitem(clients._breakers, "voyage", fresh)
-    monkeypatch.setattr(clients, "_waited", {})
     monkeypatch.setattr(get_settings(), "voyage_query_timeout_s", LIMIT_S)
     return fresh
 
@@ -142,7 +140,6 @@ def test_a_search_answers_by_keyword_when_voyage_never_does(
         started = time.monotonic()
         assert _search(client, account[0]) == [str(ramen)]
         assert time.monotonic() - started < 3
-    # The reranker wasn't waited for after the embedding.
     assert breaker.failures == 1
 
 
@@ -169,61 +166,53 @@ def test_no_connection_is_held_while_voyage_is_asked(
     assert all_back == [True, True]
 
 
-@pytest.mark.parametrize("own", [False, True])
 def test_a_voyage_that_stays_silent_is_skipped_then_tried_again(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     ramen: uuid.UUID,
     voyage: Voyage,
     breaker: Breaker,
-    monkeypatch: pytest.MonkeyPatch,
-    own: bool,
 ) -> None:
-    auth, user_id = account
-    if own:
-        _use_own_key(client, auth, voyage, monkeypatch)
-
     voyage.act = silence
-    for _ in range(Breaker.THRESHOLD):
-        assert _search(client, auth) == [str(ramen)]
+    for _ in range(Breaker.THRESHOLD + 1):
+        assert _search(client, account[0]) == [str(ramen)]
+    # The reranker is never waited for after the embedding.
     assert voyage.calls == ["embed"] * Breaker.THRESHOLD
-    assert _search(client, auth) == [str(ramen)]
-    assert len(voyage.calls) == Breaker.THRESHOLD
 
-    opened = (
-        [clients._waited["embed", user_id]] if own else [clients._waited["embed", None], breaker]
-    )
-    assert all(b.open_until for b in opened) and (breaker.failures == 0) == own
-    for b in opened:
-        b.open_until = time.monotonic()
+    breaker.open_until = time.monotonic()
     voyage.act = answer
-    assert _search(client, auth) == [str(ramen)]
-    assert voyage.calls[Breaker.THRESHOLD :] == ["embed", "rerank"]
-    assert [b.failures for b in opened] == [0] * len(opened)
+    voyage.calls.clear()
+    assert _search(client, account[0]) == [str(ramen)]
+    assert voyage.calls == ["embed", "rerank"] and breaker.failures == 0
 
 
-@pytest.mark.parametrize("own", [False, True])
-def test_a_reranker_that_stays_silent_is_skipped_while_embedding_goes_on(
+def test_a_slow_voyage_still_gives_the_full_search(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     ramen: uuid.UUID,
     voyage: Voyage,
     monkeypatch: pytest.MonkeyPatch,
-    own: bool,
 ) -> None:
-    async def only_embed() -> None:
-        if voyage.calls[-1] == "rerank":
-            await silence()
+    async def slow() -> None:
+        await asyncio.sleep(0.6)
 
-    auth, _ = account
-    if own:
-        _use_own_key(client, auth, voyage, monkeypatch)
-    voyage.act = only_embed
-    for _ in range(Breaker.THRESHOLD):
-        assert _search(client, auth) == [str(ramen)]
-    assert voyage.calls == ["embed", "rerank"] * Breaker.THRESHOLD
-    voyage.calls.clear()
-    assert _search(client, auth) == [str(ramen)]
+    monkeypatch.setattr(get_settings(), "voyage_query_timeout_s", 1)
+    voyage.act = slow
+    resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
+    # No word matches: only the two calls together find it.
+    assert [hit["id"] for hit in resp.json()["hits"]] == [str(ramen)]
+
+
+def test_a_silent_voyage_on_the_users_own_key_is_cut_short_too(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _use_own_key(client, account[0], voyage, monkeypatch)
+    voyage.act = silence
+    assert _search(client, account[0]) == [str(ramen)]
     assert voyage.calls == ["embed"]
 
 
@@ -234,28 +223,10 @@ async def test_only_what_someone_waits_for_is_cut_short(voyage: Voyage) -> None:
     structlog.contextvars.clear_contextvars()
     voyage.act = slow
     assert await clients.voyage_embed(["text"], input_type="document") == [VEC]
-    with pytest.raises(voyage_error.Timeout):
+    with pytest.raises(TimeoutError):
         await clients.voyage_embed(["text"], input_type="query")
-    with pytest.raises(voyage_error.Timeout):
+    with pytest.raises(TimeoutError):
         await clients.voyage_rerank("q", ["text"], 1)
-
-
-async def test_a_search_waits_no_longer_for_a_slot_than_for_the_call(
-    voyage: Voyage, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    route = clients.Route(provider="voyage", own=True, key="k", user_id=uuid.uuid4())
-
-    async def own() -> clients.Route:
-        return route
-
-    monkeypatch.setattr(clients.routing, "voyage", own)
-    monkeypatch.setattr(clients.voyageai, "AsyncClient", lambda **_: voyage)
-    monkeypatch.setattr(clients, "OWN_CONCURRENCY", 1)
-    structlog.contextvars.clear_contextvars()
-    async with clients._slot(f"own:{route.user_id}", 1), asyncio.timeout(5):
-        with pytest.raises(ProviderUnavailable):
-            await clients.voyage_embed(["text"], input_type="query")
-    assert voyage.calls == []
 
 
 def test_a_search_that_found_nothing_by_keyword_says_voyage_is_out(
@@ -268,36 +239,23 @@ def test_a_search_that_found_nothing_by_keyword_says_voyage_is_out(
         assert "Try again" in resp.json()["detail"]
 
 
-def test_a_match_the_reranker_never_judged_is_a_failed_search_not_an_empty_one(
+@pytest.mark.parametrize(("act", "status"), [(silence, 503), (busy, 200)])
+def test_only_a_reranker_that_never_answers_makes_no_word_matched_an_error(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     ramen: uuid.UUID,
     voyage: Voyage,
+    act: Callable[[], Awaitable[None]],
+    status: int,
 ) -> None:
     async def only_embed() -> None:
         if voyage.calls[-1] == "rerank":
-            await silence()
+            await act()
 
     voyage.act = only_embed
+    assert _search(client, account[0]) == [str(ramen)]
     resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
-    assert voyage.calls == ["embed", "rerank"]
-    assert resp.status_code == 503, resp.text
-
-
-def test_a_search_on_a_rejected_key_says_so_instead_of_finding_nothing(
-    client: TestClient,
-    account: tuple[dict[str, str], uuid.UUID],
-    voyage: Voyage,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def rejected() -> None:
-        raise voyage_error.AuthenticationError("Provided API key is invalid.", None, 401)
-
-    _use_own_key(client, account[0], voyage, monkeypatch)
-    voyage.act = rejected
-    resp = client.post("/v1/search", json={"q": uuid.uuid4().hex}, headers=account[0])
-    assert resp.status_code == 424, resp.text
-    assert resp.json()["detail"] == "Voyage didn't accept your API key. Check it in Settings."
+    assert resp.status_code == status, resp.text
 
 
 class Claude:
@@ -347,33 +305,48 @@ def test_ask_never_says_nothing_is_saved_when_it_couldnt_search(
     assert "I don't have anything saved about that." in client.post("/v1/ask/stream", **asked).text
 
 
+@pytest.mark.parametrize(("act", "source"), [(silence, None), (busy, "youtube")])
 def test_ask_still_answers_from_what_the_keywords_found(
     client: TestClient,
     account: tuple[dict[str, str], uuid.UUID],
     ramen: uuid.UUID,
     voyage: Voyage,
     monkeypatch: pytest.MonkeyPatch,
+    act: Callable[[], Awaitable[None]],
+    source: str | None,
 ) -> None:
-    fake = Claude(source="youtube")
+    fake = Claude(source)
     monkeypatch.setattr(ask_module, "claude_json", fake.claude_json)
     monkeypatch.setattr(ask_module, "claude_stream", fake.claude_stream)
-    voyage.act = silence
+    voyage.act = act
     resp = client.post("/v1/ask", json={"question": "Ramen?"}, headers=account[0])
     assert resp.status_code == 200 and resp.json()["answer"] == "Ichiran."
-    # Not waited for again to search without the source.
-    assert voyage.calls == ["embed"]
     assert f"[item:{ramen}]" in fake.context
+
+
+def test_ask_waits_once_for_a_voyage_that_never_answers(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ask_module, "claude_json", Claude("youtube").claude_json)
+    voyage.act = silence
+    resp = client.post("/v1/ask", json={"question": "Ramen?"}, headers=account[0])
+    assert resp.status_code == 503 and voyage.calls == ["embed"]
 
 
 def test_a_lookup_that_couldnt_search_is_an_error_not_an_empty_result(
     client: TestClient, account: tuple[dict[str, str], uuid.UUID], voyage: Voyage
 ) -> None:
-    async def look_up() -> str:
+    async def look_up() -> Any:
+        call = SimpleNamespace(id="1", name="search", input={"query": uuid.uuid4().hex})
         async with get_sessionmaker()() as session:
-            args = {"query": uuid.uuid4().hex}
-            return await Toolbox(session, account[1], None, UTC).run("search", args)
+            found = lookups(Toolbox(session, account[1], None, UTC), [call])
+            return [r async for r in found if isinstance(r, dict)][0]
 
-    assert client.portal.call(look_up) == "Nothing saved matches that."
+    assert client.portal.call(look_up)["content"] == "Nothing saved matches that."
     voyage.act = busy
-    with pytest.raises(LookupError, match="isn't working right now"):
-        client.portal.call(look_up)
+    result = client.portal.call(look_up)
+    assert result["is_error"] and "there may be saves it didn't find" in result["content"]
