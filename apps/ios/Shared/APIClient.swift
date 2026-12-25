@@ -6,14 +6,19 @@ final class APIClient {
   static let shared = APIClient()
   static let saved = APIClient(savedOnly: true)
 
+  static let session = makeSession()
+  /// A session opens at most six connections to a server, and pictures can hold
+  /// them all while someone waits for a save to open.
+  static let pictures = makeSession()
+
   /// URLSession's own URLCache would answer a conditional GET's 304 with its copy
   /// instead of passing it on.
-  static let session: URLSession = {
+  private static func makeSession() -> URLSession {
     let config = URLSessionConfiguration.default
     config.urlCache = nil
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
     return URLSession(configuration: config)
-  }()
+  }
 
   static let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
 
@@ -159,11 +164,15 @@ final class APIClient {
 
   static func thumbnailPath(_ item: UUID) -> String { "/items/\(item.lower)/thumbnail" }
 
+  private static let pictureQueue = NewestFirstQueue(atOnce: 6)
+
   func thumbnail(item: UUID) async throws -> (Data, HTTPURLResponse) {
-    try await authorized { token in
-      try self.request(Self.thumbnailPath(item), token: token)
-    } perform: { req in
-      try await self.http.data(for: req)
+    try await Self.pictureQueue.run {
+      try await authorized { token in
+        try self.request(Self.thumbnailPath(item), token: token)
+      } perform: { req in
+        try await Self.pictures.data(for: req)
+      }
     }
   }
 
