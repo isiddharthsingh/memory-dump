@@ -123,6 +123,18 @@ final class APIClient {
 
   private static let itemCountKey = "item-count"
 
+  func libraryRows(limit: Int, after last: ItemSummary?) async throws -> [ItemSummary] {
+    guard let last, let user = store.current()?.user.id, saves.hasLibrary(user: user) else {
+      return try await listItems(limit: limit, before: last?.id)
+    }
+    do {
+      return try await listItems(limit: limit, before: last.id, saves: false)
+    } catch let error where error.isUnreachable {
+      guard let rows = await saves.libraryPage(after: last, limit: limit, user: user) else { throw error }
+      return rows
+    }
+  }
+
   func places() async throws -> [SavedPlace] {
     try await send("/items/places")
   }
