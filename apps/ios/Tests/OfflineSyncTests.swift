@@ -209,6 +209,65 @@ import Testing
     #expect(try await phone.offlineLibrary() == server.library())
   }
 
+  @Test func aSaveDeletedDuringTheSyncIsNotPutBack() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let deleted = server.library()[40].id
+    server.change(deleted) { $0.title = "Renamed, then deleted" }
+    server.failing = [server.save(at: server.newest + 60)]
+    server.onAnswer = { if $0 == "/items/\(deleted.lower)" { server.delete(deleted) } }
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test func aRowTheChangesLeftOutIsCorrectedByTheCount() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let ids = server.library().map(\.id)
+    server.lose(ids[40])
+    server.lose(ids[50])
+    server.save(at: server.newest + 60)
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+    #expect(await phone.sync())
+    #expect(server.asked == ["/items/changes", "/wiki", "/chats"])
+  }
+
+  @Test func pagesSavedWhileTheLibraryWasLostAreRemoved() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    phone.saves.remove(SavedResponses.libraryKey, user: phone.user)
+    let rows = server.library()
+    _ = try await phone.api.libraryRows(limit: LibraryModel.pageSize, after: rows[24])
+    #expect(phone.hasPage(after: rows[24].id))
+    #expect(await phone.sync())
+    #expect(!phone.hasPage(after: rows[24].id))
+  }
+
+  @Test func aPageOfTheFilterBeforeIsNotAddedToTheNewOne() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api)
+    await model.reload()
+    server.onAnswer = { if $0.contains("before=") { model.filter = .source("web") } }
+    await model.loadMore()
+    #expect(model.items == Array(server.library().prefix(25)))
+  }
+
+  @Test func rowsPastTheFirstPageStayOnScreenWhenTheServerGoesAway() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let earlier = LibraryModel(api: phone.api)
+    await earlier.reload()
+    await earlier.loadMore()
+    await earlier.reload()
+    server.delete(server.library()[10].id)
+    server.save(at: server.newest + 60)
+    let model = LibraryModel(api: phone.api)
+    await model.reload()
+    await model.loadMore()
+    server.off = true
+    await model.reload()
+    #expect(model.items == Array(server.library().prefix(50)))
+    await model.loadMore()
+    #expect(model.items.count > 50)
+  }
+
   @Test func theOfflineCountIsTheSyncs() async throws {
     let (server, phone) = try await synced(saves: 60)
     server.save(at: server.newest + 60)
@@ -381,6 +440,11 @@ private final class FakeServer {
     clock += 1
     let i = saves.firstIndex { $0.id == id }!
     deleted.append((id, saves.remove(at: i).at, clock))
+  }
+
+  /// A save the changes never name, as when the database is restored from a backup made before it.
+  func lose(_ id: UUID) {
+    saves.removeAll { $0.id == id }
   }
 
   func library() -> [ItemSummary] {

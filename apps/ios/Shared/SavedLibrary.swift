@@ -50,7 +50,8 @@ extension SavedResponses {
     return rows.sorted { $0.isListedBefore($1) }
   }
 
-  /// Until the library had one file, each page was a file named by a hash of the row it followed.
+  /// Without the library's file, as in every version before it, each page is a file named by a hash of the row it
+  /// followed.
   func removeLibraryPages(after ids: Set<UUID>, user: UUID) async {
     await Self.removePages(after: ids, in: directory(user))
   }

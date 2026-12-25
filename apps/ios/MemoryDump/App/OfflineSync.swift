@@ -55,7 +55,7 @@ enum OfflineSync {
         }
         // Before the library's file: the Library opens on this page and reads on from that file, so an older
         // page over a newer file would hide the saves between them.
-        _ = try await live(api) { try await api.libraryPage(limit: LibraryModel.pageSize) }
+        let count = try await live(api) { try await api.libraryPage(limit: LibraryModel.pageSize).count }
         let deleted = Set(changes.deleted)
         if let rows = library { try await keep(rows.filter { !deleted.contains($0.id) }) }
         for id in deleted { await forget(id) }
@@ -63,18 +63,16 @@ enum OfflineSync {
         if !isWhole {
           let rows = try await walkLibrary(api)
           try await keep(rows)
-          if manifest.libraryIsWhole != true {
-            let known = Set(rows.map(\.id)).union(manifest.items.keys).union(changes.deleted)
-            await saves.removeLibraryPages(after: known, user: user)
-          }
+          let known = Set(rows.map(\.id)).union(manifest.items.keys).union(changes.deleted)
+          await saves.removeLibraryPages(after: known, user: user)
           manifest.libraryIsWhole = true
         }
-        var rows = library ?? []
+        let listed = library ?? []
         var stale = changes.changed.filter { !deleted.contains($0) }
         if changes.full {
-          let ids = Set(rows.map(\.id))
+          let ids = Set(listed.map(\.id))
           for id in manifest.items.keys where !ids.contains(id) { await forget(id) }
-          stale = rows.filter { manifest.items[$0.id] != $0.status }.map(\.id)
+          stale = listed.filter { manifest.items[$0.id] != $0.status }.map(\.id)
         }
         var fresh: [ItemSummary] = []
         for id in stale {
@@ -82,9 +80,11 @@ enum OfflineSync {
           manifest.items[id] = row?.status
           if let row { fresh.append(row) } else { missed = true }
         }
-        // The list still has the row of a save whose own answer failed.
-        if missed, isWhole, let listed = try? await walkLibrary(api) { rows = listed }
-        try await keep(rows.replacing(with: fresh))
+        var rows = listed.replacing(with: fresh)
+        // The list still has the row of a save whose own answer failed. A count that differs means the changes left
+        // a save out, as they do after the server's database is restored from a backup.
+        if isWhole, missed || rows.count != count ?? rows.count, let all = try? await walkLibrary(api) { rows = all }
+        try await keep(rows)
       }
 
       let pages = try await live(api) { try await api.wiki(limit: APIClient.wikiLimit) }
