@@ -164,16 +164,20 @@ final class APIClient {
 
   static func thumbnailPath(_ item: UUID) -> String { "/items/\(item.lower)/thumbnail" }
 
-  private static let pictureQueue = NewestFirstQueue(atOnce: 6)
+  private static let pictureQueue = NewestFirstQueue<UUID>(atOnce: 6)
 
   func thumbnail(item: UUID) async throws -> (Data, HTTPURLResponse) {
-    try await Self.pictureQueue.run {
+    try await Self.pictureQueue.run(item) {
       try await authorized { token in
         try self.request(Self.thumbnailPath(item), token: token)
       } perform: { req in
         try await Self.pictures.data(for: req)
       }
     }
+  }
+
+  static func askAgainForThumbnail(item: UUID) {
+    pictureQueue.askAgain(item)
   }
 
   /// URLRequest's timeout is the longest pause between bytes, not the whole upload.

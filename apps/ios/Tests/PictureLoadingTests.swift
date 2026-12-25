@@ -5,7 +5,7 @@ import Testing
 
 @testable import MemoryDump
 
-@Suite struct PictureLoadingTests {
+@Suite(.timeLimit(.minutes(1))) struct PictureLoadingTests {
   /// Answers everything but pictures, which it leaves waiting.
   private nonisolated final class SilentPictures: Sendable {
     let url: URL
@@ -58,7 +58,7 @@ import Testing
 
   /// Work that ends when told to, and what has started so far.
   private final class Work {
-    let queue: NewestFirstQueue
+    let queue: NewestFirstQueue<Int>
     private var started: [Int] = []
     private var running: [Int: CheckedContinuation<Void, any Error>] = [:]
 
@@ -71,7 +71,7 @@ import Testing
         let asked = AsyncStream.makeStream(of: Void.self)
         Task {
           asked.continuation.finish()
-          try await queue.run {
+          try await queue.run(n) {
             started.append(n)
             try await withCheckedThrowingContinuation { running[n] = $0 }
           }
@@ -106,6 +106,23 @@ import Testing
     try work.end(6)
     #expect(try await work.started(6) == [1, 2, 5, 6, 4, 3])
     try work.end(4)
+    try work.end(3)
+  }
+
+  @Test func aWaitingPictureAskedForAgainGoesNext() async throws {
+    let work = Work(atOnce: 1)
+    await work.ask(1...5)
+    #expect(try await work.started(1) == [1])
+    work.queue.askAgain(2)
+    work.queue.askAgain(1)
+    try work.end(1)
+    #expect(try await work.started(2) == [1, 2])
+    try work.end(2)
+    #expect(try await work.started(3) == [1, 2, 5])
+    try work.end(5)
+    #expect(try await work.started(4) == [1, 2, 5, 4])
+    try work.end(4)
+    #expect(try await work.started(5) == [1, 2, 5, 4, 3])
     try work.end(3)
   }
 

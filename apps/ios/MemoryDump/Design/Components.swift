@@ -135,7 +135,10 @@ enum ImageCache {
     guard frame.width > 0, frame.height > 0 else { return nil }
     let key = "\(thumbnailURL) \(Int((frame.width * scale).rounded(.up)))x\(Int((frame.height * scale).rounded(.up)))" as NSString
     if let image = decoded.object(forKey: key) { return image }
-    if let running = decoding[key] { return await running.value }
+    if let running = decoding[key] {
+      if case .kept(let item) = Thumbnail(thumbnailURL) { APIClient.askAgainForThumbnail(item: item) }
+      return await running.value
+    }
     let started = generation
     let running = Task { () -> UIImage? in
       guard let data = await data(thumbnailURL), let image = await decode(data, filling: frame, scale: scale) else { return nil }
