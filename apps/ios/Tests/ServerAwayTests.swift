@@ -100,6 +100,72 @@ import Testing
     #expect(waited < .seconds(10))
   }
 
+  @Test func anAnswerFromMoreThanAMinuteAgoNoLongerCounts() async {
+    let phone = Phone { path in path == "/healthz" ? .fails(.timedOut) : .never }
+    await phone.learnsItIsOffline()
+    phone.api.lastAnswer = ContinuousClock.now - .seconds(61)
+    let waited = await ContinuousClock().measure {
+      await #expect(throws: APIError.noAnswer) { try await phone.api.setDone(Self.id, true) }
+    }
+    #expect(waited < .seconds(10))
+  }
+
+  @Test func anAnsweredCheckCountsForEveryChange() async throws {
+    var checks = 0
+    let phone = Phone { path in
+      guard path == "/healthz" else { return .after(.seconds(2)) }
+      checks += 1
+      return checks == 1 ? .now : .fails(.timedOut, after: .milliseconds(300))
+    }
+    await phone.learnsItIsOffline()
+    async let other: Void = phone.api.deleteItem(UUID())
+    try await phone.api.deleteItem(Self.id)
+    try await other
+    #expect(checks == 2)
+  }
+
+  @Test func beingToldTheTokenIsOldIsAnAnswer() async throws {
+    var tries = 0
+    let phone = Phone { path in
+      if path == "/healthz" { return .fails(.timedOut) }
+      tries += 1
+      return tries == 1 ? .now(status: 401) : .after(.milliseconds(1500))
+    }
+    await phone.learnsItIsOffline()
+    phone.renewsItsSessionElsewhere()
+    defer { Keychain.delete(phone.key) }
+    try await phone.api.deleteItem(Self.id)
+    #expect(tries == 2)
+    #expect(!phone.asked.contains("/healthz"))
+  }
+
+  @Test func aNewListWithoutAnAnswerGetsTheNextChangeChecked() async {
+    let phone = Phone { path in ["/healthz", "/lists"].contains(path) ? .fails(.timedOut) : .never }
+    await #expect(throws: URLError.self) { try await phone.api.createList(name: "Later", rules: ListRules()) }
+    let waited = await ContinuousClock().measure {
+      await #expect(throws: APIError.noAnswer) { try await phone.api.setDone(Self.id, true) }
+    }
+    #expect(waited < .seconds(10))
+  }
+
+  @Test func anAnswerStillArrivingIsAnAnswer() async throws {
+    let phone = Phone { path in
+      switch path {
+      case "/healthz": .fails(.timedOut)
+      case "/ask/stream": .words(3, every: .milliseconds(300))
+      default: .after(.milliseconds(1500))
+      }
+    }
+    await phone.learnsItIsOffline()
+    var words = 0
+    for try await _ in phone.api.askStream("Which grinder?") {
+      words += 1
+      if words == 1 { phone.api.lastAnswer = ContinuousClock.now - .seconds(61) }
+    }
+    #expect(words == 3)
+    try await phone.api.deleteItem(Self.id)
+  }
+
   @Test func anythingAnsweredSinceMeansTheServerIsThere() async throws {
     let phone = Phone { path in
       switch path {
@@ -163,6 +229,7 @@ import Testing
     ] {
       #expect(!APIClient.checksServer(method: "POST", path: path))
     }
+    #expect(APIClient.checksServer(method: "POST", path: "/lists/preview"))
   }
 
   @Test func aChangeThatFailsSaysWhy() async throws {
@@ -181,6 +248,7 @@ private final class Phone {
     case after(Duration, status: Int = 200, body: String = "[]")
     case fails(URLError.Code, after: Duration = .zero)
     case never
+    case words(Int, every: Duration)
 
     static let now = Answer.after(.zero)
     static func now(status: Int, _ body: String = "[]") -> Answer { .after(.zero, status: status, body: body) }
@@ -189,22 +257,24 @@ private final class Phone {
   static var all: [String: Phone] = [:]
 
   let api: APIClient
+  let key: String
   private(set) var asked: [String] = []
   private let answer: (String) -> Answer
   private var reachable = true
   private let name = UUID().uuidString
+  private let user = User(id: UUID(), email: "e@x.com", displayName: nil, createdAt: .now)
 
   init(_ answer: @escaping (String) -> Answer) {
     self.answer = answer
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [PhoneConnection.self]
     config.httpAdditionalHeaders = [PhoneConnection.header: name]
-    let store = SessionStore(key: "test-away-\(name)")
+    key = "test-away-\(name)"
+    let store = SessionStore(key: key)
     let saves = SavedResponses(root: FileManager.default.temporaryDirectory.appending(path: "away-\(name)"))
     api = APIClient(saves: saves, store: store, http: URLSession(configuration: config))
-    let user = User(id: UUID(), email: "e@x.com", displayName: nil, createdAt: .now)
     store.save(Session(accessToken: "a", refreshToken: "r", user: user))
-    Keychain.delete("test-away-\(name)")  // the store keeps its copy in memory
+    Keychain.delete(key)  // the store keeps its copy in memory
     Self.all[name] = self
   }
 
@@ -214,6 +284,10 @@ private final class Phone {
     #expect(api.isOffline)
     reachable = true
     asked = []
+  }
+
+  func renewsItsSessionElsewhere() {
+    SessionStore(key: key).save(Session(accessToken: "b", refreshToken: "s", user: user))
   }
 
   func reply(to url: URL) -> Answer {
@@ -246,6 +320,13 @@ private nonisolated final class PhoneConnection: URLProtocol {
       try? await Task.sleep(for: wait)
       client?.urlProtocol(self, didFailWithError: URLError(code))
     case .never: break
+    case .words(let count, let pause):
+      send(url, 200, Data())
+      for _ in 1...count {
+        try? await Task.sleep(for: pause)
+        client?.urlProtocol(self, didLoad: Data("event: token\ndata: {\"text\":\"The\"}\n\n".utf8))
+      }
+      client?.urlProtocolDidFinishLoading(self)
     }
   }
 

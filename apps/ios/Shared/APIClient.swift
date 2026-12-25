@@ -227,6 +227,7 @@ final class APIClient {
       started()
       var parser = SSEParser()
       for try await line in bytes.lines {
+        self.lastAnswer = .now
         if let event = try parser.feed(line) { yield(event) }
       }
     }
@@ -451,7 +452,9 @@ final class APIClient {
         let isLongChange = !isRead && req.timeoutInterval > Self.localFallbackTimeout
         if isLongChange { self.changesWaiting += 1 }
         defer { if isLongChange { self.changesWaiting -= 1 } }
-        return try await isChecked ? self.answer(to: req) : self.http.data(for: req)
+        let answer = try await isChecked ? self.answer(to: req) : self.http.data(for: req)
+        self.lastAnswer = .now  // a 401 too, before the request goes out again
+        return answer
       }
       isOffline = false
       if resp.statusCode == 304, let cached { return (cached.data, resp) }
@@ -466,9 +469,10 @@ final class APIClient {
     } catch let error where error.isUnreachable {
       if isRead { isOffline = true }
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
-      guard isChecked, Self.isNoAnswer(error) else { throw error }
+      // A new list isn't checked, but one without an answer says as much about the server.
+      guard isChecked || (!isRead && path == "/lists"), Self.isNoAnswer(error) else { throw error }
       changeUnanswered = true
-      throw APIError.noAnswer
+      throw isChecked ? APIError.noAnswer : error
     }
   }
 
@@ -506,7 +510,7 @@ final class APIClient {
   /// Its own connection, which pictures and slow answers can't hold up.
   @ObservationIgnored private lazy var checks = URLSession(configuration: http.configuration)
 
-  @ObservationIgnored private var lastAnswer: ContinuousClock.Instant?
+  @ObservationIgnored var lastAnswer: ContinuousClock.Instant?
   @ObservationIgnored private var waiting = 0
   @ObservationIgnored private var changesWaiting = 0
   @ObservationIgnored private var changeUnanswered = false
@@ -519,7 +523,10 @@ final class APIClient {
     guard let check = try? request("/healthz", token: nil, timeout: Self.checkTimeout) else { return false }
     while (try? await Task.sleep(for: .seconds(1))) != nil {
       guard isOffline || changeUnanswered, isSilent else { continue }
-      if (try? await checks.data(for: check)) != nil { return false }
+      if (try? await checks.data(for: check)) != nil {
+        lastAnswer = .now
+        return false
+      }
       if waiting == changesWaiting, isSilent, !Task.isCancelled { return true }
     }
     return false
