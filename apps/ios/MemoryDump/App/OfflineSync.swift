@@ -33,7 +33,7 @@ enum OfflineSync {
         saves.remove("/items/\(id.lower)", user: user)
         saves.remove("/items/\(id.lower)/related", user: user)
         manifest.items[id] = nil
-        await AppModel.forgetDeleted(id)
+        await AppModel.forgetDeleted(id, using: api)
       }
       let hasLibrary = manifest.libraryIsWhole == true && saves.hasLibrary(user: user)
       if changes.full || !changes.changed.isEmpty || !changes.deleted.isEmpty || !hasLibrary {
@@ -46,14 +46,16 @@ enum OfflineSync {
           else { throw CocoaError(.fileWriteUnknown) }
           library = rows
         }
-        if library == nil, manifest.itemsUntil != nil,
+        // Only for an install from before the file. After that the flag is already set, so these rows would pass
+        // for the server's list if this sync stopped before fetching it.
+        if library == nil, manifest.libraryIsWhole != true, manifest.itemsUntil != nil,
           let rows = await saves.libraryFromItems(Array(manifest.items.keys), user: user)
         {
           try await keep(rows)
         }
         // Before the library's file: the Library opens on this page and reads on from that file, so an older
         // page over a newer file would hide the saves between them.
-        _ = try await live(api) { try await api.listItems(limit: LibraryModel.pageSize) }
+        _ = try await live(api) { try await api.libraryPage(limit: LibraryModel.pageSize) }
         let deleted = Set(changes.deleted)
         if let rows = library { try await keep(rows.filter { !deleted.contains($0.id) }) }
         for id in deleted { await forget(id) }
@@ -62,11 +64,12 @@ enum OfflineSync {
           let rows = try await walkLibrary(api)
           try await keep(rows)
           if manifest.libraryIsWhole != true {
-            await saves.removeLibraryPages(after: rows.map(\.id) + changes.deleted, user: user)
+            let known = Set(rows.map(\.id)).union(manifest.items.keys).union(changes.deleted)
+            await saves.removeLibraryPages(after: known, user: user)
           }
           manifest.libraryIsWhole = true
         }
-        let rows = library ?? []
+        var rows = library ?? []
         var stale = changes.changed.filter { !deleted.contains($0) }
         if changes.full {
           let ids = Set(rows.map(\.id))
@@ -79,6 +82,8 @@ enum OfflineSync {
           manifest.items[id] = row?.status
           if let row { fresh.append(row) } else { missed = true }
         }
+        // The list still has the row of a save whose own answer failed.
+        if missed, isWhole, let listed = try? await walkLibrary(api) { rows = listed }
         try await keep(rows.replacing(with: fresh))
       }
 

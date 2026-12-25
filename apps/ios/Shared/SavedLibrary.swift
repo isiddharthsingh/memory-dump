@@ -25,7 +25,12 @@ extension SavedResponses {
 
   @concurrent private nonisolated static func rows(in file: URL) async -> [ItemSummary]? {
     guard let data = try? Data(contentsOf: file) else { return nil }
-    return try? JSONDecoder().decode([ItemSummary].self, from: data)
+    guard let rows = try? JSONDecoder().decode([ItemSummary].self, from: data) else {
+      // Without the file the next sync fetches it again, even when no save changed.
+      try? FileManager.default.removeItem(at: file)
+      return nil
+    }
+    return rows
   }
 
   /// The library as the last sync left it, from the copy it kept of each save.
@@ -46,11 +51,11 @@ extension SavedResponses {
   }
 
   /// Until the library had one file, each page was a file named by a hash of the row it followed.
-  func removeLibraryPages(after ids: [UUID], user: UUID) async {
+  func removeLibraryPages(after ids: Set<UUID>, user: UUID) async {
     await Self.removePages(after: ids, in: directory(user))
   }
 
-  @concurrent private nonisolated static func removePages(after ids: [UUID], in directory: URL) async {
+  @concurrent private nonisolated static func removePages(after ids: Set<UUID>, in directory: URL) async {
     for id in ids {
       for ext in ["json", "etag"] {
         let page = name("/items?before=\(id.lower)&limit=25", extension: ext)

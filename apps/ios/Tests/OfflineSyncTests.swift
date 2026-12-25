@@ -154,6 +154,7 @@ import Testing
     let file = phone.saves.file(SavedResponses.libraryKey, phone.user).path(percentEncoded: false)
     server.delete(before[40].id)
     try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: file)
+    defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: file) }
     #expect(await phone.sync() == false)
     #expect(try await phone.offlineLibrary() == before)
     #expect(phone.saves.read("/items/\(before[40].id.lower)", user: phone.user) != nil)
@@ -168,6 +169,64 @@ import Testing
     server.save(at: server.newest + 60)
     #expect(await phone.sync())
     #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test(arguments: [false, true]) func aLostLibraryIsReplacedByTheServersListNotThePhonesCopies(damaged: Bool) async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let renamed = server.library()[40].id
+    server.change(renamed) { $0.title = "Renamed while away" }
+    server.forgetsChanges = true
+    #expect(await phone.sync())
+    server.forgetsChanges = false
+    if damaged {
+      phone.saves.write(Data("[{".utf8), SavedResponses.libraryKey, user: phone.user)
+    } else {
+      phone.saves.remove(SavedResponses.libraryKey, user: phone.user)
+    }
+
+    server.save(at: server.newest + 60)
+    server.answersLeft = 2
+    #expect(await phone.sync() == false)
+    server.answersLeft = nil
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test func aDamagedLibraryIsFetchedAgainWhenNothingChanged() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    phone.saves.write(Data("[{".utf8), SavedResponses.libraryKey, user: phone.user)
+    #expect(try await phone.offlineLibrary().count == 25)
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test func aSaveWhoseOwnAnswerFailsStillReachesTheOfflineLibrary() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let broken = server.save(at: server.newest + 60)
+    for _ in 0..<30 { server.save(at: server.newest + 1) }
+    server.failing = [broken]
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test func theOfflineCountIsTheSyncs() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    server.save(at: server.newest + 60)
+    #expect(await phone.sync())
+    server.off = true
+    #expect(try await phone.api.libraryPage(limit: LibraryModel.pageSize).count == 61)
+  }
+
+  @Test func anOldInstallBackAfterAMonthKeepsNoOldPages() async throws {
+    let server = FakeServer()
+    for i in 0..<60 { server.save(at: Double(i)) }
+    let phone = Phone(server)
+    try await phone.syncAsBefore()
+    let old = server.library()
+    server.delete(old[24].id)
+    server.forgetsChanges = true
+    #expect(await phone.sync())
+    #expect(!old.contains { phone.hasPage(after: $0.id) })
   }
 
   @Test func anotherAccountSigningInStopsTheSync() async throws {
@@ -284,6 +343,7 @@ private final class FakeServer {
   var off = false
   var answersLeft: Int?
   var forgetsChanges = false
+  var failing: Set<UUID> = []
   var onAnswer: ((String) -> Void)?
   private var saves: [Save] = []
   private var deleted: [(id: UUID, at: TimeInterval, changed: Int)] = []
@@ -297,6 +357,8 @@ private final class FakeServer {
     session = URLSession(configuration: config)
     Self.all[name] = self
   }
+
+  var count: Int { saves.count }
 
   var newest: TimeInterval { saves.map(\.at).max() ?? 0 }
 
@@ -356,6 +418,7 @@ private final class FakeServer {
     default:
       guard let id = UUID(uuidString: url.lastPathComponent), let save = saves.first(where: { $0.id == id })
       else { return (404, ["detail": "Item not found"]) }
+      guard !failing.contains(id) else { return (500, ["detail": "Internal Server Error"]) }
       return (200, save.row.merging(["raw_text": "Text", "keeps": save.keeps]) { a, _ in a })
     }
   }
@@ -376,16 +439,21 @@ private nonisolated final class FakeConnection: URLProtocol {
 
   override func startLoading() {
     let (url, name) = (request.url!, request.value(forHTTPHeaderField: Self.header) ?? "")
-    let answer: (status: Int, body: Data)? = DispatchQueue.main.sync {
+    let answer: (status: Int, body: Data, count: Int)? = DispatchQueue.main.sync {
       MainActor.assumeIsolated {
-        FakeServer.all[name]?.answer(url).map { ($0.status, try! JSONSerialization.data(withJSONObject: $0.body)) }
+        guard let server = FakeServer.all[name] else { return nil }
+        return server.answer(url).map {
+          ($0.status, try! JSONSerialization.data(withJSONObject: $0.body), server.count)
+        }
       }
     }
     guard let answer else {
       client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
       return
     }
-    let response = HTTPURLResponse(url: url, statusCode: answer.status, httpVersion: "HTTP/1.1", headerFields: nil)!
+    let response = HTTPURLResponse(
+      url: url, statusCode: answer.status, httpVersion: "HTTP/1.1",
+      headerFields: ["X-Item-Count": String(answer.count)])!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: answer.body)
     client?.urlProtocolDidFinishLoading(self)
