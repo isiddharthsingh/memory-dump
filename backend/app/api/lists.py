@@ -4,7 +4,8 @@ import uuid
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from pydantic import RootModel
 from sqlalchemy import (
     ColumnElement,
     Text,
@@ -18,6 +19,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.cached import cached_json
 from app.api.schemas import ItemSummary, ListFilter, ListPreview, SmartListIn, SmartListOut
 from app.db.models import Item, SmartList, User
 from app.db.session import get_session
@@ -27,6 +29,8 @@ router = APIRouter(prefix="/lists", tags=["lists"])
 
 MAX_LISTS = 50
 PREVIEW_ITEMS = 3
+
+_Lists = RootModel[list[SmartListOut]]
 
 _FTS_DOC = Item.__table__.c.fts_doc
 
@@ -97,9 +101,10 @@ def _out(smart_list: SmartList, count: int) -> SmartListOut:
 
 @router.get("", response_model=list[SmartListOut])
 async def get_lists(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-) -> list[SmartListOut]:
+) -> Response:
     lists = (
         (
             await session.execute(
@@ -112,7 +117,8 @@ async def get_lists(
         .all()
     )
     counts = await _counts(session, current_user.id, lists)
-    return [_out(sl, n) for sl, n in zip(lists, counts, strict=True)]
+    out = [_out(sl, n) for sl, n in zip(lists, counts, strict=True)]
+    return cached_json(request, _Lists(out))
 
 
 @router.post("", response_model=SmartListOut, status_code=status.HTTP_201_CREATED)
