@@ -45,7 +45,14 @@ of advice that stand by themselves. Take the quote itself, not a sentence \
 explaining it, and never a hook or teaser that only makes sense with the \
 rest of the video.
 
-Copy it exactly from the post's text, in the language and script it is \
+The test: shown alone on the reader's home screen one morning, without the \
+post, the line still gives them something to carry through the day. A \
+caption about the post itself fails it, however warm it sounds: what the \
+video shows, the art and how it was made, the person who made it, a place, \
+a product, or what happens in a story. So does a point about one narrow \
+subject, like a film, a company or an investment.
+
+Copy the line exactly from the post's text, in the language and script it is \
 written in there. Don't fix, translate or shorten it, and don't join words \
 that aren't next to each other in the text. Leave out hashtags, emoji, \
 @handles and calls to follow or like.
@@ -55,7 +62,7 @@ Fill in:
 separate lines is one part per line, at most 4. A sentence or two of prose \
 is one part. Each part at most 200 characters. An empty list when the post \
 has no such line: ads, promotions, news, tips and how-to steps, lists, \
-jokes, or text too broken to read.
+jokes, text that only describes the post, or text too broken to read.
 - meaning: what the line means, in plain English, when it isn't in English; \
 "" when it is.
 - said_by: the person the post says said or wrote the line (a poet, a \
