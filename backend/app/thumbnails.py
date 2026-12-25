@@ -29,7 +29,11 @@ EXPIRING_HOSTS = ("cdninstagram.com", "fbcdn.net")
 
 
 def expires(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        # A page's own picture link can be anything ("https://[domain]/a.png").
+        return False
     return any(host == h or host.endswith("." + h) for h in EXPIRING_HOSTS)
 
 

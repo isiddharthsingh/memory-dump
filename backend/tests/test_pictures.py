@@ -89,6 +89,7 @@ def test_only_instagrams_and_facebooks_cdn_links_expire() -> None:
     assert thumbnails.expires("https://scontent.xx.fbcdn.net/v/cover.jpg")
     assert not thumbnails.expires("https://pbs.twimg.com/media/cover.jpg")
     assert not thumbnails.expires("https://evilcdninstagram.com/cover.jpg")
+    assert not thumbnails.expires("https://[domain]/cover.jpg")
 
 
 def test_a_save_keeps_a_copy_of_a_picture_whose_link_expires(
