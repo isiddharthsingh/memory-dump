@@ -291,12 +291,16 @@ async def hybrid_search(
     filters: Filters | None = None,
     per_parent: int | None = None,
 ) -> list[Candidate]:
+    async def by_keyword() -> list[Candidate]:
+        found = await _lexical_search(session, query, candidate_limit, user_id, scope, filters)
+        # The embedding can take seconds more: give the connection back meanwhile.
+        await session.commit()
+        return found
+
     clock = asyncio.get_running_loop().time
     started = clock()
     embedded, lexical = await asyncio.gather(
-        embed_query(query),
-        _lexical_search(session, query, candidate_limit, user_id, scope, filters),
-        return_exceptions=True,
+        embed_query(query), by_keyword(), return_exceptions=True
     )
     if isinstance(lexical, BaseException):
         raise lexical

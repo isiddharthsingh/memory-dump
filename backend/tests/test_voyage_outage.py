@@ -16,6 +16,7 @@ from app.ai import clients
 from app.ai.breaker import Breaker
 from app.config import get_settings
 from app.db.models import EMBED_DIM, Item, ItemChunk
+from app.db.session import get_engine
 from app.errors import ProviderUnavailable
 from app.main import app
 from tests.conftest import signup
@@ -125,6 +126,29 @@ def test_a_search_answers_by_keyword_when_voyage_never_does(
         assert time.monotonic() - started < 3
     # The reranker wasn't waited for after the embedding.
     assert breaker.failures == 1
+
+
+def test_no_connection_is_held_while_voyage_is_asked(
+    client: TestClient,
+    account: tuple[dict[str, str], uuid.UUID],
+    ramen: uuid.UUID,
+    voyage: Voyage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    all_back: list[bool] = []
+
+    async def wait_for_connections() -> None:
+        for _ in range(100):
+            if not get_engine().pool.checkedout():  # type: ignore[attr-defined]
+                break
+            await asyncio.sleep(0.01)
+        all_back.append(not get_engine().pool.checkedout())  # type: ignore[attr-defined]
+
+    monkeypatch.setattr(get_settings(), "voyage_query_timeout_s", 2)
+    voyage.act = wait_for_connections
+    assert _search(client, account[0]) == [str(ramen)]
+    assert voyage.calls == ["embed", "rerank"]
+    assert all_back == [True, True]
 
 
 @pytest.mark.parametrize("own", [False, True])
