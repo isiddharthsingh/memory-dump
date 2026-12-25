@@ -1,8 +1,10 @@
 import asyncio
 import json
+import zlib
 from collections.abc import AsyncIterator
 from typing import Any
 
+import aiohttp
 import pytest
 import structlog
 from fastapi.testclient import TestClient
@@ -10,7 +12,10 @@ from voyageai import error as voyage_error
 
 from app import kv
 from app.ai import clients
+from app.ai.breaker import Breaker
 from app.ai.routing import Route
+from app.ai.wire import ProviderError
+from app.errors import is_transient
 from app.main import app
 from app.workers import reembed
 
@@ -23,6 +28,7 @@ class Voyage:
         self.calls: list[dict[str, str]] = []
         self.open: set[asyncio.StreamWriter] = set()
         self.cuts_off: int | None = None
+        self.cuts_short: int | None = None
         self.answers_from = 0
         self.answering = asyncio.Event()
         self.answering.set()
@@ -42,12 +48,15 @@ class Voyage:
                     self.answering.set()
                 await self.answering.wait()
                 answer = _answer(request, headers["authorization"])
+                sent = answer[:-1] if len(self.calls) == self.cuts_short else answer
                 writer.write(
                     b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
                     b"Set-Cookie: seen=" + headers["authorization"][7:].encode() + b"; Path=/\r\n"
-                    b"Content-Length: %d\r\n\r\n%b" % (len(answer), answer)
+                    b"Content-Length: %d\r\n\r\n%b" % (len(answer), sent)
                 )
                 await writer.drain()
+                if len(sent) < len(answer):
+                    return
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
         finally:
@@ -56,7 +65,7 @@ class Voyage:
 
 
 def _number(key: str) -> float:
-    return float(sum(key.encode()))
+    return float(zlib.crc32(key.encode()))
 
 
 def _answer(request: str, authorization: str) -> bytes:
@@ -79,12 +88,13 @@ def nothing_from_another_loop(monkeypatch: pytest.MonkeyPatch) -> None:
 async def voyage(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Voyage]:
     structlog.contextvars.clear_contextvars()
     fake = Voyage()
-    server = await asyncio.start_server(fake.serve, "127.0.0.1", 0)
+    server = await asyncio.start_server(fake.serve, "127.0.0.1", 0, backlog=200)
     url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/v1"
     monkeypatch.setattr("voyageai._base.get_default_base_url", lambda key: url)
     monkeypatch.setattr(clients.get_settings(), "voyage_api_key", "the-servers")
     yield fake
     await clients.close()
+    await kv.close()
     for writer in list(fake.open):
         writer.close()
     server.close()
@@ -141,6 +151,20 @@ async def test_a_call_cut_off_before_its_answer_is_not_sent_again(voyage: Voyage
         await _embed("one-users")
     assert len(voyage.calls) == 2
     assert await _embed("one-users") == _number("one-users")
+
+
+async def test_an_answer_cut_short_can_be_asked_for_again(
+    voyage: Voyage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(clients._breakers, "voyage", Breaker("voyage"))
+    voyage.cuts_short = 1
+    with pytest.raises(aiohttp.ClientError) as cut:
+        await clients.voyage_embed(["maple"], input_type="query")
+    assert is_transient(cut.value)
+    voyage.cuts_short = 2
+    with pytest.raises(ProviderError) as unchecked:
+        await clients.check_key("voyage", "one-users")
+    assert is_transient(unchecked.value)
 
 
 async def test_an_idle_connection_is_let_go(
