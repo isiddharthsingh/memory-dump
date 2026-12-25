@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import RootModel
 from redis.exceptions import RedisError
 from sqlalchemy import delete, func, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -57,6 +58,10 @@ TAGS_TTL_S = 300
 # an earlier updated_at than that call's `until`.
 CHANGES_OVERLAP = timedelta(seconds=60)
 
+_Summaries = RootModel[list[ItemSummary]]
+_Places = RootModel[list[PlaceOut]]
+_Tags = RootModel[dict[str, list[dict[str, int | str]]]]
+
 
 async def _get_owned_item(session: AsyncSession, item_id: uuid.UUID, user: User) -> Item:
     item = await session.get(Item, item_id)
@@ -67,7 +72,7 @@ async def _get_owned_item(session: AsyncSession, item_id: uuid.UUID, user: User)
 
 @router.get("", response_model=list[ItemSummary])
 async def list_items(
-    response: Response,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     limit: int = Query(50, ge=1, le=200),
@@ -94,7 +99,7 @@ async def list_items(
     list_id: Annotated[
         uuid.UUID | None, Query(alias="list", description="Only items matching this smart list")
     ] = None,
-) -> list[Item]:
+) -> Response:
     stmt = select(Item).where(Item.user_id == current_user.id)
     if list_id is not None:
         stmt = stmt.where(list_matching(await owned_list(session, list_id, current_user)))
@@ -120,9 +125,10 @@ async def list_items(
     unfiltered = not (status_filter or tag or source or kind or list_id) and (
         done is None and reminder is None
     )
+    answer = cached_json(request, _Summaries.model_validate(result.scalars().all()))
     if before is None and not offset and unfiltered:
-        response.headers["X-Item-Count"] = str(current_user.item_count)
-    return list(result.scalars().all())
+        answer.headers["X-Item-Count"] = str(current_user.item_count)
+    return answer
 
 
 async def _anchor(
@@ -140,18 +146,19 @@ async def _anchor(
     return created, item_id
 
 
-@router.get("/tags", tags=["items"])
+@router.get("/tags", tags=["items"], response_model=dict[str, list[dict[str, int | str]]])
 async def list_tags(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-) -> dict[str, list[dict[str, int | str]]]:
+) -> Response:
     key = kv.tags_key(current_user.id)
     try:
         cached = await kv.redis().get(key)
     except RedisError:
         cached = None
     if cached:
-        return {"tags": json.loads(cached)}
+        return cached_json(request, _Tags.model_validate({"tags": json.loads(cached)}))
     stmt = (
         select(func.unnest(Item.tags).label("tag"), func.count().label("n"))
         .where(Item.user_id == current_user.id)
@@ -165,7 +172,7 @@ async def list_tags(
     tags: list[dict[str, int | str]] = [{"tag": r.tag, "count": r.n} for r in rows]
     with contextlib.suppress(RedisError):
         await kv.redis().set(key, json.dumps(tags), ex=TAGS_TTL_S)
-    return {"tags": tags}
+    return cached_json(request, _Tags.model_validate({"tags": tags}))
 
 
 PLACES_ITEMS = 500
@@ -173,16 +180,17 @@ PLACES_ITEMS = 500
 
 @router.get("/places", response_model=list[PlaceOut])
 async def list_places(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
-) -> list[PlaceOut]:
+) -> Response:
     rows = await session.execute(
         select(Item.id, Item.title, Item.details, Item.done_at, Item.created_at, Item.source)
         .where(Item.user_id == current_user.id, Item.status == "ready", Item.kind == "place")
         .order_by(Item.created_at.desc(), Item.id.desc())
         .limit(PLACES_ITEMS)
     )
-    return [
+    places = [
         PlaceOut(
             item=row.id,
             title=row.title,
@@ -195,6 +203,7 @@ async def list_places(
         for row in rows
         for place in (row.details or {}).get("places") or []
     ]
+    return cached_json(request, _Places(places))
 
 
 @router.get("/progress", response_model=ItemProgress)
@@ -377,10 +386,11 @@ async def item_thumbnail(
 @router.get("/{item_id}/related", response_model=RelatedResponse)
 async def related_items(
     item_id: uuid.UUID,
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     limit: int = Query(6, ge=1, le=20),
-) -> RelatedResponse:
+) -> Response:
     item = await _get_owned_item(session, item_id, current_user)
 
     wiki_stmt = (
@@ -416,10 +426,11 @@ async def related_items(
     rows = (await session.execute(neighbor_stmt)).all()
     related_items = [row[0] for row in rows if row[1] is not None]
 
-    return RelatedResponse(
+    related = RelatedResponse(
         in_wiki=[TopicPageSummary.model_validate(tp) for tp in wiki_rows],
         related=[ItemSummary.model_validate(it) for it in related_items],
     )
+    return cached_json(request, related)
 
 
 @router.delete("/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
