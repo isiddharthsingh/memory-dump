@@ -82,12 +82,11 @@ enum OfflineSync {
             }
           }
         }
-        let stale =
-          changes.full
-          ? listed.filter { manifest.items[$0.id] != $0.status }.map(\.id)
-          : changes.changed.filter { !deleted.contains($0) }
+        let named = Set(changes.changed).subtracting(deleted)
+        // A list downloaded again can have saves the changes never named.
+        let unnamed = known == nil ? listed.filter { manifest.items[$0.id] != $0.status }.map(\.id) : []
         var fresh: [ItemSummary] = []
-        for id in stale {
+        for id in unnamed + named.subtracting(unnamed) {
           let row = try await fetch(api) { try await api.itemRow(id) }
           manifest.items[id] = row?.status
           if let row { fresh.append(row) } else { missed = true }
@@ -98,11 +97,15 @@ enum OfflineSync {
         let count = try await live(api) { try await api.libraryPage(limit: LibraryModel.pageSize).count }
         // The list still has the row of a save whose own answer failed. A count that differs means the changes left
         // a save out, as they do after the server's database is restored from a backup.
-        if known != nil, missed || rows.count != count ?? rows.count, let all = try? await walkLibrary(api) {
-          downloadedAt = .now
-          try await keep(all)
+        if known != nil, missed || rows.count != count ?? rows.count {
+          if let all = try? await walkLibrary(api) {
+            downloadedAt = .now
+            try await keep(all)
+          } else {
+            missed = true
+          }
         }
-        for id in changes.full ? Set(manifest.items.keys).subtracting(listed.map(\.id)) : deleted {
+        for id in deleted.union(manifest.items.keys).subtracting((library ?? []).map(\.id)) where !Task.isCancelled {
           saves.remove("/items/\(id.lower)", user: user)
           saves.remove("/items/\(id.lower)/related", user: user)
           manifest.items[id] = nil

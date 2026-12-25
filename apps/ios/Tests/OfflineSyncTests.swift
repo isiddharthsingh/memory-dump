@@ -232,6 +232,30 @@ import Testing
     #expect(server.asked == ["/items/changes", "/wiki", "/chats"])
   }
 
+  @Test func aCorrectionThatFailsIsTriedAgain() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    server.lose(server.library()[40].id)
+    server.save(at: server.newest + 60)
+    server.refusing = "/items?limit=\(LibraryModel.maxPage)"
+    #expect(await phone.sync())
+    server.refusing = nil
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+  }
+
+  @Test func theWeeklyDownloadFetchesAndRemovesWhatTheChangesLeftOut() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let lost = server.library()[40].id
+    server.lose(lost)
+    let new = server.save(at: server.newest + 60)
+    server.changeUnannounced(new) { $0.changed = 0 }
+    try phone.editManifest { $0.library!.downloadedAt = .now - 8 * 24 * 60 * 60 }
+    #expect(await phone.sync())
+    #expect(try await phone.offlineLibrary() == server.library())
+    #expect(phone.saves.read("/items/\(new.lower)", user: phone.user) != nil)
+    #expect(phone.saves.read("/items/\(lost.lower)", user: phone.user) == nil)
+  }
+
   @Test func pagesSavedWhileTheLibraryWasLostAreRemoved() async throws {
     let (server, phone) = try await synced(saves: 60)
     phone.saves.remove(SavedResponses.libraryKey, user: phone.user)
@@ -636,6 +660,8 @@ private final class FakeServer {
   var answersLeft: Int?
   var forgetsChanges = false
   var failing: Set<UUID> = []
+  /// The start of the requests it answers with an error.
+  var refusing: String?
   /// The deletes in its last answer about changes.
   var told: Set<UUID> = []
   var onAnswer: ((String) -> Void)?
@@ -703,6 +729,7 @@ private final class FakeServer {
     let name = path == "/items" ? path + "?" + (url.query() ?? "") : path
     asked.append(name)
     defer { onAnswer?(name) }
+    if let refusing, name.hasPrefix(refusing) { return (500, ["detail": "Internal Server Error"]) }
     switch path {
     case "/items/changes":
       let since = query["since"].flatMap(Int.init)
