@@ -39,7 +39,7 @@ async def list_pages(
     stmt = (
         select(TopicPage)
         .where(TopicPage.user_id == current_user.id)
-        .order_by(TopicPage.updated_at.desc())
+        .order_by(TopicPage.updated_at.desc(), TopicPage.id)
         .limit(limit)
         .offset(offset)
     )

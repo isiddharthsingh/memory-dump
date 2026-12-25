@@ -114,7 +114,7 @@ async def list_items(
     if reminder is not None:
         stmt = stmt.where(Item.remind_at.is_not(None) if reminder else Item.remind_at.is_(None))
     if tag:
-        stmt = stmt.where(Item.tags.any(tag))  # type: ignore[arg-type]
+        stmt = stmt.where(Item.tags.any_() == tag)
     if before is not None:
         anchor = await _anchor(session, current_user.id, before)
         stmt = stmt.where(tuple_(Item.created_at, Item.id) < tuple_(*anchor))
@@ -165,7 +165,7 @@ async def list_tags(
         .where(Item.status == "ready")
         .where(Item.tags.is_not(None))
         .group_by("tag")
-        .order_by(func.count().desc())
+        .order_by(func.count().desc(), "tag")
         .limit(200)
     )
     rows = (await session.execute(stmt)).all()
@@ -396,8 +396,8 @@ async def related_items(
     wiki_stmt = (
         select(TopicPage)
         .where(TopicPage.user_id == current_user.id)
-        .where(TopicPage.source_item_ids.any(item.id))  # type: ignore[arg-type]
-        .order_by(TopicPage.updated_at.desc())
+        .where(TopicPage.source_item_ids.any_() == item.id)
+        .order_by(TopicPage.updated_at.desc(), TopicPage.id)
     )
     wiki_rows = (await session.execute(wiki_stmt)).scalars().all()
 
@@ -420,7 +420,7 @@ async def related_items(
         .where(ItemChunk.embedding.is_not(None))
         .group_by(Item.id)
         .having(func.min(ItemChunk.embedding.cosine_distance(centroid_subq)) < RELATED_MAX_DISTANCE)
-        .order_by("d")
+        .order_by("d", Item.id)
         .limit(limit)
     )
     rows = (await session.execute(neighbor_stmt)).all()

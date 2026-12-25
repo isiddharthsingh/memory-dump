@@ -117,7 +117,7 @@ def test_a_list_is_sent_again_only_when_something_on_it_changed(
                 slug="ramen",
                 title="Ramen",
                 body_md="Noodles.",
-                source_item_ids=[uuid.UUID(new)],
+                source_item_ids=[uuid.UUID(old), uuid.UUID(new)],
             )
         )
     todo = {"name": "To cook", "words": [], "sources": [], "kinds": ["recipe"], "done": False}
@@ -156,7 +156,7 @@ def test_a_list_is_sent_again_only_when_something_on_it_changed(
         after,
         _PLACES,
     }
-    assert changed(lambda: library.change(TopicPage, page_id, version=2)) == {_WIKI}
+    assert changed(lambda: library.change(TopicPage, page_id, version=2)) == {_WIKI, related}
     assert changed(lambda: _chat(library, chat_id, "What broth?", "Which noodles?")) == {_CHATS}
     assert changed(
         lambda: client.put(f"/v1/lists/{list_id}", json={**todo, "name": "Soon"}, headers=auth)
@@ -166,6 +166,30 @@ def test_a_list_is_sent_again_only_when_something_on_it_changed(
     assert changed(lambda: client.delete(f"/v1/items/{new}", headers=auth)) == {
         *(_ITEMS, _READY, _DONE, _REMINDERS, tagged, _TAGS, related)
     }
+
+
+def test_rows_that_tie_are_always_in_the_same_order(library: Library) -> None:
+    tags = [f"tag-{n}" for n in range(8)]
+    item = library.item("One", 1, tags=tags[::-1])
+    pages = sorted(str(uuid.uuid4()) for _ in range(8))
+    with library.db.begin() as conn:
+        for page in reversed(pages):
+            conn.execute(
+                insert(TopicPage.__table__).values(
+                    id=uuid.UUID(page),
+                    user_id=library.user_id,
+                    slug=page,
+                    title="Ramen",
+                    body_md="Noodles.",
+                    source_item_ids=[uuid.UUID(item)],
+                )
+            )
+    alike = sorted(library.item(f"Alike {n}", n) for n in range(2, 7))
+    related = library.get(f"/v1/items/{item}/related").json()
+    assert [t["tag"] for t in library.get(_TAGS).json()["tags"]] == tags
+    assert [p["id"] for p in library.get(_WIKI).json()] == pages
+    assert [p["id"] for p in related["in_wiki"]] == pages
+    assert [i["id"] for i in related["related"]] == alike
 
 
 def test_the_item_count_is_right_when_the_page_itself_did_not_change(
