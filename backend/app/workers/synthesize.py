@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -33,6 +34,8 @@ log = logging.getLogger(__name__)
 _ANSWER_MARKER_RE = re.compile(r"\s*\[(item|wiki):([^\]]+)\]")
 
 MAX_ROUNDS = 3
+# The worker's four jobs share 12 Claude calls; at three pages each they would take every one.
+PAGES_AT_ONCE = 2
 
 
 class WikiBusy(Exception):
@@ -121,6 +124,7 @@ class _Snapshot(_Source):
 
 
 _Basis = tuple[tuple[uuid.UUID, int] | None, uuid.UUID | None]
+_ToDraft = tuple[str, TopicPage | None, _Source | None, _Basis]
 
 
 @dataclass(frozen=True)
@@ -166,12 +170,14 @@ async def _synthesize(item_id: uuid.UUID) -> str:
         async with get_sessionmaker()() as session:
             alive = await page_slugs(session, snap.user_id)
         related = _linkable_slugs(snap, alive, proposed.slugs, pages, holders)
+        todo: list[_ToDraft] = []
         for slug in proposed.slugs:
             page, holder = pages.get(slug), holders.get(slug)
             basis = ((page.id, page.version) if page else None, holder.item_id if holder else None)
             if slug in drafts and drafts[slug].basis == basis:
                 continue
-            drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
+            todo.append((slug, page, holder, basis))
+        drafts |= await _draft_pages(snap, todo, related)
         outcome = await _write_drafts(snap, proposed.slugs, drafts)
         if outcome is not None:
             return outcome
@@ -194,6 +200,28 @@ def _linkable_slugs(
             ]
         )
     )
+
+
+async def _draft_pages(
+    snap: _Snapshot, todo: list[_ToDraft], related: list[str]
+) -> dict[str, _Draft]:
+    gate = asyncio.Semaphore(PAGES_AT_ONCE)
+    drafts: dict[str, _Draft] = {}
+    failed: list[Exception] = []
+
+    async def one(slug: str, page: TopicPage | None, holder: _Source | None, basis: _Basis) -> None:
+        async with gate:
+            if failed:
+                return
+            try:
+                drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
+            except Exception as exc:
+                failed.append(exc)
+
+    await asyncio.gather(*(one(*each) for each in todo))
+    if failed:
+        raise failed[0]
+    return drafts
 
 
 async def _draft(
