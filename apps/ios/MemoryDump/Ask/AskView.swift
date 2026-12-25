@@ -173,6 +173,7 @@ struct AskView: View {
       }
       .scrollDismissesKeyboard(.interactively)
       .onChange(of: model.turns.last?.answer) { proxy.scrollTo("end", anchor: .bottom) }
+      .onChange(of: model.turns.last?.citations) { proxy.scrollTo("end", anchor: .bottom) }
       .onChange(of: model.turns.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
     }
     .background(Palette.ground)
