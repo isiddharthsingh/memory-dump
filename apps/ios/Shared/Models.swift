@@ -509,11 +509,11 @@ struct DeviceResponse: Codable { let id: String }
 struct BusyCount: Codable { let count: Int }
 
 extension UUID {
-  nonisolated var lower: String { uuidString.lowercased() }
+  var lower: String { uuidString.lowercased() }
 }
 
 extension JSONDecoder {
-  nonisolated static var api: JSONDecoder {
+  static var api: JSONDecoder {
     let d = JSONDecoder()
     d.keyDecodingStrategy = .convertFromSnakeCase
     d.dateDecodingStrategy = .custom { decoder in

@@ -48,19 +48,15 @@ struct SavedResponses {
     try? FileManager.default.removeItem(at: root)
   }
 
-  func directory(_ user: UUID) -> URL {
+  private func directory(_ user: UUID) -> URL {
     root.appending(path: user.lower, directoryHint: .isDirectory)
   }
 
   func file(_ key: String, _ user: UUID, extension ext: String = "json") -> URL {
-    directory(user).appending(path: Self.name(key, extension: ext))
+    directory(user).appending(path: "\(Self.digest(Data(key.utf8))).\(ext)")
   }
 
-  nonisolated static func name(_ key: String, extension ext: String = "json") -> String {
-    "\(digest(Data(key.utf8))).\(ext)"
-  }
-
-  private nonisolated static func digest(_ data: Data) -> String {
+  private static func digest(_ data: Data) -> String {
     SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
 }

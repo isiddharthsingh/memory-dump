@@ -112,7 +112,8 @@ final class APIClient {
     guard let user else { return (items, nil) }
     guard let response else {
       let saved = saves.read(Self.itemCountKey, user: user)
-      return (items, saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
+      return (
+        await saves.withoutDeleted(items, user: user), saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
     }
     let count = response.value(forHTTPHeaderField: "X-Item-Count").flatMap { Int($0) }
     if let count, isStillSignedIn(user) {
@@ -167,8 +168,11 @@ final class APIClient {
   }
 
   func deleteItem(_ id: UUID) async throws {
+    let user = store.current()?.user.id
     _ = try await data("/items/\(id.lower)", method: "DELETE")
     forget("/items/\(id.lower)")
+    guard let user, isStillSignedIn(user) else { return }
+    saves.setDeletedSaves(saves.deletedSaves(user: user).union([id]), user: user)
   }
 
   func related(_ id: UUID) async throws -> RelatedResponse {

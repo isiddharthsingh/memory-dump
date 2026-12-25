@@ -3,8 +3,8 @@ import Foundation
 /// Every save's row, in the server's order, in one file that only OfflineSync writes. A screen keeps the
 /// answers it got under their own names and reads on from here when the server is away.
 extension SavedResponses {
-  /// A sync rewrites only the rows that changed, so a new field in ItemSummary needs a new name here.
   static let libraryKey = "library-rows"
+  private static let deletedKey = "deleted-saves"
 
   func hasLibrary(user: UUID) -> Bool {
     FileManager.default.fileExists(atPath: file(Self.libraryKey, user).path(percentEncoded: false))
@@ -14,54 +14,43 @@ extension SavedResponses {
     await Self.rows(in: file(Self.libraryKey, user))
   }
 
-  /// By place in the order, not by id: the row a screen stopped at can be newer than the library or gone from it.
-  func libraryPage(after last: ItemSummary, limit: Int, user: UUID) async -> [ItemSummary]? {
-    await library(user: user).map { rows in Array(rows.drop { !last.isListedBefore($0) }.prefix(limit)) }
+  @concurrent private nonisolated static func rows(in file: URL) async -> [ItemSummary]? {
+    (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([ItemSummary].self, from: $0) }
   }
 
   @concurrent nonisolated static func encoded(_ rows: [ItemSummary]) async -> Data? {
     try? JSONEncoder().encode(rows)
   }
 
-  @concurrent private nonisolated static func rows(in file: URL) async -> [ItemSummary]? {
-    guard let data = try? Data(contentsOf: file) else { return nil }
-    guard let rows = try? JSONDecoder().decode([ItemSummary].self, from: data) else {
-      // Without the file the next sync fetches it again, even when no save changed.
-      try? FileManager.default.removeItem(at: file)
-      return nil
-    }
-    return rows
+  /// By place in the order, not by id: the row a screen stopped at can be newer than the library or gone from it.
+  func libraryPage(after last: ItemSummary, limit: Int, user: UUID) async -> [ItemSummary]? {
+    guard let rows = await library(user: user) else { return nil }
+    let deleted = deletedSaves(user: user)
+    return Array(rows.lazy.filter { last.isListedBefore($0) && !deleted.contains($0.id) }.prefix(limit))
   }
 
-  /// The library as the last sync left it, from the copy it kept of each save.
-  func libraryFromItems(_ ids: [UUID], user: UUID) async -> [ItemSummary]? {
-    await Self.rows(ofItems: ids, in: directory(user))
+  /// A saved page without the saves deleted since. The library fills it up again: a short page means the last one.
+  func withoutDeleted(_ page: [ItemSummary], user: UUID) async -> [ItemSummary] {
+    let deleted = deletedSaves(user: user)
+    let left = page.filter { !deleted.contains($0.id) }
+    guard left.count < page.count, let last = page.last,
+      let more = await libraryPage(after: last, limit: page.count - left.count, user: user)
+    else { return page }
+    return left + more
   }
 
-  @concurrent private nonisolated static func rows(ofItems ids: [UUID], in directory: URL) async -> [ItemSummary]? {
-    let decoder = JSONDecoder.api
-    var rows: [ItemSummary] = []
-    for id in ids {
-      guard let data = try? Data(contentsOf: directory.appending(path: name("/items/\(id.lower)"))),
-        let row = try? decoder.decode(ItemSummary.self, from: data)
-      else { return nil }
-      rows.append(row)
-    }
-    return rows.sorted { $0.isListedBefore($1) }
+  /// Deleted on the server, but maybe still in the files here until the next sync ends. In a file of their own, so
+  /// that a delete is one small write wherever the sync is.
+  func deletedSaves(user: UUID) -> Set<UUID> {
+    read(Self.deletedKey, user: user).flatMap { try? JSONDecoder().decode(Set<UUID>.self, from: $0) } ?? []
   }
 
-  /// Without the library's file, as in every version before it, each page is a file named by a hash of the row it
-  /// followed.
-  func removeLibraryPages(after ids: Set<UUID>, user: UUID) async {
-    await Self.removePages(after: ids, in: directory(user))
-  }
-
-  @concurrent private nonisolated static func removePages(after ids: Set<UUID>, in directory: URL) async {
-    for id in ids {
-      for ext in ["json", "etag"] {
-        let page = name("/items?before=\(id.lower)&limit=25", extension: ext)
-        try? FileManager.default.removeItem(at: directory.appending(path: page))
-      }
+  func setDeletedSaves(_ ids: Set<UUID>, user: UUID) {
+    guard ids != deletedSaves(user: user) else { return }
+    if !ids.isEmpty, let data = try? JSONEncoder().encode(ids) {
+      write(data, Self.deletedKey, user: user)
+    } else {
+      remove(Self.deletedKey, user: user)
     }
   }
 }
@@ -76,5 +65,15 @@ nonisolated extension [ItemSummary] {
 nonisolated extension ItemSummary {
   func isListedBefore(_ other: ItemSummary) -> Bool {
     createdAt == other.createdAt ? id > other.id : createdAt > other.createdAt
+  }
+
+  /// The names and types of a row's fields.
+  static let shape = shape(
+    of: ItemSummary(
+      id: UUID(), url: "", source: "", status: .ready, title: nil, summary: nil, thumbnailUrl: nil, tags: nil,
+      error: nil, createdAt: .now))
+
+  static func shape(of row: Any) -> String {
+    Mirror(reflecting: row).children.map { "\($0.label ?? ""): \(type(of: $0.value))" }.joined(separator: ", ")
   }
 }

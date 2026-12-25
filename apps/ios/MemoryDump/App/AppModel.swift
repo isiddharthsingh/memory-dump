@@ -149,6 +149,7 @@ final class AppModel {
   }
 
   private static func forgetSavedCopies(droppingUnsentShares: Bool) {
+    OfflineSync.stop()
     SavedResponses.shared.clear()
     ImageCache.clear()
     APIClient.forgetExports()
@@ -194,9 +195,9 @@ final class AppModel {
     await NearbyAlerts.shared.refresh()
   }
 
-  static func forgetDeleted(_ id: UUID, using api: APIClient = .shared) async {
-    api.forgetLatestBrief()
-    api.forgetTodaysLine(day: HomeModel.lineDay())
+  static func forgetDeleted(_ id: UUID) async {
+    APIClient.shared.forgetLatestBrief()
+    APIClient.shared.forgetTodaysLine(day: HomeModel.lineDay())
     await Reminders.shared.forget(id)
     await TryOne.shared.forget(item: id)
   }
