@@ -99,7 +99,7 @@ import Testing
     var signedOut = false
     app.onSignedOut = { signedOut = true }
     app.save(session("1"))
-    app.expire()
+    app.expire(session("1"))
     #expect(app.current() == nil)
     #expect(signedOut)
     #expect(SessionStore(key: key).current() == nil)
@@ -162,13 +162,11 @@ import Testing
   }
 
   @Test(arguments: [200, 304, 404, 500])
-  func aReplacementTokenIsUsedAtOnceAndReachesTheKeychain(status: Int) async {
+  func aReplacementTokenIsUsedAtOnceAndReachesTheKeychain(status: Int) {
     let app = SessionStore(key: key)
     defer { app.clear() }
     app.save(session("1"))
-    let write = app.keepReplacement(in: answer("new", status: status), sentWith: session("1"))
-    #expect(app.current() == replaced(session("1"), by: "new"))
-    await write?.value
+    app.keepReplacement(in: answer("new", status: status), sentWith: session("1"))
     #expect(app.current() == replaced(session("1"), by: "new"))
     #expect(SessionStore(key: key).current() == replaced(session("1"), by: "new"))
   }
@@ -178,19 +176,19 @@ import Testing
     let app = SessionStore(key: key)
     defer { app.clear() }
     app.save(session("1"))
-    #expect(app.keepReplacement(in: answer(header), sentWith: session("1")) == nil)
+    app.keepReplacement(in: answer(header), sentWith: session("1"))
     #expect(app.current() == session("1"))
   }
 
-  @Test func onlyTheFirstOfSeveralReplacementsIsKeptAndWritten() async {
+  @Test func onlyTheFirstOfSeveralReplacementsIsKeptAndWritten() {
     let app = SessionStore(key: key)
     defer { app.clear() }
     app.save(session("1"))
-    let writes = ["a", "b", "c"].map { app.keepReplacement(in: answer($0), sentWith: session("1")) }
-    for write in writes { await write?.value }
-    #expect(writes.compactMap(\.self).count == 1)
+    app.keepReplacement(in: answer("a"), sentWith: session("1"))
+    SessionStore(key: key).save(session("written since"))
+    app.keepReplacement(in: answer("b"), sentWith: session("1"))
     #expect(app.current() == replaced(session("1"), by: "a"))
-    #expect(SessionStore(key: key).current() == replaced(session("1"), by: "a"))
+    #expect(SessionStore(key: key).current() == session("written since"))
   }
 
   @Test func aLateReplacementLeavesANewerSessionAlone() {
@@ -200,35 +198,69 @@ import Testing
     for newer in [session("2"), session("2", user: other), nil] {
       app.save(session("1"))
       if let newer { app.save(newer) } else { app.clear() }
-      #expect(app.keepReplacement(in: answer("late"), sentWith: session("1")) == nil)
+      app.keepReplacement(in: answer("late"), sentWith: session("1"))
       #expect(app.current() == newer)
       #expect(SessionStore(key: key).current() == newer)
     }
   }
 
-  @Test func aSessionThatChangesBeforeTheKeychainWriteStays() async {
-    let app = SessionStore(key: key)
-    defer { app.clear() }
+  @Test(arguments: [false, true], [200, 401])
+  func aSessionThatChangesDuringARefreshStays(inTheOtherProcess: Bool, status: Int) async {
     let other = User(id: UUID(), email: "b@x.com", displayName: nil, createdAt: Self.user.createdAt)
-    for newer in [session("2"), session("2", user: other), nil] {
+    for newer in [session("2", user: other), nil] {
+      var app: SessionStore!
+      app = SessionStore(key: key) { [session, key] _ in
+        let writer = inTheOtherProcess ? SessionStore(key: key) : app!
+        if let newer { writer.save(newer) } else { writer.clear() }
+        guard status == 200 else { throw APIError.http(status, "") }
+        return session("fresh", Self.user)
+      }
       app.save(session("1"))
-      let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
-      if let newer { app.save(newer) } else { app.clear() }
-      await write?.value
-      #expect(app.current() == newer)
+      await #expect(throws: APIError.signedOut) { try await app.refresh(after: session("1")) }
       #expect(SessionStore(key: key).current() == newer)
+      if !inTheOtherProcess { #expect(app.current() == newer) }
     }
+    SessionStore(key: key).clear()
   }
 
-  @Test func anOldSessionTheOtherProcessWroteBackStaysSignedOutHere() async {
-    let app = SessionStore(key: key)
-    let share = SessionStore(key: key)
+  @Test func aRefreshKeepsItsTokens() async throws {
+    let app = SessionStore(key: key) { [session] _ in session("fresh", Self.user) }
     defer { app.clear() }
     app.save(session("1"))
-    let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
+    #expect(try await app.refresh(after: session("1")) == session("fresh"))
+    #expect(app.current() == session("fresh"))
+    #expect(SessionStore(key: key).current() == session("fresh"))
+  }
+
+  @Test func everyKeychainWriteWaitsForTheOtherProcessButNotForever() async throws {
+    let app = SessionStore(key: key)
+    defer { app.clear() }
+    app.save(session("1"))
+    let lock = AppGroup.container.appending(path: "session-write.lock").path(percentEncoded: false)
+    let writes: [() -> Void] = [
+      { app.keepReplacement(in: answer("new"), sentWith: session("1")) },
+      { app.expire(replaced(session("1"), by: "new")) },
+      { app.save(session("2")) },
+      { app.clear() },
+    ]
+    for write in writes {
+      let fd = open(lock, O_CREAT | O_RDWR, 0o600)
+      #expect(flock(fd, LOCK_EX | LOCK_NB) == 0)
+      let waited = ContinuousClock().measure(write)
+      close(fd)
+      #expect(waited > .milliseconds(150))
+    }
+    #expect(SessionStore(key: key).current() == nil)
+  }
+
+  @Test func anOldSessionTheOtherProcessWroteBackStaysSignedOutHere() {
+    let app = SessionStore(key: key)
+    let share = SessionStore(key: key)
+    defer { share.clear() }
+    app.save(session("1"))
     app.clear()
     share.save(session("1"))
-    await write?.value
+    app.keepReplacement(in: answer("new"), sentWith: session("1"))
     #expect(app.current() == nil)
     #expect(share.reload() == session("1"))
   }
@@ -239,7 +271,7 @@ import Testing
     defer { app.clear() }
     app.save(session("1"))
     share.save(session("2"))
-    await app.keepReplacement(in: answer("new"), sentWith: session("1"))?.value
+    app.keepReplacement(in: answer("new"), sentWith: session("1"))
     #expect(app.current() == replaced(session("1"), by: "new"))
     #expect(share.reload() == session("2"))
     #expect(try await app.refresh(after: replaced(session("1"), by: "new")) == session("2"))
@@ -253,9 +285,8 @@ import Testing
       aiConsentAt: Date(timeIntervalSince1970: 1_795_773_600))
     app.save(session("1"))
     let update = Task { await app.setUser(consented) }
-    let write = app.keepReplacement(in: answer("new"), sentWith: session("1"))
+    app.keepReplacement(in: answer("new"), sentWith: session("1"))
     _ = await update.value
-    await write?.value
     #expect(app.current() == replaced(session("1", user: consented), by: "new"))
     #expect(SessionStore(key: key).current() == app.current())
   }

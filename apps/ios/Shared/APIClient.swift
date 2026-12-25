@@ -21,15 +21,20 @@ final class APIClient {
   private(set) var updateRequired: String?
   var onUpdateRequired: ((String) -> Void)?
 
+  let saves: SavedResponses
+  let store: SessionStore
   private let savedOnly: Bool
-  private let saves = SavedResponses.shared
-  private let store: SessionStore
-  private let http = APIClient.session
+  private let http: URLSession
   private let decoder = JSONDecoder.api
 
-  init(savedOnly: Bool = false, store: SessionStore = .shared) {
+  init(
+    savedOnly: Bool = false, saves: SavedResponses = .shared, store: SessionStore = .shared,
+    http: URLSession = APIClient.session
+  ) {
     self.savedOnly = savedOnly
+    self.saves = saves
     self.store = store
+    self.http = http
   }
 
   func listItems(
@@ -521,7 +526,7 @@ final class APIClient {
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
-        if store.current()?.refreshToken == session.refreshToken { store.expire() }
+        store.expire(session)
         throw APIError.signedOut
       }
       let error = APIError(status: status, body: try await detail(result), response: resp as? HTTPURLResponse)
