@@ -188,14 +188,11 @@ struct WeekView: View {
       VStack(spacing: 0) {
         ForEach(worth) { item in
           row(item) {
-            Task {
-              if (try? await APIClient.shared.setDone(item.id, true)) != nil {
-                Haptics.success()
-                tried.insert(item.id)
-                app.bumpLibrary()
-              } else {
-                Haptics.error()
-              }
+            app.attempt {
+              _ = try await APIClient.shared.setDone(item.id, true)
+              Haptics.success()
+              tried.insert(item.id)
+              app.bumpLibrary()
             }
           }
           if item.id != worth.last?.id { Divider().overlay(Palette.hairline) }

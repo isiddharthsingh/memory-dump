@@ -410,6 +410,12 @@ final class AppModel {
     }
   }
 
+  func attempt(_ change: @escaping () async throws -> Void) {
+    Task {
+      do { try await change() } catch { show(error.localizedDescription, ok: false) }
+    }
+  }
+
   func show(_ message: String, ok: Bool, symbol: String? = nil, action: Toast.Action? = nil) {
     ok ? Haptics.success() : Haptics.error()
     toast = Toast(message: message, ok: ok, symbol: symbol, action: action)
