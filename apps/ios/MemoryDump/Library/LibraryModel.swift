@@ -204,6 +204,8 @@ final class LibraryModel {
     do {
       let page = try await firstPage(limit: count)
       guard requested == filter else { return }
+      // The sync refreshes only the first page's copy, so a longer one can be older than what's on screen.
+      if api.isOffline, count > Self.pageSize { return }
       var tail: [ItemSummary] = []
       if items.count > count, let last = page.items.last,
         let i = items.firstIndex(where: { $0.id == last.id })
