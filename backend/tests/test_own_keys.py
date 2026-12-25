@@ -936,7 +936,7 @@ async def test_own_key_jobs_leave_a_slot_for_the_users_own_requests(
     limits: list[int] = []
 
     @contextlib.asynccontextmanager
-    async def slot(provider: str, limit: int) -> AsyncIterator[None]:
+    async def slot(provider: str, limit: int, wait_s: float | None) -> AsyncIterator[None]:
         limits.append(limit)
         yield
 

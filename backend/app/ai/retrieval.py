@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embed import embed_query, rerank
+from app.config import get_settings
 
 log = logging.getLogger(__name__)
 
@@ -290,6 +291,8 @@ async def hybrid_search(
     filters: Filters | None = None,
     per_parent: int | None = None,
 ) -> list[Candidate]:
+    clock = asyncio.get_running_loop().time
+    started = clock()
     embedded, lexical = await asyncio.gather(
         embed_query(query),
         _lexical_search(session, query, candidate_limit, user_id, scope, filters),
@@ -300,6 +303,9 @@ async def hybrid_search(
     qv: list[float] | None = None
     if isinstance(embedded, BaseException):
         log.warning("query embedding failed, searching by keyword only", exc_info=embedded)
+        # Voyage has had all the time it gets from someone waiting: don't ask it to rerank too.
+        if clock() - started >= get_settings().voyage_query_timeout_s:
+            use_reranker = False
     else:
         qv = embedded
 
