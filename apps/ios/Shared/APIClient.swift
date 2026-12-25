@@ -456,6 +456,9 @@ final class APIClient {
         saves.write(data, key, user: user, etag: resp.value(forHTTPHeaderField: "ETag"))
       }
       return (data, resp)
+    } catch APIError.http(404, _, _) where method == "DELETE" && Self.checksServer(method: method, path: path) {
+      // An earlier try got through and only its answer was lost.
+      return (Data(), nil)
     } catch let error where error.isUnreachable {
       if isRead { isOffline = true }
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
