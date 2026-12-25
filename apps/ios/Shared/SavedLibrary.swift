@@ -23,10 +23,20 @@ extension SavedResponses {
   }
 
   /// By place in the order, not by id: the row a screen stopped at can be newer than the library or gone from it.
-  func libraryPage(after last: ItemSummary, limit: Int, user: UUID) async -> [ItemSummary]? {
-    guard let rows = await library(user: user) else { return nil }
-    let deleted = deletedSaves(user: user)
-    return Array(rows.lazy.filter { last.isListedBefore($0) && !deleted.contains($0.id) }.prefix(limit))
+  func libraryPage(
+    after last: ItemSummary?, limit: Int, user: UUID, where picks: @escaping @Sendable (ItemSummary) -> Bool = { _ in true }
+  ) async -> [ItemSummary]? {
+    await Self.page(
+      of: file(Self.libraryKey, user), without: file(Self.deletedKey, user), limit: limit,
+      where: { last?.isListedBefore($0) != false && picks($0) })
+  }
+
+  @concurrent private nonisolated static func page(
+    of library: URL, without deleted: URL, limit: Int, where picks: @escaping @Sendable (ItemSummary) -> Bool
+  ) async -> [ItemSummary]? {
+    guard let rows = await rows(in: library) else { return nil }
+    let deleted = (try? Data(contentsOf: deleted)).flatMap { try? JSONDecoder().decode(Set<UUID>.self, from: $0) } ?? []
+    return Array(rows.lazy.filter { picks($0) && !deleted.contains($0.id) }.prefix(limit))
   }
 
   /// A saved page without the saves deleted since. The library fills it up again: a short page means the last one.

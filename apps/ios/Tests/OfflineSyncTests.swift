@@ -374,6 +374,301 @@ import Testing
   }
 }
 
+/// What the Library lists from the phone's own rows: here, so that no other sync runs meanwhile.
+extension OfflineSyncTests {
+  nonisolated static let filters: [LibraryModel.Filter] = [
+    .all, .source("youtube"), .kind("place"), .tag("b"), .tag("caf\u{e9}"), .reminders,
+  ]
+
+  @Test(arguments: filters) func aFilterNeverOpenedListsTheServersRowsWithoutIt(filter: LibraryModel.Filter) async throws {
+    let (server, phone) = try await mixed(saves: 240)
+    let online = LibraryModel(filter: filter, api: phone.api)
+    try await scrollToTheEnd(online)
+    #expect(!online.items.isEmpty)
+
+    let fresh = try phone.copy()
+    fresh.forgetPages()
+    server.off = true
+    let away = LibraryModel(filter: filter, api: fresh.api)
+    try await scrollToTheEnd(away)
+    #expect(away.items == online.items)
+    #expect(away.error == nil)
+  }
+
+  @Test func aFilterNeverOpenedDoesNotWaitForASilentServer() async throws {
+    let (server, phone) = try await mixed(saves: 60)
+    server.silent = true
+    let model = LibraryModel(api: phone.api)
+    let opening = Task { await model.setFilter(.source("youtube")) }
+    try await until { model.loaded }
+    #expect(model.items == Array(server.library().filter { $0.source == "youtube" }.prefix(25)))
+    server.silent = false
+    await opening.value
+  }
+
+  @Test func aSmartListStaysWithTheServer() async throws {
+    let (server, phone) = try await mixed(saves: 60)
+    server.off = true
+    let model = LibraryModel(filter: .list(UUID()), api: phone.api)
+    await model.reload()
+    #expect(model.items.isEmpty)
+    #expect(model.error != nil)
+  }
+
+  @Test func theNextRowsComeFromThePhoneUntilASlowServerAnswers() async throws {
+    let (server, phone) = try await synced(saves: 120)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    let before = server.library()
+    server.delete(before[30].id)
+    server.change(before[40].id) { $0.title = "Renamed" }
+    server.delete(before[70].id)
+    server.asked = []
+    server.silent = true
+    let first = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    #expect(!model.isLoadingMore)
+    await model.loadMore()
+    #expect(model.items == Array(before.prefix(75)))
+    #expect(server.waiting.count == 1)
+
+    server.silent = false
+    await first.value
+    #expect(server.asked.count == 2)
+    #expect(model.items == Array(server.library().prefix(75)))
+    await model.loadMore()
+    #expect(model.items == Array(server.library().prefix(100)))
+    #expect(model.hasMore)
+  }
+
+  @Test func rowsAddedJustAsTheServerAnswersAreAskedForToo() async throws {
+    let (server, phone) = try await synced(saves: 400)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    server.change(server.library()[60].id) { $0.title = "Renamed" }
+    server.silent = true
+    let first = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    server.silent = false
+    await model.loadMore()
+    await first.value
+    #expect(model.items == Array(server.library().prefix(75)))
+  }
+
+  @Test func rowsTheServerNoLongerHasGoWhenItAnswers() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    for save in server.library()[40...] { server.delete(save.id) }
+    server.silent = true
+    let more = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    await model.loadMore()
+    #expect(model.items.count == 60)
+    server.silent = false
+    await more.value
+    #expect(model.items == server.library())
+    #expect(!model.hasMore)
+  }
+
+  @Test func thePhonesRowsDoNotFollowTheServersLast() async throws {
+    let (server, phone) = try await synced(saves: 400)
+    let model = LibraryModel(api: phone.api, patience: .zero)
+    await model.reload()
+    for save in server.library()[25...] { server.delete(save.id) }
+    await model.loadMore()
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(model.items == server.library())
+    #expect(!model.hasMore)
+  }
+
+  @Test func aRequestThatFailsLateLeavesTheServersRows() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    server.silent = true
+    let late = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    let held = server.waiting
+    server.waiting = []
+    server.silent = false
+    server.change(server.library()[30].id) { $0.title = "Renamed" }
+    await model.reload()
+    server.off = true
+    held.forEach { $0() }
+    await late.value
+    #expect(model.items == Array(server.library().prefix(50)))
+  }
+
+  @Test func aServerThatAnswersInTimeIsTheOnlySource() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .seconds(60))
+    await model.reload()
+    server.change(server.library()[30].id) { $0.title = "Renamed" }
+    var shown: [Int] = []
+    server.onAnswer = { _ in shown.append(model.items.count) }
+    await model.loadMore()
+    #expect(shown == [25])
+    #expect(model.items == Array(server.library().prefix(50)))
+  }
+
+  @Test func onceTheServerIsKnownToBeAwayTheNextRowsDoNotWait() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .seconds(60))
+    await model.reload()
+    server.off = true
+    await model.reload()
+    #expect(phone.api.isOffline)
+    server.off = false
+    server.silent = true
+    let more = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    #expect(model.items == Array(server.library().prefix(50)))
+    server.silent = false
+    await more.value
+  }
+
+  @Test func anOlderPageOfAFilterDoesNotReplaceTheLibrarysRows() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let earlier = LibraryModel(filter: .source("web"), api: phone.api)
+    await earlier.reload()
+    await earlier.loadMore()
+    server.change(server.library()[30].id) { $0.title = "Renamed" }
+    #expect(await phone.sync())
+    let model = LibraryModel(filter: .source("web"), api: phone.api)
+    await model.reload()
+    server.off = true
+    await model.loadMore()
+    #expect(model.items == Array(server.library().prefix(50)))
+  }
+
+  @Test func withoutTheLibrarysFileTheNextRowsWaitForTheServer() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    phone.saves.write(Data("[".utf8), SavedResponses.libraryKey, user: phone.user)
+    let model = LibraryModel(api: phone.api, patience: .zero)
+    await model.reload()
+    server.silent = true
+    let more = Task { await model.loadMore() }
+    try await until { !server.waiting.isEmpty }
+    try await Task.sleep(for: .milliseconds(50))
+    #expect(model.items.count == 25)
+    #expect(model.isLoadingMore)
+    server.silent = false
+    await more.value
+    #expect(model.items == Array(server.library().prefix(50)))
+
+    server.off = true
+    let filtered = LibraryModel(filter: .source("web"), api: phone.api)
+    await filtered.reload()
+    #expect(filtered.items.isEmpty)
+    #expect(filtered.error != nil)
+  }
+
+  @Test func aPageOfTheFilterBeforeIsNotAddedToTheNewOne() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api)
+    await model.reload()
+    server.onAnswer = { if $0.contains("before=") { model.filter = .source("web") } }
+    await model.loadMore()
+    #expect(model.items == Array(server.library().prefix(25)))
+  }
+
+  @Test func aFilterDoesNotWaitForTheNextRowsOfTheOneBefore() async throws {
+    let (server, phone) = try await mixed(saves: 240)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    server.silent = true
+    let before = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    let opening = Task { await model.setFilter(.source("youtube")) }
+    try await until { model.filter == .source("youtube") && model.loaded }
+    let more = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    server.silent = false
+    for task in [before, opening, more] { await task.value }
+    #expect(model.items == Array(server.library().filter { $0.source == "youtube" }.prefix(50)))
+  }
+
+  @Test func aListOpenedAgainAsksForItsOwnNextRows() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(5))
+    await model.reload()
+    server.silent = true
+    let before = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    let held = server.waiting
+    server.waiting = []
+    server.silent = false
+    for _ in 0..<30 { server.save(at: server.newest + 1) }
+    await model.setFilter(.source("web"))
+    await model.setFilter(.all)
+    server.silent = true
+    let more = Task { await model.loadMore() }
+    try await until { model.items.count == 50 }
+    server.silent = false
+    held.forEach { $0() }
+    for task in [before, more] { await task.value }
+    #expect(model.items == Array(server.library().prefix(model.items.count)))
+  }
+
+  @Test func rowsPastTheFirstPageStayOnScreenWhenTheServerGoesAway() async throws {
+    let (server, phone) = try await synced(saves: 60)
+    let earlier = LibraryModel(api: phone.api)
+    await earlier.reload()
+    await earlier.loadMore()
+    await earlier.reload()
+    server.delete(server.library()[10].id)
+    server.save(at: server.newest + 60)
+    let model = LibraryModel(api: phone.api)
+    await model.reload()
+    await model.loadMore()
+    server.off = true
+    await model.reload()
+    #expect(model.items == Array(server.library().prefix(50)))
+    await model.loadMore()
+    #expect(model.items.count > 50)
+  }
+
+  @Test(arguments: 0..<12) func anyOrderOfScrollingLeavesTheServersRows(seed: UInt64) async throws {
+    try await RandomLife(seed: seed).scrollTheLibrary(events: 40)
+  }
+
+  /// Every state, kind and source, with several saves in each moment.
+  private func mixed(saves count: Int) async throws -> (FakeServer, Phone) {
+    let server = FakeServer()
+    for i in 0..<count {
+      let id = server.save(at: Double(i / 7), status: ["ready", "processing", "failed", "pending"][i % 4])
+      server.change(id) {
+        $0.source = i % 3 == 0 ? "web" : "youtube"
+        $0.kind = i % 5 == 0 ? nil : i % 2 == 0 ? "place" : "howto"
+        $0.tags = i % 6 == 0 ? nil : i % 4 == 0 ? ["a", "caf\u{e9}"] : i % 4 == 1 ? ["cafe", "b", "caf\u{e9}"] : ["b", "cafe\u{301}"]
+        $0.doneAt = i % 5 == 1 ? "2026-11-01T09:00:00Z" : nil
+        $0.remindAt = i % 4 == 0 ? "2026-01-01T09:00:00Z" : i % 4 == 1 ? "2030-01-01T09:00:00.123456Z" : nil
+      }
+    }
+    let phone = Phone(server)
+    #expect(await phone.sync())
+    return (server, phone)
+  }
+
+  private func scrollToTheEnd(_ model: LibraryModel) async throws {
+    await model.reload()
+    while model.hasMore {
+      let count = model.items.count
+      await model.loadMore()
+      try #require(model.items.count > count || !model.hasMore)
+    }
+  }
+
+  private func until(_ done: () -> Bool) async throws {
+    let start = ContinuousClock.now
+    while !done() {
+      try #require(ContinuousClock.now - start < .seconds(5))
+      try await Task.sleep(for: .milliseconds(1))
+    }
+  }
+}
+
 private final class Phone {
   let server: FakeServer
   let user: UUID
@@ -447,6 +742,16 @@ private final class Phone {
       OfflineSync.Manifest.self, from: #require(saves.read("offline-sync", user: user)))
     edit(&manifest)
     saves.write(try JSONEncoder().encode(manifest), "offline-sync", user: user)
+  }
+
+  /// Every answer a screen kept, but not what the sync keeps.
+  func forgetPages() {
+    let kept = [SavedResponses.libraryKey, "offline-sync"].map { saves.file($0, user).lastPathComponent }
+    let folder = saves.file(SavedResponses.libraryKey, user).deletingLastPathComponent()
+    for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+    where !kept.contains(file.lastPathComponent) {
+      try? FileManager.default.removeItem(at: file)
+    }
   }
 
   func hasPage(after id: UUID) -> Bool {
@@ -631,6 +936,84 @@ private final class RandomLife: RandomNumberGenerator {
   }
 }
 
+extension RandomLife {
+  /// A person at the Library while its server answers, is silent or is away, and changes. After each event the screen
+  /// has no row twice, out of order or of another filter, and none of the phone's is missing between two others.
+  func scrollTheLibrary(events: Int) async throws {
+    for i in 0..<120 {
+      server.change(server.save(at: Double(i / 3))) { $0.source = i % 3 == 0 ? "web" : "youtube" }
+    }
+    #expect(await phone.sync())
+    var synced = Set(server.ids)
+    var latest = server.newest
+    var failed = false
+    let model = LibraryModel(api: phone.api, patience: .milliseconds(2))
+    var running = [Task { await model.reload() }]
+    for _ in 0..<events {
+      var event = ""
+      switch roll(0..<13) {
+      case 0..<5:
+        event = "more"
+        running.append(Task { await model.loadMore() })
+      case 5:
+        event = "reload"
+        running.append(Task { await model.reload() })
+      case 6:
+        event = "filter"
+        let filter = [LibraryModel.Filter.all, .source("web"), .source("youtube")][roll(0..<3)]
+        running.append(Task { await model.setFilter(filter) })
+      case 7:
+        event = "silent"
+        server.silent = true
+      case 8:
+        event = "answers"
+        server.silent = false
+        server.off = false
+      case 9:
+        event = "off"
+        server.off = true
+        failed = true
+      case 10:
+        event = "deleted"
+        server.delete(server.ids[roll(0..<server.count)])
+      case 11:
+        event = "saved"
+        for _ in 0..<roll(1..<30) {
+          latest += 1
+          server.save(at: latest)
+        }
+      default:
+        guard !server.silent, !server.off else { continue }
+        event = "synced"
+        for task in running { await task.value }
+        // Saves the phone never heard of stay missing above its own rows when the request for them fails.
+        if failed { await model.reload() }
+        failed = false
+        if await phone.sync() { synced = Set(server.ids) }
+      }
+      if roll(0..<2) == 0 { try await Task.sleep(for: .milliseconds(roll(1..<8))) }
+      let rows = model.items
+      try #require(zip(rows, rows.dropFirst()).allSatisfy { $0.isListedBefore($1) }, "\(event)")
+      try #require(rows.allSatisfy(model.filter.picks!), "\(event)")
+      if let first = rows.first, let last = rows.last {
+        let shown = Set(rows.map(\.id))
+        let missing = server.library().filter {
+          synced.contains($0.id) && model.filter.picks!($0) && first.isListedBefore($0) && $0.isListedBefore(last)
+            && !shown.contains($0.id)
+        }
+        try #require(missing.isEmpty, "\(event)")
+      }
+    }
+    server.silent = false
+    server.off = false
+    for task in running { await task.value }
+    #expect(!model.isLoadingMore)
+    await model.reload()
+    while model.hasMore { await model.loadMore() }
+    #expect(model.items == server.library().filter(model.filter.picks!))
+  }
+}
+
 /// The server's lists, saves and change feed, in memory.
 private final class FakeServer {
   struct Save {
@@ -638,16 +1021,20 @@ private final class FakeServer {
     let at: TimeInterval
     var status: String
     var title: String?
+    var source = "web"
+    var kind: String? = "other"
+    var tags: [String]? = ["a", "b"]
     var doneAt: String?
+    var remindAt: String?
     var keeps: [[String: String]] = []
     var changed: Int
 
     var row: [String: Any] {
       [
-        "id": id.lower, "url": "https://example.com/\(id.lower)", "source": "web", "status": status,
-        "title": title ?? NSNull(), "summary": NSNull(), "thumbnail_url": NSNull(), "tags": ["a", "b"],
-        "error": NSNull(), "created_at": FakeServer.time(at), "kind": "other", "done_at": doneAt ?? NSNull(),
-        "remind_at": NSNull(),
+        "id": id.lower, "url": "https://example.com/\(id.lower)", "source": source, "status": status,
+        "title": title ?? NSNull(), "summary": NSNull(), "thumbnail_url": NSNull(), "tags": tags ?? NSNull(),
+        "error": NSNull(), "created_at": FakeServer.time(at), "kind": kind ?? NSNull(), "done_at": doneAt ?? NSNull(),
+        "remind_at": remindAt ?? NSNull(),
       ]
     }
   }
@@ -657,6 +1044,15 @@ private final class FakeServer {
   let session: URLSession
   var asked: [String] = []
   var off = false
+  /// Takes requests without answering them until it's false again.
+  var silent = false {
+    didSet {
+      guard !silent else { return }
+      waiting.forEach { $0() }
+      waiting = []
+    }
+  }
+  var waiting: [() -> Void] = []
   var answersLeft: Int?
   var forgetsChanges = false
   var failing: Set<UUID> = []
@@ -747,6 +1143,11 @@ private final class FakeServer {
         else { return (404, ["detail": "Unknown cursor"]) }
         rows = rows.drop { ($0.at, $0.id.uuidString) >= (at, before.uuidString) }
       }
+      rows = rows.filter { save in
+        (query["source"].map { $0 == save.source } ?? true) && (query["kind"].map { $0 == save.kind } ?? true)
+          && (query["tag"].map { tag in save.tags?.contains { Array($0.utf8) == Array(tag.utf8) } == true } ?? true)
+          && (query["reminder"].map { ($0 == "true") == (save.remindAt != nil) } ?? true)
+      }[...]
       return (200, rows.prefix(Int(query["limit"]!)!).map(\.row))
     case "/wiki", "/chats": return (200, [])
     default:
@@ -778,6 +1179,15 @@ private nonisolated final class FakeConnection: URLProtocol {
   override func startLoading() {
     let (url, method) = (request.url!, request.httpMethod!)
     let name = request.value(forHTTPHeaderField: Self.header) ?? ""
+    nonisolated(unsafe) let connection = self
+    let waits = DispatchQueue.main.sync {
+      MainActor.assumeIsolated {
+        guard let server = FakeServer.all[name], server.silent else { return false }
+        server.waiting.append { DispatchQueue.global().async { connection.startLoading() } }
+        return true
+      }
+    }
+    guard !waits else { return }
     let answer: (status: Int, body: Data, count: Int)? = DispatchQueue.main.sync {
       MainActor.assumeIsolated {
         guard let server = FakeServer.all[name] else { return nil }
