@@ -553,6 +553,19 @@ import Testing
     #expect(ShareQueue.picture(of: entry) == nil)
   }
 
+  @Test func aLinkCancelledBeforehandIsNeverQueued() async throws {
+    var fetched = false
+    let share = Task {
+      withUnsafeCurrentTask { $0?.cancel() }
+      return try await ShareQueue.enqueueLink(post, note: nil, title: "too late") {
+        fetched = true
+        return nil
+      }
+    }
+    await #expect(throws: CancellationError.self) { try await share.value }
+    #expect(!fetched)
+  }
+
   @Test func aPictureForALinkTheAppAlreadySentIsNotKept() async throws {
     let entry = try await ShareQueue.enqueueLink(post, note: nil, title: "sent") {
       for entry in ShareQueue.pending() where entry.title == "sent" { ShareQueue.remove(entry) }
