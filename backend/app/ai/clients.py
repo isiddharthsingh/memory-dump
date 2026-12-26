@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, contextmanager
 from typing import Any, Literal, cast
 
+import aiohttp
 import anthropic
 import structlog
 import voyageai
@@ -30,6 +31,7 @@ from app.metrics import PROVIDER_CALLS
 log = logging.getLogger(__name__)
 
 EMBED_BATCH = 128
+VOYAGE_IDLE_S = 5.0
 
 _clients: dict[str, tuple[asyncio.AbstractEventLoop, Any]] = {}
 
@@ -63,7 +65,23 @@ def voyage_client() -> voyageai.AsyncClient:
     )
 
 
+def _voyage_session() -> aiohttp.ClientSession:
+    # Everyone's calls share it: it keeps no cookies, and _slot does the limiting.
+    return aiohttp.ClientSession(
+        connector=aiohttp.TCPConnector(limit=0, keepalive_timeout=VOYAGE_IDLE_S),
+        cookie_jar=aiohttp.DummyCookieJar(),
+    )
+
+
+async def close() -> None:
+    session = _clients.pop("voyage-http", None)
+    if session is not None:
+        await session[1].close()
+
+
 def _voyage(route: Route, timeout_s: float | None = None) -> voyageai.AsyncClient:
+    # Without a session the SDK connects again for every call.
+    voyageai.aiosession.set(_per_loop("voyage-http", _voyage_session))
     if not route.own:
         return voyage_client()
     if not route.key:
@@ -158,6 +176,8 @@ def _as_provider_errors(provider: str) -> Iterator[None]:
         raise wire.ProviderError(provider, None, repr(exc)) from exc
     except voyage_error.VoyageError as exc:
         raise wire.ProviderError(provider, exc.http_status, str(exc)) from exc
+    except aiohttp.ClientError as exc:
+        raise wire.ProviderError(provider, None, repr(exc)) from exc
 
 
 @asynccontextmanager

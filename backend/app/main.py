@@ -14,6 +14,7 @@ from supertokens_python.framework.fastapi import get_middleware
 from voyageai import error as voyage_error
 
 from app import kv
+from app.ai import clients
 from app.ai.wire import ProviderError
 from app.api import (
     ai,
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     await close_arq_pool()
     await kv.close()
+    await clients.close()
     await get_engine().dispose()
 
 

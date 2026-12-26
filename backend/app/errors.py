@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import aiohttp
 import anthropic
 import httpx
 from botocore import exceptions as boto_error  # type: ignore[import-untyped]
@@ -22,6 +23,8 @@ _VOYAGE_TRANSIENT = (
     voyage_error.Timeout,
     voyage_error.APIConnectionError,
     voyage_error.TryAgain,
+    # The SDK lets this one through when an answer is cut short.
+    aiohttp.ClientError,
 )
 
 

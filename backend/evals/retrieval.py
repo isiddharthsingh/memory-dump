@@ -10,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from app.ai import retrieval
+from app.ai import clients, retrieval
 from app.ai.retrieval import Candidate, SearchFailed, hybrid_search
 from app.db.session import get_sessionmaker
 from app.errors import is_transient
@@ -107,5 +107,12 @@ async def main() -> None:
     print(f"{'overall':12s} recall@{K} {sum(scores) / len(scores):.3f} ({len(scores)} questions)")
 
 
+async def _main() -> None:
+    try:
+        await main()
+    finally:
+        await clients.close()
+
+
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(_main())
