@@ -31,6 +31,13 @@ RUN uv pip install --system --require-hashes -r requirements.lock \
          uv pip install --system -r pyproject.toml --extra dev; \
        fi
 
+# Or every process compiles its libraries again at each start. twilio's REST
+# client and phonenumbers' data are big and hardly loaded. checked-hash: an
+# edited library never runs its old .pyc; -f redoes the ones pip left.
+RUN python -W ignore -m compileall -q -f -j 0 --invalidation-mode checked-hash \
+        -x '/(twilio/rest|phonenumbers/.*data)/' \
+        "$(python -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+
 ENV HF_HOME=/opt/huggingface
 RUN python -c "import faster_whisper; faster_whisper.download_model('base')"
 ENV HF_HUB_OFFLINE=1

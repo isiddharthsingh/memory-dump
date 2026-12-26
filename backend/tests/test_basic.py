@@ -1,3 +1,8 @@
+import threading
+from collections.abc import Iterator
+from typing import Any
+
+import boto3  # type: ignore[import-untyped]
 import pytest
 from fastapi.testclient import TestClient
 
@@ -6,6 +11,7 @@ from app.api.ingest import detect_source
 from app.api.search import _snippet
 from app.config import get_settings
 from app.main import app
+from app.storage import get_storage
 
 
 def test_detect_source_youtube() -> None:
@@ -31,6 +37,46 @@ def test_healthz() -> None:
         resp = client.get("/healthz")
         assert resp.status_code == 200
         assert resp.json() == {"status": "ok"}
+
+
+@pytest.fixture
+def unreachable_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setattr(get_settings(), "storage_backend", "s3")
+    monkeypatch.setattr(get_settings(), "s3_endpoint_url", "http://127.0.0.1:9")
+    monkeypatch.setattr(get_settings(), "s3_access_key_id", "key")
+    monkeypatch.setattr(get_settings(), "s3_secret_access_key", "secret")
+    get_storage.cache_clear()
+    yield
+    get_storage.cache_clear()
+
+
+@pytest.mark.usefixtures("unreachable_s3")
+def test_the_storage_client_is_built_at_startup_off_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    build, built_by = boto3.client, []
+
+    def client(*args: Any, **kwargs: Any) -> Any:
+        built_by.append(threading.get_ident())
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(boto3, "client", client)
+    with TestClient(app) as c:
+        assert c.get("/healthz").status_code == 200
+        assert len(built_by) == 1
+        assert c.portal.call(threading.get_ident) not in built_by
+        c.portal.call(get_storage)
+        assert len(built_by) == 1
+
+
+@pytest.mark.usefixtures("unreachable_s3")
+def test_the_api_starts_without_working_storage_settings(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(get_settings(), "s3_endpoint_url", "not a url")
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+    assert "no storage client" in caplog.text
 
 
 def test_large_responses_are_compressed() -> None:

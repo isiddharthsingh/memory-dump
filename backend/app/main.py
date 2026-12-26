@@ -48,6 +48,7 @@ from app.logging_setup import configure_logging
 from app.metrics import render
 from app.observability import BodyLimit, MinAppBuild, RequestContext, init_sentry
 from app.queue import close_arq_pool
+from app.storage import get_storage
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +61,11 @@ MAX_BODY_BYTES = 10 * 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    try:
+        # Built by the first picture instead, it would hold up every other request.
+        await asyncio.to_thread(get_storage)
+    except Exception:
+        log.exception("no storage client: pictures and uploads will fail")
     yield
     await close_arq_pool()
     await kv.close()
