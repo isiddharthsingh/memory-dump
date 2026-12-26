@@ -70,6 +70,8 @@ final class Reminders {
 
   private var syncing: Task<Void, Never>?
   private var generation = 0
+  private var answered = false
+  private var forgotten: Set<UUID> = []
 
   nonisolated static let atKey = "at"
 
@@ -86,14 +88,38 @@ final class Reminders {
   private func fetchAndSchedule() async {
     guard SessionStore.shared.current() != nil else { return }
     let started = generation
-    guard
-      let all = try? await APIClient.everyPage(limit: 200, { before in
-        try await APIClient.shared.listItems(limit: 200, before: before, reminder: true)
-      })
-    else { return }
-    guard started == generation else { return }
-    items = all.sorted { ($0.remindAt ?? .distantFuture) < ($1.remindAt ?? .distantFuture) }
-    await schedule(started)
+    let answered = await load(
+      { api in
+        try await APIClient.everyPage(limit: 200) { before in
+          try await api.listItems(limit: 200, before: before, reminder: true)
+        }
+      }, savedTime: { try? await APIClient.saved.item($0).remindAt })
+    if answered { await schedule(started) }
+  }
+
+  /// The phone's list can be older than its copy of a save, which every change made here updates,
+  /// so the first look shows only the reminders the two agree on. With no server, the phone's
+  /// whole list then stands in for the answer.
+  func load(
+    _ read: (APIClient) async throws -> [ItemSummary], savedTime: (UUID) async -> Date?
+  ) async -> Bool {
+    let started = generation
+    if !answered, let saved = try? await read(.saved) {
+      var agreed: [ItemSummary] = []
+      for item in saved {
+        if Self.isCurrent(item.remindAt, await savedTime(item.id)) { agreed.append(item) }
+      }
+      if started == generation { show(agreed) }
+    }
+    guard let all = try? await read(.shared), started == generation else { return false }
+    show(all)
+    answered = true
+    return true
+  }
+
+  private func show(_ list: [ItemSummary]) {
+    items = list.filter { !forgotten.contains($0.id) }
+      .sorted { ($0.remindAt ?? .distantFuture) < ($1.remindAt ?? .distantFuture) }
   }
 
   nonisolated static func isCurrent(_ scheduled: Date?, _ now: Date?) -> Bool {
@@ -101,11 +127,14 @@ final class Reminders {
     return abs(now.timeIntervalSince(scheduled)) < 1
   }
 
+  /// Nil until the server answers: a tapped reminder is cleared on the strength of this, and the
+  /// first look can't tell that another device moved it.
   func time(of id: UUID) -> Date? {
-    items.first { $0.id == id }?.remindAt
+    answered ? items.first { $0.id == id }?.remindAt : nil
   }
 
   func forget(_ id: UUID) async {
+    forgotten.insert(id)
     items.removeAll { $0.id == id }
     await LocalAlerts.remove(item: id)
   }
@@ -120,6 +149,8 @@ final class Reminders {
   func clear() {
     generation += 1
     items = []
+    answered = false
+    forgotten = []
   }
 
   private func schedule(_ started: Int) async {
@@ -136,6 +167,7 @@ final class Reminders {
     }
     guard started == generation else { return }
     await LocalAlerts.replace(.reminder, with: Array(requests.prefix(Self.maxScheduled)))
+    if started != generation { await LocalAlerts.replace(.reminder, with: []) }
   }
 }
 
