@@ -163,7 +163,7 @@ struct AskView: View {
             intro
           } else {
             ForEach(model.turns) { turn in
-              AskTurnView(turn: turn, step: turn.isStreaming ? model.step : nil) { model.retry(turn) }.id(turn.id)
+              AskTurnView(turn: turn, step: turn.isStreaming ? model.step : nil, model: model).id(turn.id)
             }
           }
           Color.clear.frame(height: 1).id("end")
@@ -173,6 +173,7 @@ struct AskView: View {
       }
       .scrollDismissesKeyboard(.interactively)
       .onChange(of: model.turns.last?.answer) { proxy.scrollTo("end", anchor: .bottom) }
+      .onChange(of: model.turns.last?.citations) { proxy.scrollTo("end", anchor: .bottom) }
       .onChange(of: model.turns.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
     }
     .background(Palette.ground)
@@ -355,7 +356,8 @@ struct AskView: View {
 private struct AskTurnView: View {
   let turn: AskModel.Turn
   var step: String?
-  let retry: () -> Void
+  // Passing a retry closure here instead makes every turn redraw for each batch of tokens.
+  let model: AskModel
   @Environment(Router.self) private var router
 
   var body: some View {
@@ -391,7 +393,7 @@ private struct AskTurnView: View {
       }
 
       if case .failed(let title, let detail) = turn.status {
-        ErrorNotice(title: title, detail: detail, retry: retry)
+        ErrorNotice(title: title, detail: detail) { model.retry(turn) }
       } else {
         VStack(alignment: .leading, spacing: 10) {
           Label("Answer", systemImage: "sparkles").font(.footnote.weight(.bold)).foregroundStyle(Palette.accent)
