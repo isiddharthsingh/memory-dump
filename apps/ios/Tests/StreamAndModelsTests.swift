@@ -506,17 +506,60 @@ import Testing
     #expect(error is ShareQueue.InProgress)
   }
 
-  @Test func aQueuedLinkKeepsItsPictureUntilItLeavesTheQueue() throws {
-    let picture = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
-    let post = URL(string: "https://www.reddit.com/r/pics/comments/1abc/sunset/")!
-    let entry = try ShareQueue.enqueueLink(post, note: nil, title: nil, picture: picture)
+  private let post = URL(string: "https://www.reddit.com/r/pics/comments/1abc/sunset/")!
+  private let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+
+  @Test func aQueuedLinkKeepsItsPictureUntilItLeavesTheQueue() async throws {
+    let entry = try await ShareQueue.enqueueLink(post, note: nil, title: nil) { jpeg }
     let bare = try ShareQueue.enqueueLink(URL(string: "https://example.com/bare")!, note: nil, title: nil)
     defer { ShareQueue.remove(bare) }
     #expect(ShareQueue.pending().contains { $0.id == entry.id })
-    #expect(ShareQueue.picture(of: entry) == picture)
+    #expect(ShareQueue.picture(of: entry) == jpeg)
     #expect(ShareQueue.picture(of: bare) == nil)
     ShareQueue.remove(entry)
     #expect(ShareQueue.picture(of: entry) == nil)
+  }
+
+  @Test func aLinkIsQueuedBeforeItsPictureIsFetched() async throws {
+    var queued: [QueuedShare] = []
+    let entry = try await ShareQueue.enqueueLink(post, note: "look", title: "Sunset") {
+      queued = ShareQueue.pending()
+      return jpeg
+    }
+    defer { ShareQueue.remove(entry) }
+    #expect(queued.contains { $0.id == entry.id })
+    #expect(ShareQueue.picture(of: entry) == jpeg)
+  }
+
+  @Test func aLinkWithoutAPictureStaysQueued() async throws {
+    let entry = try await ShareQueue.enqueueLink(post, note: nil, title: nil) { nil }
+    defer { ShareQueue.remove(entry) }
+    #expect(ShareQueue.pending().contains { $0.id == entry.id })
+    #expect(ShareQueue.picture(of: entry) == nil)
+  }
+
+  @Test func cancellingWhileThePictureIsFetchedDropsTheLink() async throws {
+    var queued: QueuedShare?
+    let share = Task {
+      try await ShareQueue.enqueueLink(post, note: nil, title: "cancelled") {
+        queued = ShareQueue.pending().first { $0.title == "cancelled" }
+        withUnsafeCurrentTask { $0?.cancel() }
+        return jpeg
+      }
+    }
+    await #expect(throws: CancellationError.self) { try await share.value }
+    let entry = try #require(queued)
+    #expect(!ShareQueue.pending().contains { $0.id == entry.id })
+    #expect(ShareQueue.picture(of: entry) == nil)
+  }
+
+  @Test func aPictureForALinkTheAppAlreadySentIsNotKept() async throws {
+    let entry = try await ShareQueue.enqueueLink(post, note: nil, title: "sent") {
+      for entry in ShareQueue.pending() where entry.title == "sent" { ShareQueue.remove(entry) }
+      return jpeg
+    }
+    #expect(ShareQueue.picture(of: entry) == nil)
+    #expect(!ShareQueue.pending().contains { $0.id == entry.id })
   }
 
   @Test(arguments: [
