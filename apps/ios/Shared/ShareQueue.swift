@@ -140,24 +140,37 @@ enum ShareQueue {
     }
   }
 
-  static func flush(using api: APIClient = .shared) async
-    -> (sent: Int, refused: [(share: QueuedShare, error: Error)])
-  {
-    guard !isFlushing else { return (0, []) }
-    isFlushing = true
-    defer { isFlushing = false }
+  struct Sending {
     var sent = 0
     var refused: [(share: QueuedShare, error: Error)] = []
-    for entry in pending() {
+    var waiting: Error?
+  }
+
+  static func flush(using api: APIClient = .shared) async -> Sending {
+    guard !isFlushing else { return Sending() }
+    isFlushing = true
+    defer { isFlushing = false }
+    return await sendAll(pending()) { await send($0, using: api) }
+  }
+
+  static func sendAll(
+    _ entries: [QueuedShare], send: (QueuedShare) async -> Outcome = { await ShareQueue.send($0) }
+  ) async -> Sending {
+    var result = Sending()
+    for entry in entries {
       if Task.isCancelled || isHeldBack { break }
-      switch await send(entry, using: api) {
-      case .sent: sent += 1
-      case .refused(let error): refused.append((entry, error))
+      switch await send(entry) {
+      case .sent: result.sent += 1
+      case .refused(let error): result.refused.append((entry, error))
       case .waiting(let error):
-        if holdsUpQueue(error) { return (sent, refused) }
+        if holdsUpQueue(error) {
+          result.waiting = error
+          return result
+        }
+        result.waiting = result.waiting ?? error
       }
     }
-    return (sent, refused)
+    return result
   }
 
   static func waits(after error: Error) -> Bool {
