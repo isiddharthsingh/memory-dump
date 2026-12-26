@@ -6,7 +6,7 @@ import logging
 import os
 import pwd
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -180,6 +180,22 @@ def test_the_child_writes_frames_and_a_transcript_beside_the_video(tmp_path: Pat
     reel.describe(_video(small / "video.mp4", "320x240"), {}, small)
     assert _sizes(reel.read(small).frames) == {(320, 240)}
     assert got.transcript is None
+
+
+def test_a_child_leaves_what_it_has_heard_so_far(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left: list[str | None] = []
+
+    def speech(video: Path) -> Iterator[str]:
+        for text in (" Somebody used", "", " mathematical\n proofs."):
+            yield text
+            left.append(reel.read(tmp_path).transcript)
+
+    monkeypatch.setattr(reel, "_speech", speech)
+    reel.describe(_video(tmp_path / "video.mp4", "320x240"), {}, tmp_path)
+    assert left == ["Somebody used", "Somebody used", "Somebody used mathematical proofs."]
+    assert len(reel.read(tmp_path).frames) == reel.FRAMES
 
 
 def test_a_picture_that_ends_before_the_sound_still_gives_its_frames(tmp_path: Path) -> None:
