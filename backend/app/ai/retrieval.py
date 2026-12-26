@@ -10,13 +10,26 @@ from typing import Any, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.breaker import Breaker
 from app.ai.embed import embed_query, rerank
+from app.errors import ProviderUnavailable, is_transient, retry_after
 
 log = logging.getLogger(__name__)
 
 CandidateKind = Literal["item", "topic_page"]
 
 SOURCES = ("youtube", "twitter", "instagram", "reddit", "web", "pdf", "image")
+
+
+class SearchFailed(ProviderUnavailable):
+    """No keyword matched and Voyage didn't answer: there may still be a match."""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__("voyage", retry_after(cause) or Breaker.COOLDOWN_S)
+        self.timed_out = isinstance(cause, TimeoutError)
+
+    def __str__(self) -> str:
+        return "The search isn't working right now: there may be saves it didn't find."
 
 
 @dataclass
@@ -290,16 +303,24 @@ async def hybrid_search(
     filters: Filters | None = None,
     per_parent: int | None = None,
 ) -> list[Candidate]:
+    async def by_keyword() -> list[Candidate]:
+        found = await _lexical_search(session, query, candidate_limit, user_id, scope, filters)
+        # The embedding can take seconds more: give the connection back meanwhile.
+        await session.commit()
+        return found
+
     embedded, lexical = await asyncio.gather(
-        embed_query(query),
-        _lexical_search(session, query, candidate_limit, user_id, scope, filters),
-        return_exceptions=True,
+        embed_query(query), by_keyword(), return_exceptions=True
     )
     if isinstance(lexical, BaseException):
         raise lexical
     qv: list[float] | None = None
     if isinstance(embedded, BaseException):
         log.warning("query embedding failed, searching by keyword only", exc_info=embedded)
+        if not lexical and is_transient(embedded):
+            raise SearchFailed(embedded) from embedded
+        if isinstance(embedded, TimeoutError):
+            use_reranker = False
     else:
         qv = embedded
 
@@ -344,7 +365,9 @@ async def hybrid_search(
                 c for c in reranked if c.score >= min_score or (c.kind, str(c.chunk_id)) in keyword
             ]
         return _cap(reranked, per_parent)[:final_limit]
-    except Exception:
+    except Exception as exc:
         if min_score is not None:
             fused_candidates = [c for c in fused_candidates if (c.kind, str(c.chunk_id)) in keyword]
+            if not fused_candidates and isinstance(exc, TimeoutError | ProviderUnavailable):
+                raise SearchFailed(exc) from exc
         return _cap(fused_candidates, per_parent)[:final_limit]

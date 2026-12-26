@@ -420,9 +420,10 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
     route = await routing.voyage()
     model = get_settings().voyage_embed_model
     voyage = _voyage(route)
+    limit = get_settings().voyage_query_timeout_s if input_type == "query" else None
     out: list[list[float]] = []
     for start in range(0, len(texts), EMBED_BATCH):
-        async with _call(route):
+        async with _call(route), asyncio.timeout(limit):
             result = await voyage.embed(
                 texts=texts[start : start + EMBED_BATCH],
                 model=model,
@@ -437,7 +438,7 @@ async def voyage_embed(texts: list[str], *, input_type: str) -> list[list[float]
 async def voyage_rerank(query: str, documents: list[str], top_k: int) -> list[tuple[int, float]]:
     route = await routing.voyage()
     model = get_settings().voyage_rerank_model
-    async with _call(route):
+    async with _call(route), asyncio.timeout(get_settings().voyage_query_timeout_s):
         result = await _voyage(route).rerank(
             query=query, documents=documents, model=model, top_k=top_k
         )

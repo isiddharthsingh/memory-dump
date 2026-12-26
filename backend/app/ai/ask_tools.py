@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.analyze import KINDS
-from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, hybrid_search
+from app.ai.retrieval import SOURCES, Candidate, Filters, Scope, SearchFailed, hybrid_search
 from app.db.models import Item, TopicPage
 
 SEARCH_CHUNKS = 8
@@ -350,6 +350,6 @@ async def lookups(toolbox: Toolbox, calls: list[Any]) -> AsyncIterator[StreamSte
         yield StreamStep(text=toolbox.describe(call.name, args))
         try:
             result["content"] = await toolbox.run(call.name, args)
-        except LookupError as exc:
+        except (LookupError, SearchFailed) as exc:
             result |= {"content": str(exc), "is_error": True}
         yield result

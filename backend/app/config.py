@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     anthropic_timeout_s: float = 300
     ask_timeout_s: float = 60
     voyage_timeout_s: float = 30
+    voyage_query_timeout_s: float = 9
     anthropic_max_concurrency: int = 16
     voyage_max_concurrency: int = 16
 
