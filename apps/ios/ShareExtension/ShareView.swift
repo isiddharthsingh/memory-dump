@@ -7,7 +7,7 @@ final class ShareModel {
     case sending
     case saved
     case queued(String)
-    case failed(String)
+    case failed(String, headline: String = "Not saved")
   }
 
   var phase: Phase = .reading
@@ -27,46 +27,43 @@ final class ShareModel {
   func start() {
     SessionStore.shared.reload()
     task = Task {
-      let payload: SharePayload
+      let entries: [QueuedShare]
+      var lost: [Error]
       do {
-        payload = try await SharePayload.extract(from: items)
-      } catch {
-        phase = .failed(error.localizedDescription)
-        return
-      }
-      describe(payload)
-      let entry: QueuedShare
-      do {
-        entry = try await enqueue(payload)
+        let payload = try await SharePayload.extract(from: items)
+        (entries, lost) = try await enqueue(payload)
       } catch is CancellationError {
+        return
+      } catch let error as ShareError {
+        phase = .failed(error.localizedDescription)
         return
       } catch {
         phase = .failed("This share couldn’t be kept: \(error.localizedDescription)")
         return
       }
+      title = Self.title(of: entries) ?? title
       phase = .sending
+      let shared = entries.count + lost.count
+      var reason: String?
       if await lacksAIConsent() {
-        phase = .queued("Open Memory Dump and allow AI processing, and it sends.")
-        await finish(after: .seconds(1.8))
-        return
+        reason = "Open Memory Dump and allow AI processing, and it sends."
+      } else {
+        let result = await ShareQueue.sendAll(entries)
+        guard !Task.isCancelled else { return }
+        lost += result.refused.map(\.error)
+        if result.sent + result.refused.count < entries.count { reason = result.waiting.map(Self.reason) ?? Self.later }
       }
-      switch await ShareQueue.send(entry) {
-      case .sent:
-        phase = .saved
-        await finish(after: .seconds(1.2))
-      case .waiting(let error):
-        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
-        let reason =
-          switch error {
-          case APIError.signedOut: "Sign in to Memory Dump and it sends."
-          case APIError.updateRequired: error.localizedDescription
-          case is ShareQueue.InProgress: "Memory Dump is sending it."
-          default: "Couldn’t reach Memory Dump. It sends once it can."
-          }
+      if let error = lost.first {
+        let kept = shared - lost.count
+        phase = .failed(
+          [error.localizedDescription, kept > 0 ? reason : nil].compactMap(\.self).joined(separator: " "),
+          headline: kept > 0 ? "\(kept) of \(shared) saved\(reason == nil ? "" : " for later")" : "Not saved")
+      } else if let reason {
         phase = .queued(reason)
         await finish(after: .seconds(1.8))
-      case .refused(let error):
-        phase = .failed(error.localizedDescription)
+      } else {
+        phase = .saved
+        await finish(after: .seconds(1.2))
       }
     }
   }
@@ -83,23 +80,34 @@ final class ShareModel {
     return fresh?.aiConsentAt == nil
   }
 
-  private func enqueue(_ payload: SharePayload) async throws -> QueuedShare {
-    switch payload {
-    case .link(let url, let note, _):
-      return try await ShareQueue.enqueueLink(url, note: note, title: title) { await LinkPicture.fetch(for: url) }
-    case .file(let url, let name, let mimeType, let note):
-      defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
-      return try ShareQueue.enqueueFile(at: url, name: name, mimeType: mimeType, note: note)
+  private static let later = "Couldn’t reach Memory Dump. It sends once it can."
+
+  private static func reason(for error: Error) -> String {
+    switch error {
+    case APIError.signedOut: "Sign in to Memory Dump and it sends."
+    case APIError.updateRequired: error.localizedDescription
+    case is ShareQueue.InProgress: "Memory Dump is sending it."
+    default: later
     }
   }
 
-  private func describe(_ payload: SharePayload) {
+  private func enqueue(_ payload: SharePayload) async throws -> (entries: [QueuedShare], lost: [Error]) {
     switch payload {
-    case .link(let url, _, let pageTitle):
+    case .link(let url, let note, let pageTitle):
       title = pageTitle ?? url.host()?.replacing(/^www\./, with: "") ?? url.absoluteString
-    case .file(_, let name, _, _):
-      title = name
+      let entry = try await ShareQueue.enqueueLink(url, note: note, title: title) { await LinkPicture.fetch(for: url) }
+      return ([entry], [])
+    case .files(let files, let note):
+      return try await SharePayload.enqueue(files, note: note)
     }
+  }
+
+  private static func title(of entries: [QueuedShare]) -> String? {
+    guard entries.count > 1 else { return entries.first?.title }
+    let arePhotos = entries.allSatisfy {
+      if case .file(_, let mimeType) = $0.kind { mimeType.hasPrefix("image/") } else { false }
+    }
+    return "\(entries.count) \(arePhotos ? "photos" : "files")"
   }
 
   private func finish(after delay: Duration = .zero) async {
@@ -186,7 +194,7 @@ struct ShareView: View {
     case .reading, .sending: "Saving to Memory Dump"
     case .saved: "Saved to Memory Dump"
     case .queued: "Saved for later"
-    case .failed: "Not saved"
+    case .failed(_, let headline): headline
     }
   }
 
@@ -195,7 +203,7 @@ struct ShareView: View {
     case .reading: "Reading the share…"
     case .sending, .saved: model.title
     case .queued(let reason): reason
-    case .failed(let reason): reason
+    case .failed(let reason, _): reason
     }
   }
 
