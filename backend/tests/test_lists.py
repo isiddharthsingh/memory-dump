@@ -5,8 +5,9 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, insert
+from sqlalchemy import create_engine, func, insert, select
 
+from app.api.lists import matching
 from app.config import get_settings
 from app.db.models import Item
 from app.main import app
@@ -186,6 +187,82 @@ def test_lists_are_listed_oldest_first_with_their_counts(
         ("Everything", 2),
         ("Nothing", 0),
     ]
+
+
+def test_a_list_counts_the_saves_its_page_filter_matches(
+    client: TestClient, account: tuple[dict[str, str], uuid.UUID], db: Any
+) -> None:
+    auth, user_id = account
+    done = datetime.now(UTC)
+    saves: list[dict[str, Any]] = [
+        {"title": "The Café guide", "tags": ["Éclair Shops", "100%"], "source": "instagram"},
+        {"title": "Claude Code tips & tricks", "tags": ["System Design", "AI"], "kind": "howto"},
+        {"title": "Code that Claude wrote", "tags": ["claude code"], "done_at": done},
+        {"title": "It's a C/C++ primer", "tags": ["c/c++", "a_b"], "kind": "howto"},
+        {"title": "Lookalikes", "tags": ["axb", "100x", "ai-agents", ""], "source": "instagram"},
+        {"title": "No tags", "tags": None, "kind": "place", "done_at": done},
+        {"title": "Empty tags", "tags": [], "kind": "place", "source": "instagram"},
+        {"title": "Odd tags", "tags": [None, "back\\slash"]},
+        {"title": "Spaced tags", "tags": ["two  spaces", "left", "right", "line\nbreak", "-"]},
+        {"title": "Claude Code, still saving", "tags": ["AI"], "status": "pending"},
+    ]
+    for n, values in enumerate(saves):
+        _item(db, user_id, n=n, **values)
+
+    by_words = {
+        ("the",): 0,
+        ("the", "claude"): 2,
+        ("claude code",): 2,
+        ("code claude",): 0,
+        ("System Design",): 1,
+        ("DESIGN",): 1,
+        ("sign",): 0,
+        ("ai",): 2,
+        ("agents", "primer"): 2,
+        ("100%",): 1,
+        ("%",): 0,
+        ("_",): 0,
+        ("a_b",): 1,
+        ("/",): 0,
+        ("c/c++",): 1,
+        ("\\",): 0,
+        ("back\\slash",): 1,
+        ("it's",): 0,
+        ("it's a primer",): 1,
+        ("tips & tricks",): 1,
+        ('"tips"',): 1,
+        ("café",): 1,
+        ("cafe",): 0,
+        ("éclair",): 1,
+        ("ÉCLAIR  shops",): 1,
+        ("-",): 1,
+        ("\x1f",): 3,
+        ("two spaces",): 0,
+        ("left right",): 0,
+        ("line break",): 0,
+        ("volcano",): 0,
+    }
+    cases = [(_filter(words=list(words)), n) for words, n in by_words.items()] + [
+        (_filter(), 9),
+        (_filter(sources=["instagram"]), 3),
+        (_filter(sources=["instagram", "web"], kinds=["howto", "place"]), 4),
+        (_filter(kinds=["place"]), 2),
+        (_filter(done=True), 2),
+        (_filter(done=False), 7),
+        (_filter(words=["claude code"], done=True), 1),
+        (_filter(words=["claude code", "ai"], done=False), 2),
+        (_filter(words=["ai"], sources=["instagram"], kinds=["howto"]), 0),
+    ]
+    for values, n in cases:
+        with db.connect() as conn:
+            matched = conn.scalar(
+                select(func.count()).where(Item.user_id == user_id, matching(**values))
+            )
+        assert (values, matched) == (values, n)
+        made = client.post("/v1/lists", json={"name": "A list", **values}, headers=auth)
+        assert (values, made.json()["count"]) == (values, n)
+    lists = client.get("/v1/lists", headers=auth).json()
+    assert [sl["count"] for sl in lists] == [n for _, n in cases]
 
 
 def test_someone_elses_list_is_not_found(

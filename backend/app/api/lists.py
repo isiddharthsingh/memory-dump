@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Sequence
-from typing import Annotated
+from collections.abc import Callable, Sequence
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import (
@@ -15,6 +15,7 @@ from sqlalchemy import (
     literal_column,
     or_,
     select,
+    true,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,21 +32,31 @@ PREVIEW_ITEMS = 3
 _FTS_DOC = Item.__table__.c.fts_doc
 
 
+def _said(doc: ColumnElement[Any], word: str) -> ColumnElement[bool]:
+    return doc.op("@@")(func.phraseto_tsquery(literal_column("'english'::regconfig"), word))
+
+
+def _slug(word: str) -> str:
+    return f"-{'-'.join(word.lower().split())}-"
+
+
 def _word(word: str) -> ColumnElement[bool]:
-    said = _FTS_DOC.op("@@")(func.phraseto_tsquery(literal_column("'english'::regconfig"), word))
     tag = func.unnest(Item.tags, type_=Text).column_valued("tag")
-    slug = "-".join(word.lower().split())
     parts = func.concat("-", func.replace(func.lower(tag), " ", "-"), "-")
-    tagged = exists().where(parts.contains(f"-{slug}-", autoescape=True))
-    return or_(said, tagged)
+    tagged = exists().where(parts.contains(_slug(word), autoescape=True))
+    return or_(_said(_FTS_DOC, word), tagged)
 
 
 def matching(
-    words: Sequence[str], sources: Sequence[str], kinds: Sequence[str], done: bool | None
+    words: Sequence[str],
+    sources: Sequence[str],
+    kinds: Sequence[str],
+    done: bool | None,
+    has_word: Callable[[str], ColumnElement[bool]] = _word,
 ) -> ColumnElement[bool]:
     conditions: list[ColumnElement[bool]] = [Item.status == "ready"]
     if words:
-        conditions.append(or_(*(_word(w) for w in words)))
+        conditions.append(or_(*(has_word(w) for w in words)))
     if sources:
         conditions.append(Item.source.in_(sources))
     if kinds:
@@ -71,11 +82,32 @@ async def _counts(
 ) -> list[int]:
     if not lists:
         return []
+    # A test on the stored columns unpacks them again for every word. ts_delete finds nothing to
+    # delete and returns the text unpacked, and OFFSET keeps Postgres from inlining it back.
+    tags = func.array_to_string(func.nullif(Item.tags, literal_column("'{}'")), "-\n-", "")
+    once = (
+        select(
+            func.ts_delete(_FTS_DOC, "").label("doc"),
+            func.replace(func.lower("-" + tags + "-"), " ", "-").label("tags"),
+        )
+        .correlate(Item)
+        .offset(0)
+        .lateral()
+    )
+
+    def has_word(word: str) -> ColumnElement[bool]:
+        return or_(_said(once.c.doc, word), func.strpos(once.c.tags, _slug(word)) > 0)
+
+    counts = (
+        func.count().filter(matching(sl.words, sl.sources, sl.kinds, sl.done, has_word))
+        for sl in lists
+    )
     row = (
         await session.execute(
-            select(*(func.count().filter(list_matching(sl)) for sl in lists)).where(
-                Item.user_id == user_id
-            )
+            select(*counts)
+            .select_from(Item)
+            .join(once, true())
+            .where(Item.user_id == user_id, Item.status == "ready")
         )
     ).one()
     return [int(n) for n in row]
