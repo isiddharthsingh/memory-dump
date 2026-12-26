@@ -603,7 +603,7 @@ final class APIClient {
       .sorted { $0.name < $1.name }
   }
 
-  private func authorized<R>(
+  func authorized<R>(
     _ make: (String) throws -> URLRequest,
     perform: (URLRequest) async throws -> (R, URLResponse),
     detail: (R) async throws -> Data = { $0 as? Data ?? Data() }
@@ -614,16 +614,19 @@ final class APIClient {
     if let updateRequired { throw APIError.updateRequired(updateRequired) }
     guard var session = store.current() else { throw APIError.signedOut }
     var (result, resp) = try await perform(make(session.accessToken))
-    if (resp as? HTTPURLResponse)?.statusCode == 401 {
+    store.keepReplacement(in: resp, sentWith: session)
+    // Twice, because the tokens the other process wrote can have expired too.
+    for _ in 0..<2 where (resp as? HTTPURLResponse)?.statusCode == 401 {
       session = try await store.refresh(after: session)
       (result, resp) = try await perform(make(session.accessToken))
+      store.keepReplacement(in: resp, sentWith: session)
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     lastAnswer = .now
     changeUnanswered = false
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
-        store.expire()
+        store.expire(session)
         throw APIError.signedOut
       }
       let error = APIError(status: status, body: try await detail(result), response: resp as? HTTPURLResponse)
