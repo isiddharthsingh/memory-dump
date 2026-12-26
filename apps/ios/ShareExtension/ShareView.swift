@@ -49,10 +49,10 @@ final class ShareModel {
         reason = "Open Memory Dump and allow AI processing, and it sends."
       } else {
         let result = await ShareQueue.sendAll(entries)
-        guard !Task.isCancelled else { return }
         lost += result.refused.map(\.error)
         if result.sent + result.refused.count < entries.count { reason = result.waiting.map(Self.reason) ?? Self.later }
       }
+      guard !Task.isCancelled else { return }
       if let error = lost.first {
         let kept = shared - lost.count
         phase = .failed(
@@ -86,6 +86,7 @@ final class ShareModel {
     switch error {
     case APIError.signedOut: "Sign in to Memory Dump and it sends."
     case APIError.updateRequired: error.localizedDescription
+    case APIError.http(429, _, _): "Too many saves this hour. It sends once it can."
     case is ShareQueue.InProgress: "Memory Dump is sending it."
     default: later
     }

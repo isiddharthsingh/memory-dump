@@ -4,11 +4,13 @@ import UniformTypeIdentifiers
 enum ShareError: LocalizedError {
   case nothingToSave
   case tooLarge
+  case video
 
   var errorDescription: String? {
     switch self {
     case .nothingToSave: "Couldn’t find a link or file in this share."
     case .tooLarge: "Files up to \(ShareQueue.maxFileBytes / (1024 * 1024)) MB can be saved."
+    case .video: "Videos can’t be saved."
     }
   }
 }
@@ -25,8 +27,13 @@ enum SharePayload {
       .first { !$0.isEmpty }
     let text = await firstText(in: providers)
 
-    let files = providers.filter { fileType(of: $0) != nil }
-    if !files.isEmpty { return .files(files, note: ShareText.fileNote(from: text)) }
+    if providers.contains(where: { fileType(of: $0) != nil }) {
+      // A video among them can't be saved, but it counts as lost instead of going missing unsaid.
+      let files = providers.filter {
+        fileType(of: $0) != nil || $0.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+      }
+      return .files(files, note: ShareText.fileNote(from: text))
+    }
 
     if let url = await firstWebURL(in: providers) ?? text.flatMap(ShareText.firstHTTPURL) {
       return .link(url: url, note: ShareText.linkNote(from: text, url: url), title: pageTitle)
@@ -56,9 +63,11 @@ enum SharePayload {
   }
 
   private static func enqueue(_ file: NSItemProvider, note: String?) async throws -> QueuedShare {
-    guard let type = fileType(of: file) else { throw ShareError.nothingToSave }
-    let copy = try await copyFile(from: file, type: type)
-    defer { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+    guard let type = fileType(of: file) else { throw ShareError.video }
+    let folder = ShareQueue.inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let copy = try await copyFile(from: file, type: type, to: folder)
     let mime =
       UTType(filenameExtension: copy.pathExtension)?.preferredMIMEType
       ?? type.preferredMIMEType ?? "application/octet-stream"
@@ -71,9 +80,7 @@ enum SharePayload {
 
   /// The system deletes the provider's file when the handler returns, so copy it
   /// into the App Group first.
-  private static func copyFile(from provider: NSItemProvider, type: UTType) async throws -> URL {
-    let folder = ShareQueue.inbox.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  private static func copyFile(from provider: NSItemProvider, type: UTType, to folder: URL) async throws -> URL {
     let copying = Progress(totalUnitCount: 1)
     return try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
@@ -83,7 +90,6 @@ enum SharePayload {
             return
           }
           if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > ShareQueue.maxFileBytes {
-            try? FileManager.default.removeItem(at: folder)
             continuation.resume(throwing: ShareError.tooLarge)
             return
           }

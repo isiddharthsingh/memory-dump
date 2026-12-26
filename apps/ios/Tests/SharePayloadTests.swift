@@ -30,7 +30,11 @@ import UniformTypeIdentifiers
     return try await SharePayload.enqueue(files, note: note)
   }
 
-  private func queued() -> Set<UUID> { Set(ShareQueue.pending().map(\.id)) }
+  private func queued(_ title: String) -> Bool { ShareQueue.pending().contains { $0.title == title } }
+
+  private func inbox() throws -> Set<URL> {
+    try Set(FileManager.default.contentsOfDirectory(at: ShareQueue.inbox, includingPropertiesForKeys: nil))
+  }
 
   private func isTooLarge(_ error: Error) -> Bool {
     if case ShareError.tooLarge = error { true } else { false }
@@ -44,7 +48,7 @@ import UniformTypeIdentifiers
     #expect(entries.map(\.title) == ["a.png", "b.jpeg", "c.pdf"])
     #expect(entries.map(\.note) == Array(repeating: "from the trip", count: 3))
     #expect(lost.isEmpty)
-    #expect(queued().isSuperset(of: entries.map(\.id)))
+    #expect(Set(ShareQueue.pending().map(\.id)).isSuperset(of: entries.map(\.id)))
     let types = entries.map { if case .file(_, let type) = $0.kind { type } else { "" } }
     #expect(types == ["image/png", "image/jpeg", "application/pdf"])
   }
@@ -66,20 +70,29 @@ import UniformTypeIdentifiers
 
   @Test(.timeLimit(.minutes(1))) func cancellingWhileAFileLoadsQueuesNoneOfThem() async throws {
     defer { try? FileManager.default.removeItem(at: folder) }
-    let before = queued()
+    let before = try inbox()
     let (loading, started) = AsyncStream.makeStream(of: Void.self)
     let endless = NSItemProvider()
     endless.registerFileRepresentation(for: .png) { _ in
       started.finish()
       return Progress(totalUnitCount: 1)
     }
-    let first = try file("a.png")
+    let first = try file("cancelled.png")
     let sharing = Task { try await enqueue([first, endless]) }
     for await _ in loading {}
-    #expect(queued().subtracting(before).count == 1)
+    #expect(queued("cancelled.png"))
     sharing.cancel()
     await #expect(throws: CancellationError.self) { try await sharing.value }
-    #expect(queued() == before)
+    #expect(!queued("cancelled.png"))
+    #expect(try inbox() == before)
+  }
+
+  @Test func aVideoAmongPhotosCountsAsLost() async throws {
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let (entries, lost) = try await enqueue([file("a.png"), file("clip.mov"), file("b.png")])
+    defer { entries.forEach(ShareQueue.remove) }
+    #expect(entries.map(\.title) == ["a.png", "b.png"])
+    #expect(lost.map(\.localizedDescription) == ["Videos can’t be saved."])
   }
 
   @Test func aLinkWithoutAFileIsStillALink() async throws {
@@ -108,5 +121,16 @@ import UniformTypeIdentifiers
     #expect(result.sent == 1)
     #expect(result.refused.map(\.share.id) == [entries[1].id])
     #expect((result.waiting as? URLError)?.code == .timedOut)
+  }
+
+  @Test func whatHoldsUpTheQueueIsTheReasonGiven() async throws {
+    let entries = try (0..<2).map {
+      try ShareQueue.enqueueLink(URL(string: "https://example.com/held/\($0)")!, note: nil, title: "\($0)")
+    }
+    defer { entries.forEach(ShareQueue.remove) }
+    let result = await ShareQueue.sendAll(entries) {
+      .waiting($0.title == "0" ? APIError.http(500, "") : APIError.signedOut)
+    }
+    #expect(result.waiting as? APIError == .signedOut)
   }
 }

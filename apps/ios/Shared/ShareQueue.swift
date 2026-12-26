@@ -162,8 +162,11 @@ enum ShareQueue {
       case .sent: result.sent += 1
       case .refused(let error): result.refused.append((entry, error))
       case .waiting(let error):
+        if holdsUpQueue(error) {
+          result.waiting = error
+          return result
+        }
         result.waiting = result.waiting ?? error
-        if holdsUpQueue(error) { return result }
       }
     }
     return result
