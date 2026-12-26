@@ -40,6 +40,7 @@ enum ShareQueue {
   static func enqueueLink(
     _ url: URL, note: String?, title: String?, fetchingPicture fetch: () async -> Data?
   ) async throws -> QueuedShare {
+    try Task.checkCancellation()
     let entry = try enqueueLink(url, note: note, title: title)
     let picture = await fetch()
     guard !Task.isCancelled else {
