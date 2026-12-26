@@ -356,9 +356,18 @@ final class LibraryModel {
   static func grouped<T>(_ values: [T], by date: (T) -> Date, now: Date = .now) -> [(title: String, values: [T])] {
     var order: [String] = []
     var buckets: [String: [T]] = [:]
+    var label = ""
+    var midnight = Date.distantFuture
+    var newest = Date.distantPast
     for value in values {
-      let label = sectionLabel(date(value), now: now)
-      if buckets[label] == nil { order.append(label) }
+      let at = date(value)
+      // A day's saves share a label, and working it out for each of them was nearly all of this function's time.
+      if !(at >= midnight && at <= newest) {
+        label = sectionLabel(at, now: now)
+        midnight = Calendar.current.startOfDay(for: at)
+        newest = at
+        if buckets[label] == nil { order.append(label) }
+      }
       buckets[label, default: []].append(value)
     }
     return order.map { ($0, buckets[$0]!) }
