@@ -50,7 +50,9 @@ final class ShareModel {
       } else {
         let result = await ShareQueue.sendAll(entries)
         lost += result.refused.map(\.error)
-        if result.sent + result.refused.count < entries.count { reason = result.waiting.map(Self.reason) ?? Self.later }
+        if result.sent + result.refused.count < entries.count {
+          reason = result.waiting.map(Self.reason) ?? "It sends as soon as Memory Dump can take it."
+        }
       }
       guard !Task.isCancelled else { return }
       if let error = lost.first {
@@ -80,15 +82,13 @@ final class ShareModel {
     return fresh?.aiConsentAt == nil
   }
 
-  private static let later = "Couldn’t reach Memory Dump. It sends once it can."
-
   private static func reason(for error: Error) -> String {
     switch error {
     case APIError.signedOut: "Sign in to Memory Dump and it sends."
     case APIError.updateRequired: error.localizedDescription
     case APIError.http(429, _, _): "Too many saves this hour. It sends once it can."
     case is ShareQueue.InProgress: "Memory Dump is sending it."
-    default: later
+    default: "Couldn’t reach Memory Dump. It sends once it can."
     }
   }
 
