@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
@@ -151,8 +152,9 @@ def describe(video: Path, info: dict[str, Any], folder: Path) -> None:
         transcript=None,
     )
     _write(folder, reel)
-    reel.transcript = _transcript(video)
-    if reel.transcript:
+    # After each piece, so a child out of time leaves what it had heard.
+    for text in _speech(video):
+        reel.transcript = " ".join(f"{reel.transcript or ''} {text}".split()) or None
         _write(folder, reel)
 
 
@@ -224,7 +226,7 @@ def _frames(video: Path) -> list[str]:
     return frames
 
 
-def _transcript(video: Path) -> str | None:
+def _speech(video: Path) -> Iterator[str]:
     import numpy as np
     from faster_whisper import WhisperModel  # type: ignore[import-untyped]
 
@@ -236,15 +238,16 @@ def _transcript(video: Path) -> str | None:
             *("-ac", "1", "-ar", "16000", "-f", "f32le"),
         )
     except subprocess.CalledProcessError:
-        return None
+        return
     if not pcm:
-        return None
+        return
     model = WhisperModel(
         WHISPER_MODEL, device="cpu", compute_type="int8", cpu_threads=WHISPER_THREADS
     )
     # The voice detector skips music and silence, where Whisper makes up words.
     segments, _ = model.transcribe(np.frombuffer(pcm, np.float32), vad_filter=True)
-    return " ".join(" ".join(s.text for s in segments).split()) or None
+    for segment in segments:
+        yield segment.text
 
 
 def _ffmpeg(*args: str) -> bytes:
