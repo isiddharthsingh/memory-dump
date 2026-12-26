@@ -31,6 +31,7 @@ enum APIError: LocalizedError, Equatable {
   case refused(Refusal)
   case auth(String)
   case notSaved
+  case noAnswer
   case updateRequired(String)
 
   init(status: Int, body: Data, response: HTTPURLResponse?) {
@@ -56,6 +57,7 @@ enum APIError: LocalizedError, Equatable {
     case .refused(let refusal): refusal.detail
     case .auth(let message): message
     case .notSaved: "Not saved on this phone yet."
+    case .noAnswer: "Memory Dump didn’t answer. Check your connection and try again."
     case .updateRequired(let detail):
       detail.isEmpty ? "This version of Memory Dump is no longer supported. Update the app." : detail
     }
@@ -73,12 +75,20 @@ extension Error {
   var isUnreachable: Bool {
     if let error = self as? URLError { return error.code != .cancelled }
     if case .http(let status, _, _)? = self as? APIError { return [502, 503, 504].contains(status) }
-    return false
+    return self as? APIError == .noAnswer
   }
 
   var retryAfter: TimeInterval? {
     if case .http(_, _, let seconds)? = self as? APIError { return seconds }
     return nil
+  }
+
+  /// Only the server's own words: a proxy, or a server without the route, answers 404 too.
+  var isAlreadyDeleted: Bool {
+    if case .http(404, let detail, _)? = self as? APIError {
+      return ["Item not found", "List not found"].contains(detail)
+    }
+    return false
   }
 
   var isUnknownCursor: Bool {

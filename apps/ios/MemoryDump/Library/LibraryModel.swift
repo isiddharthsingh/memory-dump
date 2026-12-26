@@ -289,28 +289,20 @@ final class LibraryModel {
     await reload()
   }
 
-  func setDone(_ item: ItemSummary, _ done: Bool) async {
-    do {
-      _ = try await api.setDone(item.id, done)
-      Haptics.success()
-      await reload()
-    } catch {
-      Haptics.error()
-    }
+  func setDone(_ item: ItemSummary, _ done: Bool) async throws {
+    _ = try await api.setDone(item.id, done)
+    Haptics.success()
+    await reload()
   }
 
-  func delete(_ item: ItemSummary) async {
-    do {
-      try await api.deleteItem(item.id)
-      await AppModel.forgetDeleted(item.id)
-      ImageCache.forget(item.thumbnailUrl)
-      Haptics.success()
-      items.removeAll { $0.id == item.id }
-      pool.removeAll { $0.id == item.id }
-      await refreshAll()
-    } catch {
-      Haptics.error()
-    }
+  func delete(_ item: ItemSummary) async throws {
+    try await api.deleteItem(item.id)
+    await AppModel.forgetDeleted(item.id)
+    ImageCache.forget(item.thumbnailUrl)
+    Haptics.success()
+    items.removeAll { $0.id == item.id }
+    pool.removeAll { $0.id == item.id }
+    await refreshAll()
   }
 
   func search(_ raw: String) async {

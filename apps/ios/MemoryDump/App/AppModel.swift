@@ -218,8 +218,8 @@ final class AppModel {
       libraryVersion += 1
       let previous = target.remindAt
       let undo = Toast.Action(label: "Undo") { [weak self] in
-        Task {
-          _ = try? await Reminders.shared.set(target.id, at: previous)
+        self?.attempt {
+          try await Reminders.shared.set(target.id, at: previous)
           self?.libraryVersion += 1
         }
       }
@@ -264,8 +264,8 @@ final class AppModel {
       _ = try? await Reminders.shared.set(item, at: tomorrow.date)
     case (_, .done?):
       guard let item else { return }
-      _ = try? await APIClient.shared.setDone(item, true)
-      if isStillTheReminder { _ = try? await Reminders.shared.set(item, at: nil) }
+      let isDone = (try? await APIClient.shared.setDone(item, true)) != nil
+      if isDone, isStillTheReminder { _ = try? await Reminders.shared.set(item, at: nil) }
       if kind == .tryOne { await TryOne.shared.schedule() }
       libraryVersion += 1
     case (.tryOne, .snooze?):
@@ -408,6 +408,12 @@ final class AppModel {
         session?.user.id == user
       else { return }
       UserDefaults.standard.set(["id": registration, "at": Date.now], forKey: Self.registeredPushKey)
+    }
+  }
+
+  func attempt(_ change: @escaping () async throws -> Void) {
+    Task {
+      do { try await change() } catch { show(error.localizedDescription, ok: false) }
     }
   }
 

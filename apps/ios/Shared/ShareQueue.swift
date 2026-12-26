@@ -176,7 +176,7 @@ enum ShareQueue {
   static func waits(after error: Error) -> Bool {
     if error is CancellationError || error is URLError || error is InProgress { return true }
     switch error as? APIError {
-    case .signedOut?, .updateRequired?: return true
+    case .signedOut?, .updateRequired?, .noAnswer?: return true
     case .http(let status, _, _)?: return status == 408 || status == 429 || status >= 500
     default: return false
     }

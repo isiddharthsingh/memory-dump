@@ -49,20 +49,15 @@ final class ItemReaderModel {
     }
   }
 
-  func setDone(_ done: Bool) async {
-    if let item = try? await APIClient.shared.setDone(id, done) {
-      apply(item)
-      Haptics.success()
-    } else {
-      Haptics.error()
-    }
+  func setDone(_ done: Bool) async throws {
+    apply(try await APIClient.shared.setDone(id, done))
+    Haptics.success()
   }
 
-  func delete() async -> Bool {
-    guard (try? await APIClient.shared.deleteItem(id)) != nil else { return false }
+  func delete() async throws {
+    try await APIClient.shared.deleteItem(id)
     await AppModel.forgetDeleted(id)
     ImageCache.forget(item?.thumbnailUrl)
-    return true
   }
 
   private func apply(_ item: ItemDetail) {
@@ -190,7 +185,7 @@ struct ItemReaderView: View {
         if let note { noteCard(note) }
         if let summary = it.summary { gist(summary) }
         if it.status == .ready {
-          KindCard(item: it) { done in Task { await model.setDone(done) } }
+          KindCard(item: it) { done in app.attempt { try await model.setDone(done) } }
         }
         if it.status == .ready, it.source == "instagram", !model.reader.isEmptyPost || it.keeps?.isEmpty == false {
           if let keeps = it.keeps, !keeps.isEmpty {
@@ -223,10 +218,12 @@ struct ItemReaderView: View {
           Button("Add note", systemImage: "square.and.pencil") { noteOpen = true }
           if it.status == .ready {
             if it.isDone {
-              Button("Not done", systemImage: "arrow.uturn.backward") { Task { await model.setDone(false) } }
+              Button("Not done", systemImage: "arrow.uturn.backward") {
+                app.attempt { try await model.setDone(false) }
+              }
             } else {
               Button(Format.doneLabel(it.kind), systemImage: "checkmark.circle") {
-                Task { await model.setDone(true) }
+                app.attempt { try await model.setDone(true) }
               }
             }
           }
@@ -238,7 +235,11 @@ struct ItemReaderView: View {
     }
     .confirmationDialog("Delete this item?", isPresented: $confirmDelete, titleVisibility: .visible) {
       Button("Delete", role: .destructive) {
-        Task { if await model.delete() { Haptics.success(); dismiss() } else { Haptics.error() } }
+        app.attempt {
+          try await model.delete()
+          Haptics.success()
+          dismiss()
+        }
       }
     }
     .sheet(isPresented: $noteOpen) {

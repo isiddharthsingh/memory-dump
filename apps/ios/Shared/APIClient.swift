@@ -248,6 +248,7 @@ final class APIClient {
       started()
       var parser = SSEParser()
       for try await line in bytes.lines {
+        self.lastAnswer = .now
         if let event = try parser.feed(line) { yield(event) }
       }
     }
@@ -451,6 +452,7 @@ final class APIClient {
     timeout: TimeInterval? = nil
   ) async throws -> (Data, HTTPURLResponse?) {
     let isRead = method == "GET"
+    let isChecked = Self.checksServer(method: method, path: path)
     let key = keep ? (isRead ? Self.savedKey(path, query) : saveAs) : nil
     let user = store.current()?.user.id
     if savedOnly {
@@ -468,7 +470,12 @@ final class APIClient {
         if let cached { req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match") }
         return req
       } perform: { req in
-        try await self.http.data(for: req)
+        let isLongChange = !isRead && req.timeoutInterval > Self.localFallbackTimeout
+        if isLongChange { self.changesWaiting += 1 }
+        defer { if isLongChange { self.changesWaiting -= 1 } }
+        let answer = try await isChecked ? self.answer(to: req) : self.http.data(for: req)
+        self.lastAnswer = .now  // a 401 too, before the request goes out again
+        return answer
       }
       isOffline = false
       if resp.statusCode == 304, let cached { return (cached.data, resp) }
@@ -476,11 +483,78 @@ final class APIClient {
         saves.write(data, key, user: user, etag: resp.value(forHTTPHeaderField: "ETag"))
       }
       return (data, resp)
+    } catch let error where method == "DELETE" && error.isAlreadyDeleted {
+      // An earlier try got through and only its answer was lost.
+      isOffline = false
+      return (Data(), nil)
     } catch let error where error.isUnreachable {
       if isRead { isOffline = true }
       if isRead, let key, let user, let saved = saves.read(key, user: user) { return (saved, nil) }
-      throw error
+      // A new list isn't checked, but one without an answer says as much about the server.
+      guard isChecked || (!isRead && path == "/lists"), Self.isNoAnswer(error) else { throw error }
+      changeUnanswered = true
+      throw isChecked ? APIError.noAnswer : error
     }
+  }
+
+  /// Not a new list or a wiki correction: sent again, there would be two.
+  static func checksServer(method: String, path: String) -> Bool {
+    method != "GET" && !(method == "POST" && path == "/lists")
+      && ["/items/", "/lists", "/lines/", "/search"].contains(where: path.hasPrefix)
+  }
+
+  private func answer(to change: URLRequest) async throws -> (Data, URLResponse) {
+    try await withThrowingTaskGroup(of: (Data, URLResponse)?.self) { group in
+      defer { group.cancelAll() }
+      group.addTask { try await self.http.data(for: change) }
+      group.addTask {
+        if await self.isServerGone() { throw APIError.noAnswer }
+        return nil
+      }
+      while let answer = try await group.next() {
+        if let answer { return answer }
+      }
+      throw APIError.noAnswer
+    }
+  }
+
+  private static func isNoAnswer(_ error: Error) -> Bool {
+    if let error = error as? URLError { return unanswered.contains(error.code) }
+    return error as? APIError == .noAnswer
+  }
+
+  private static let unanswered: Set<URLError.Code> = [
+    .timedOut, .cannotFindHost, .dnsLookupFailed, .cannotConnectToHost, .networkConnectionLost,
+  ]
+  /// Long enough for a phone that is just rejoining its network to find the server.
+  private static let checkTimeout: TimeInterval = 9
+  /// Its own connection, which pictures and slow answers can't hold up.
+  @ObservationIgnored private lazy var checks = URLSession(configuration: http.configuration)
+
+  @ObservationIgnored var lastAnswer: ContinuousClock.Instant?
+  @ObservationIgnored private var waiting = 0
+  @ObservationIgnored private var changesWaiting = 0
+  @ObservationIgnored private var changeUnanswered = false
+
+  /// Looks only once a read or an earlier change got no answer, and only when the server has been silent for
+  /// a minute: on a link still full of pictures nobody waits for any more, it was silent for 39 s.
+  /// A read still waiting can mean a slow link too: iOS ends one after 10 s of silence. Another change
+  /// can't: iOS gives it a minute.
+  private func isServerGone() async -> Bool {
+    guard let check = try? request("/healthz", token: nil, timeout: Self.checkTimeout) else { return false }
+    while (try? await Task.sleep(for: .seconds(1))) != nil {
+      guard isOffline || changeUnanswered, isSilent else { continue }
+      if (try? await checks.data(for: check)) != nil {
+        lastAnswer = .now
+        return false
+      }
+      if waiting == changesWaiting, isSilent, !Task.isCancelled { return true }
+    }
+    return false
+  }
+
+  private var isSilent: Bool {
+    lastAnswer.map { $0.duration(to: .now) > .seconds(60) } ?? true
   }
 
   static func everyPage<T: Identifiable>(
@@ -534,6 +608,8 @@ final class APIClient {
     perform: (URLRequest) async throws -> (R, URLResponse),
     detail: (R) async throws -> Data = { $0 as? Data ?? Data() }
   ) async throws -> (R, HTTPURLResponse) {
+    waiting += 1
+    defer { waiting -= 1 }
     guard !savedOnly else { throw APIError.notSaved }
     if let updateRequired { throw APIError.updateRequired(updateRequired) }
     guard var session = store.current() else { throw APIError.signedOut }
@@ -543,6 +619,8 @@ final class APIClient {
       (result, resp) = try await perform(make(session.accessToken))
     }
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+    lastAnswer = .now
+    changeUnanswered = false
     guard let http = resp as? HTTPURLResponse, (200..<300).contains(status) || status == 304 else {
       if status == 401 {
         store.expire()

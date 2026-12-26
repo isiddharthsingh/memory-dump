@@ -398,9 +398,9 @@ struct ItemWall: View {
           item: item,
           onOpen: { router.push(.item(item.id)) },
           onNote: { onNote(item) },
-          onDone: { done in Task { await model.setDone(item, done) } },
+          onDone: { done in app.attempt { try await model.setDone(item, done) } },
           onRetry: { Task { await model.retry(item) } },
-          onDelete: { Task { await model.delete(item) } },
+          onDelete: { app.attempt { try await model.delete(item) } },
           onRemind: { app.remind(ReminderTarget(item)) }
         )
         .onAppear {
