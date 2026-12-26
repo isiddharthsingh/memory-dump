@@ -215,6 +215,17 @@ struct TopicTile: View {
   }
 }
 
+protocol WikiSource {
+  var isOffline: Bool { get }
+  func wikiPage(_ slug: String) async throws -> TopicPageDetail
+  func wiki(limit: Int) async throws -> [TopicPageSummary]
+  func item(_ id: UUID) async throws -> ItemDetail
+  func addCorrection(_ slug: String, text: String) async throws -> TopicPageDetail
+  func removeCorrection(_ slug: String, id: UUID) async throws -> TopicPageDetail
+}
+
+extension APIClient: WikiSource {}
+
 @Observable
 final class WikiPageModel {
   let slug: String
@@ -226,7 +237,18 @@ final class WikiPageModel {
   private(set) var titles: [String: String] = [:]
   private(set) var rewriting = false
 
-  init(slug: String) { self.slug = slug }
+  private let api: any WikiSource & Sendable
+  private let phone: any WikiSource
+  private var answered: Set<String> = []
+  private var asking: Task<Void, Never>?
+
+  init(
+    slug: String, api: any WikiSource & Sendable = APIClient.shared, phone: any WikiSource = APIClient.saved
+  ) {
+    self.slug = slug
+    self.api = api
+    self.phone = phone
+  }
 
   private static let rewritePolls = 20
   private static let rewritePollInterval: Duration = .seconds(3)
@@ -234,17 +256,19 @@ final class WikiPageModel {
   var title: String { page.map { Format.topicTitle($0.title) } ?? "" }
 
   func load() async {
-    if page == nil, let saved = try? await APIClient.saved.wikiPage(slug) {
-      show(saved, list: try? await APIClient.saved.wiki(limit: APIClient.wikiLimit))
+    if page == nil, let saved = try? await phone.wikiPage(slug) {
+      show(saved, list: try? await phone.wiki(limit: APIClient.wikiLimit))
     }
     do {
-      async let pageResult = APIClient.shared.wikiPage(slug)
-      async let list = try? APIClient.shared.wiki(limit: APIClient.wikiLimit)
+      async let pageResult = api.wikiPage(slug)
+      async let list = try? api.wiki(limit: APIClient.wikiLimit)
+      // The request for the page still goes out ahead of the sources' pictures, which can take every connection.
+      await showSavedSources()
       let page = try await pageResult
       show(page, list: await list)
       error = nil
     } catch {
-      if page == nil { self.error = error }
+      if page == nil, !Task.isCancelled { self.error = error }
     }
     await loadSources()
   }
@@ -260,17 +284,17 @@ final class WikiPageModel {
   }
 
   func correct(_ text: String) async throws {
-    let sent = try await APIClient.shared.addCorrection(slug, text: text)
+    let sent = try await api.addCorrection(slug, text: text)
     show(sent)
     rewriting = true
     Task {
       defer { rewriting = false }
       for _ in 0..<Self.rewritePolls {
         try? await Task.sleep(for: Self.rewritePollInterval)
-        guard let now = try? await APIClient.shared.wikiPage(slug) else { continue }
+        guard let now = try? await api.wikiPage(slug) else { continue }
         if now.version != sent.version {
           show(now)
-          await loadSources()
+          Task { await loadSources() }
           return
         }
       }
@@ -278,7 +302,7 @@ final class WikiPageModel {
   }
 
   func remove(_ correction: Correction) async {
-    if let page = try? await APIClient.shared.removeCorrection(slug, id: correction.id) {
+    if let page = try? await api.removeCorrection(slug, id: correction.id) {
       show(page)
       Haptics.success()
     } else {
@@ -286,13 +310,38 @@ final class WikiPageModel {
     }
   }
 
-  private func loadSources() async {
-    let missing = order.filter { sources[$0] == nil }.compactMap { id in UUID(uuidString: id).map { (id, $0) } }
-    for (id, uuid) in missing {
-      if let item = try? await APIClient.saved.item(uuid) { sources[id] = item }
+  private func showSavedSources() async {
+    for id in order where sources[id] == nil {
+      if let uuid = UUID(uuidString: id), let item = try? await phone.item(uuid) { sources[id] = item }
     }
-    for (id, uuid) in missing {
-      if let item = try? await APIClient.shared.item(uuid) { sources[id] = item }
+  }
+
+  /// One at a time, also when a corrected page comes in while the sources are still loading.
+  private func loadSources() async {
+    await showSavedSources()
+    let before = asking
+    let task = Task {
+      await before?.value
+      await askForSources()
+    }
+    asking = task
+    await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+  }
+
+  /// Missing ones first, then the rest. One that fails is asked for again in its place.
+  private func askForSources() async {
+    let stale = order.filter { !answered.contains($0) }
+    for id in stale.filter({ sources[$0] == nil }) + stale where !answered.contains(id) {
+      guard !Task.isCancelled else { return }
+      guard let uuid = UUID(uuidString: id) else { continue }
+      do {
+        let item = try await api.item(uuid)
+        sources[id] = item
+        // Offline, that was the phone's own copy.
+        if !api.isOffline { answered.insert(id) }
+      } catch APIError.http(404, _, _) {
+        answered.insert(id)
+      } catch {}
     }
   }
 }
