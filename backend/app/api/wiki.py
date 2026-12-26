@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import RootModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,22 +25,26 @@ _ingest_rate_limit = rate_limit("ingest", "rate_limit_ingest_per_hour")
 
 MAX_CORRECTIONS = 20
 
+_Pages = RootModel[list[TopicPageSummary]]
+
 
 @router.get("", response_model=list[TopicPageSummary])
 async def list_pages(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
-) -> list[TopicPage]:
+) -> Response:
     stmt = (
         select(TopicPage)
         .where(TopicPage.user_id == current_user.id)
-        .order_by(TopicPage.updated_at.desc())
+        .order_by(TopicPage.updated_at.desc(), TopicPage.id)
         .limit(limit)
         .offset(offset)
     )
-    return list((await session.execute(stmt)).scalars().all())
+    rows = (await session.execute(stmt)).scalars().all()
+    return cached_json(request, _Pages.model_validate(rows))
 
 
 async def _owned_page(

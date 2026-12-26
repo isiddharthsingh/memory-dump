@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import RootModel
 from sqlalchemy import delete, func, literal_column, select, tuple_
 from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,16 +15,19 @@ from app.deps import get_current_user
 
 router = APIRouter(prefix="/chats", tags=["chats"])
 
+_Summaries = RootModel[list[ChatSummary]]
+
 
 @router.get("", response_model=list[ChatSummary])
 async def list_chats(
+    request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
     current_user: Annotated[User, Depends(get_current_user)],
     limit: int = Query(500, ge=1, le=1000),
     before: Annotated[
         uuid.UUID | None, Query(description="Id of the last chat of the previous page")
     ] = None,
-) -> list[ChatSummary]:
+) -> Response:
     questions = func.jsonb_path_query_array(
         Chat.turns, literal_column("'$[*].question'"), type_=JSONB
     )
@@ -40,10 +44,11 @@ async def list_chats(
     rows = (
         await session.execute(stmt.order_by(Chat.updated_at.desc(), Chat.id.desc()).limit(limit))
     ).all()
-    return [
+    chats = [
         ChatSummary(id=id_, questions=qs, created_at=created, updated_at=updated, version=version)
         for id_, qs, created, updated, version in rows
     ]
+    return cached_json(request, _Summaries(chats))
 
 
 @router.get("/{chat_id}", response_model=ChatOut)
