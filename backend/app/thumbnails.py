@@ -17,10 +17,11 @@ from app import sandbox
 log = logging.getLogger(__name__)
 
 MAX_PX = 1200
-# 8000 × 6000; Claude, which reads every image first, takes up to 8000 a side.
+# 8000 × 6000; Claude takes up to 8000 a side.
 MAX_PIXELS = 50_000_000
 MAX_JPEG_BYTES = 4 << 20
 TIMEOUT_S = 30
+END_S = 5
 MEMORY_CAP = 1 << 30
 _CHILD_ENV = ("PATH", "PYTHONPATH", "LANG", "LC_ALL")
 # Instagram's and Facebook's CDNs sign each picture link to stop working days
@@ -29,7 +30,11 @@ EXPIRING_HOSTS = ("cdninstagram.com", "fbcdn.net")
 
 
 def expires(url: str) -> bool:
-    host = urlsplit(url).hostname or ""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError:
+        # A page's own picture link can be anything ("https://[domain]/a.png").
+        return False
     return any(host == h or host.endswith("." + h) for h in EXPIRING_HOSTS)
 
 
@@ -71,12 +76,25 @@ async def _draw(data: bytes, mime: str, user: dict[str, Any]) -> bytes | None:
     finally:
         if child.returncode is None:
             child.kill()
-            await child.wait()
+            await _ended(child)
     if child.returncode != 0 or not jpeg or not jpeg.startswith(b"\xff\xd8"):
         reason = (errors or b"").decode(errors="replace").strip()[-500:]
         log.warning("%s", reason or f"no thumbnail for a {mime}: exit {child.returncode}")
         return None
     return jpeg
+
+
+# wait() ends only once the child's pipes have. One left full never does, nor one
+# that a process the child started still holds: sandbox.user() kills that one after.
+async def _ended(child: asyncio.subprocess.Process) -> None:
+    assert child.stdout and child.stderr
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(END_S):
+            await asyncio.gather(
+                sandbox.read_at_most(child.stdout, 0),
+                sandbox.read_at_most(child.stderr, 0),
+                child.wait(),
+            )
 
 
 async def _exchange(

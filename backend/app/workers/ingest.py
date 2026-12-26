@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import logging
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Coroutine
 from dataclasses import dataclass
 from typing import Any
 
@@ -241,28 +242,28 @@ async def ingest_item(ctx: dict[str, Any], item_id: str, generation: int | None 
         if picture is not None:
             content.extra["image_b64"] = base64.b64encode(picture).decode("ascii")
             content.extra["image_mime"] = "image/jpeg"
-        if content.pdf is not None:
-            result = await get_vision_provider().analyze_pdf(
-                content.pdf, filename=content.title or "document.pdf"
-            )
-            analysis = result.analysis
-            raw_text = _with_pdf_text(result.raw_text, content.raw_text)
-        else:
-            analysis = await analyze(content, url=claim.url, source=claim.source)
-            raw_text = _with_on_screen(content.raw_text, analysis.on_screen)
-            if analysis.keeps and not claim.share_text:
-                analysis.keeps = await without_dead_links(analysis.keeps)
-        title = analysis.title or content.title or claim.url
-        chunks = chunk_text(_text_for_embed(analysis, raw_text))
-        embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
-        thumbnail_url = content.thumbnail_url
-        if content.pdf is not None:
-            thumbnail_url = await save_thumbnail(claim.item_id, content.pdf, "application/pdf")
-        elif picture is not None:
-            thumbnail_url = await _store_thumbnail(claim.item_id, picture)
-        elif thumbnail_url and thumbnails.expires(thumbnail_url):
-            data = _decoded(content.extra.get("image_b64"))
-            thumbnail_url = await keep_picture(claim.item_id, thumbnail_url, data) or thumbnail_url
+        async with _beside(_drawn(claim, content)) as drawing:
+            if content.pdf is not None:
+                result = await get_vision_provider().analyze_pdf(
+                    content.pdf, filename=content.title or "document.pdf"
+                )
+                analysis = result.analysis
+                raw_text = _with_pdf_text(result.raw_text, content.raw_text)
+            else:
+                analysis = await analyze(content, url=claim.url, source=claim.source)
+                raw_text = _with_on_screen(content.raw_text, analysis.on_screen)
+                if analysis.keeps and not claim.share_text:
+                    analysis.keeps = await without_dead_links(analysis.keeps)
+            title = analysis.title or content.title or claim.url
+            chunks = chunk_text(_text_for_embed(analysis, raw_text))
+            embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
+            thumbnail_url = content.thumbnail_url
+            if content.pdf is not None:
+                thumbnail_url = await save_thumbnail(claim.item_id, drawing)
+            elif picture is not None:
+                thumbnail_url = await _store_thumbnail(claim.item_id, picture)
+            elif thumbnail_url and thumbnails.expires(thumbnail_url):
+                thumbnail_url = await keep_picture(claim.item_id, drawing) or thumbnail_url
     except Exception as exc:
         return await _failed(ctx, claim, exc)
 
@@ -301,16 +302,17 @@ async def ingest_file(
         data = await storage.get_storage().read(claim.upload_key)
 
         provider = get_vision_provider()
-        if mime == "application/pdf":
-            result = await provider.analyze_pdf(data, filename=original_name)
-        else:
-            result = await provider.analyze_image(data, mime_type=mime)
-        analysis = result.analysis
-        raw_text = result.raw_text or ""
-        title = analysis.title or original_name
-        chunks = chunk_text(_text_for_embed(analysis, raw_text))
-        embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
-        thumbnail_url = await save_thumbnail(claim.item_id, data, mime)
+        async with _beside(thumbnails.draw(data, mime)) as drawing:
+            if mime == "application/pdf":
+                result = await provider.analyze_pdf(data, filename=original_name)
+            else:
+                result = await provider.analyze_image(data, mime_type=mime)
+            analysis = result.analysis
+            raw_text = result.raw_text or ""
+            title = analysis.title or original_name
+            chunks = chunk_text(_text_for_embed(analysis, raw_text))
+            embeddings = await embed_chunks(chunks, _embed_context(title, analysis.summary))
+            thumbnail_url = await save_thumbnail(claim.item_id, drawing)
     except Exception as exc:
         outcome = await _failed(ctx, claim, exc)
         if outcome == "failed":
@@ -333,8 +335,31 @@ async def ingest_file(
     return "ready"
 
 
-async def save_thumbnail(item_id: uuid.UUID, data: bytes, mime: str) -> str | None:
-    jpeg = await thumbnails.draw(data, mime)
+# The picture is only fetched and drawn beside the reading, and stored after it:
+# a reading that fails then leaves no file, nor replaces an earlier picture.
+@contextlib.asynccontextmanager
+async def _beside(
+    drawing: Coroutine[Any, Any, bytes | None],
+) -> AsyncIterator[asyncio.Task[bytes | None]]:
+    task = asyncio.create_task(drawing)
+    try:
+        yield task
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def _drawn(claim: _Claim, content: ExtractedContent) -> bytes | None:
+    if content.pdf is not None:
+        return await thumbnails.draw(content.pdf, "application/pdf")
+    if content.thumbnail_url and thumbnails.expires(content.thumbnail_url):
+        data = _decoded(content.extra.get("image_b64"))
+        return await draw_link(claim.item_id, content.thumbnail_url, data)
+    return None
+
+
+async def save_thumbnail(item_id: uuid.UUID, drawing: Awaitable[bytes | None]) -> str | None:
+    jpeg = await drawing
     return None if jpeg is None else await _store_thumbnail(item_id, jpeg)
 
 
@@ -365,20 +390,24 @@ def _decoded(picture: str | None) -> bytes | None:
         return None
 
 
-async def keep_picture(item_id: uuid.UUID, url: str, data: bytes | None = None) -> str | None:
+async def draw_link(item_id: uuid.UUID, url: str, data: bytes | None = None) -> bytes | None:
+    if data is None:
+        async with webpage.public_client(
+            headers={"User-Agent": webpage.USER_AGENT},
+            timeout=webpage.TIMEOUT,
+            follow_redirects=True,
+        ) as client:
+            resp = await client.get(url)
+        if resp.status_code != 200:
+            log.info("no copy of item %s's picture: it answered %d", item_id, resp.status_code)
+            return None
+        data = resp.content
+    return await thumbnails.draw(data, "image/jpeg")
+
+
+async def keep_picture(item_id: uuid.UUID, drawing: Awaitable[bytes | None]) -> str | None:
     try:
-        if data is None:
-            async with webpage.public_client(
-                headers={"User-Agent": webpage.USER_AGENT},
-                timeout=webpage.TIMEOUT,
-                follow_redirects=True,
-            ) as client:
-                resp = await client.get(url)
-            if resp.status_code != 200:
-                log.info("no copy of item %s's picture: it answered %d", item_id, resp.status_code)
-                return None
-            data = resp.content
-        return await save_thumbnail(item_id, data, "image/jpeg")
+        return await save_thumbnail(item_id, drawing)
     except Exception:
         log.warning("couldn't keep a copy of item %s's picture", item_id, exc_info=True)
         return None

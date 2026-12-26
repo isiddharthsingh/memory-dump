@@ -605,6 +605,23 @@ async def test_a_thumbnail_child_is_sandboxed_and_only_a_bounded_jpeg_is_kept(
     assert await thumbnails.draw(b"png", "image/png") is None
 
 
+@pytest.mark.parametrize("writes", ["exec cat /dev/zero", "sleep 60"])
+async def test_a_stopped_drawing_ends_with_its_output_unread_or_held_open(
+    child_script: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, writes: str
+) -> None:
+    child_script(f"cat > /dev/null\n{writes}")
+    monkeypatch.setattr(thumbnails, "END_S", 1)
+    drawing = asyncio.create_task(thumbnails.draw(b"png", "image/png"))
+    await asyncio.sleep(0.5)
+    drawing.cancel()
+    done, _ = await asyncio.wait({drawing}, timeout=5)
+    assert done and drawing.cancelled()
+
+    monkeypatch.setattr(thumbnails, "TIMEOUT_S", 0.5)
+    async with asyncio.timeout(5):
+        assert await thumbnails.draw(b"png", "image/png") is None
+
+
 async def test_a_bucket_allows_its_allowance_then_says_how_long_to_wait() -> None:
     key = f"rl:test:{uuid.uuid4()}"
     assert [await take(key, 3) for _ in range(3)] == [0, 0, 0]
