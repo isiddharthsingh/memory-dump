@@ -28,15 +28,33 @@ enum ShareQueue {
   private(set) static var notBefore: Date?
   static var isHeldBack: Bool { (notBefore ?? .distantPast) > .now }
 
-  static func enqueueLink(_ url: URL, note: String?, title: String?, picture: Data? = nil) throws
-    -> QueuedShare
-  {
+  static func enqueueLink(_ url: URL, note: String?, title: String?) throws -> QueuedShare {
     let entry = QueuedShare(
       id: UUID(), queuedAt: .now, note: note, kind: .link(url), title: title,
       owner: SessionStore.shared.current()?.user.id)
-    if let picture { try picture.write(to: bytesURL(entry.id), options: .atomic) }
     try writeOrDropBytes(entry)
     return entry
+  }
+
+  /// Queued before its picture is fetched, so closing the share sheet meanwhile doesn't lose the link.
+  static func enqueueLink(
+    _ url: URL, note: String?, title: String?, fetchingPicture fetch: () async -> Data?
+  ) async throws -> QueuedShare {
+    try Task.checkCancellation()
+    let entry = try enqueueLink(url, note: note, title: title)
+    let picture = await fetch()
+    guard !Task.isCancelled else {
+      remove(entry)
+      throw CancellationError()
+    }
+    if let picture { attach(picture, to: entry) }
+    return entry
+  }
+
+  private static func attach(_ picture: Data, to entry: QueuedShare) {
+    guard let lock = takeLock(entry) else { return }
+    defer { if lock >= 0 { close(lock) } }
+    try? picture.write(to: bytesURL(entry.id), options: .atomic)
   }
 
   static func picture(of entry: QueuedShare) -> Data? {
@@ -99,16 +117,8 @@ enum ShareQueue {
   }
 
   static func send(_ entry: QueuedShare, using api: APIClient = .shared) async -> Outcome {
-    let lock = open(lockURL(entry.id).path(percentEncoded: false), O_CREAT | O_RDWR, 0o600)
-    if lock >= 0, flock(lock, LOCK_EX | LOCK_NB) != 0 {
-      close(lock)
-      return .waiting(InProgress())
-    }
+    guard let lock = takeLock(entry) else { return .waiting(InProgress()) }
     defer { if lock >= 0 { close(lock) } }
-    guard FileManager.default.fileExists(atPath: jsonURL(entry.id).path(percentEncoded: false)) else {
-      try? FileManager.default.removeItem(at: lockURL(entry.id))
-      return .waiting(InProgress())
-    }
     do {
       switch entry.kind {
       case .link(let url):
@@ -165,6 +175,21 @@ enum ShareQueue {
     case .http(let status, _, _)?: return status == 408 || status == 429 || error.isUnreachable
     default: return error.isUnreachable || error is CancellationError
     }
+  }
+
+  /// Nil when another sender has the entry or has already sent it.
+  private static func takeLock(_ entry: QueuedShare) -> Int32? {
+    let lock = open(lockURL(entry.id).path(percentEncoded: false), O_CREAT | O_RDWR, 0o600)
+    if lock >= 0, flock(lock, LOCK_EX | LOCK_NB) != 0 {
+      close(lock)
+      return nil
+    }
+    guard FileManager.default.fileExists(atPath: jsonURL(entry.id).path(percentEncoded: false)) else {
+      if lock >= 0 { close(lock) }
+      try? FileManager.default.removeItem(at: lockURL(entry.id))
+      return nil
+    }
+    return lock
   }
 
   private static func writeOrDropBytes(_ entry: QueuedShare) throws {
