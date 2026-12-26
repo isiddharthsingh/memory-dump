@@ -220,13 +220,46 @@ struct SaveLinkSheet: View {
   }
 }
 
+/// The phone's copy of a note shows at once. The server's replaces it only while nothing has been typed.
+@Observable
+final class NoteDraft {
+  var text = ""
+  private(set) var shown: String?
+  private(set) var canSave = false
+  private var failure: String?
+  private var changedElsewhere = false
+
+  var problem: String? {
+    guard let shown else { return failure }
+    guard changedElsewhere, !shown.isEmpty, text != shown else { return nil }
+    return "This note was changed somewhere else, and saving replaces it with yours. It now says: \(shown)"
+  }
+
+  func load(_ read: (APIClient) async throws -> String?) async {
+    failure = nil
+    if let saved = try? await read(.saved) ?? "" { show(saved) }
+    do {
+      show(try await read(.shared) ?? "")
+    } catch {
+      failure = "Couldn’t load your note. \(error.localizedDescription)"
+    }
+    canSave = shown != nil
+  }
+
+  private func show(_ note: String) {
+    guard note != shown else { return }
+    changedElsewhere = text != shown ?? ""
+    if !changedElsewhere { text = note }
+    shown = note
+  }
+}
+
 struct NoteEditor: View {
   let itemId: UUID
   let title: String
   let onSaved: () async -> Void
   @Environment(\.dismiss) private var dismiss
-  @State private var text = ""
-  @State private var loaded = false
+  @State private var draft = NoteDraft()
   @State private var saving = false
   @State private var error: String?
   @FocusState private var focused: Bool
@@ -235,20 +268,29 @@ struct NoteEditor: View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 10) {
         Text(title).font(.subheadline).foregroundStyle(Palette.ink2).lineLimit(2)
-        TextEditor(text: $text)
+        TextEditor(text: $draft.text)
           .focused($focused)
+          .disabled(draft.shown == nil)
           .scrollContentBackground(.hidden)
           .padding(10)
           .background(Palette.fill, in: .rect(cornerRadius: 12))
           .overlay(alignment: .topLeading) {
-            if text.isEmpty {
-              Text("Key idea, follow-up, who mentioned it…")
+            if draft.text.isEmpty {
+              Text(placeholder)
                 .foregroundStyle(Palette.ink3)
                 .padding(.horizontal, 15)
                 .padding(.vertical, 18)
                 .allowsHitTesting(false)
             }
           }
+        if let problem = draft.problem {
+          ScrollView {
+            Text(problem).font(.footnote).foregroundStyle(Palette.failed).textSelection(.enabled)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
+          .frame(maxHeight: 96)
+          .fixedSize(horizontal: false, vertical: true)
+        }
         if let error { Text(error).font(.footnote).foregroundStyle(Palette.failed) }
       }
       .padding(20)
@@ -257,23 +299,26 @@ struct NoteEditor: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("Save note") { Task { await save() } }.disabled(!loaded || saving)
+          Button("Save note") { Task { await save() } }.disabled(!draft.canSave || saving)
         }
       }
     }
     .presentationDetents([.medium, .large])
-    .task {
-      text = (try? await APIClient.shared.item(itemId))?.shareText ?? ""
-      loaded = true
-      focused = true
-    }
+    .onChange(of: draft.shown == nil) { focused = true }
+    .task { await draft.load { try await $0.item(itemId).shareText } }
+  }
+
+  private var placeholder: String {
+    if draft.shown != nil { return "Key idea, follow-up, who mentioned it…" }
+    return draft.problem == nil ? "Loading your note…" : ""
   }
 
   private func save() async {
     saving = true
+    error = nil
     defer { saving = false }
     do {
-      let note = text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+      let note = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
       _ = try await APIClient.shared.updateNote(itemId, note: note)
       Haptics.success()
       await onSaved()
