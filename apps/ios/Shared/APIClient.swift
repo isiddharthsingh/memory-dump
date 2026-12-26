@@ -180,8 +180,11 @@ final class APIClient {
     saves.setDeletedSaves(saves.deletedSaves(user: user).union([id]), user: user)
   }
 
+  /// Throws when the server can't be reached: the phone's copy may list deleted saves.
   func related(_ id: UUID) async throws -> RelatedResponse {
-    try await send("/items/\(id.lower)/related")
+    let (data, response) = try await data("/items/\(id.lower)/related")
+    guard savedOnly || response != nil else { throw URLError(.cannotConnectToHost) }
+    return try decoder.decode(RelatedResponse.self, from: data)
   }
 
   func tags() async throws -> [TagCount] {
