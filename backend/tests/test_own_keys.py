@@ -22,7 +22,9 @@ from app.db.models import Item, LlmUsage, ProviderKey, TopicPage, User
 from app.errors import SpendLimitReached, is_transient, user_message
 from app.main import app
 from app.workers import correct, ingest
+from app.workers import synthesize as synthesize_worker
 from app.workers.ingest import _reason
+from app.workers.synthesize import synthesize_topics
 from tests.conftest import signup
 
 KEY = "sk-test-0123456789abcdWXYZ"
@@ -952,6 +954,76 @@ async def test_own_key_jobs_leave_a_slot_for_the_users_own_requests(
     finally:
         structlog.contextvars.clear_contextvars()
     assert limits == [clients.OWN_CONCURRENCY, clients.OWN_CONCURRENCY - 1]
+
+
+@pytest.mark.parametrize(
+    ("provider", "limit", "at_once"),
+    [
+        (None, 16, 2),
+        (None, 7, 2),
+        (None, 6, 1),
+        (None, 0, 2),
+        ("openai", 16, 1),
+        ("voyage", 16, 1),
+    ],
+)
+def test_pages_are_drafted_one_at_a_time_on_an_own_key_or_with_few_calls(
+    client: TestClient,
+    db: Any,
+    account: tuple[dict[str, str], uuid.UUID],
+    accepted: list[tuple[str, str, str | None]],
+    monkeypatch: pytest.MonkeyPatch,
+    provider: str | None,
+    limit: int,
+    at_once: int,
+) -> None:
+    monkeypatch.setattr(get_settings(), "anthropic_max_concurrency", limit)
+    monkeypatch.setattr(synthesize_worker, "HEAD_START_S", 0)
+    headers, user_id = account
+    if provider:
+        client.put(f"/v1/ai/keys/{provider}", json={"key": KEY}, headers=headers)
+    item_id = uuid.uuid4()
+    with db.begin() as conn:
+        conn.execute(
+            insert(Item.__table__).values(
+                id=item_id,
+                user_id=user_id,
+                url="https://example.com/a",
+                source="webpage",
+                status="ready",
+            )
+        )
+        for slug in ("ramen", "soba"):
+            conn.execute(
+                insert(TopicPage.__table__).values(
+                    user_id=user_id, slug=slug, title=slug, body_md="Body."
+                )
+            )
+    running = most = 0
+    two = asyncio.Event()
+
+    async def propose_slugs(**_: Any) -> Any:
+        return synthesize_ai.ProposedSlugs(["ramen", "soba"])
+
+    async def patch_page(**kwargs: Any) -> Any:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        if running == 2:
+            two.set()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(two.wait(), 5 if at_once == 2 else 0.2)
+        running -= 1
+        return synthesize_ai.PatchedPage(kwargs["slug"], kwargs["slug"], "Patched.", [])
+
+    async def embed_page_chunks(body: str, title: str) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(synthesize_worker, "propose_slugs", propose_slugs)
+    monkeypatch.setattr(synthesize_worker, "patch_page", patch_page)
+    monkeypatch.setattr(synthesize_worker, "embed_page_chunks", embed_page_chunks)
+    assert client.portal.call(synthesize_topics, {}, str(item_id)) == "ok:ramen,soba"
+    assert most == at_once
 
 
 def test_a_failed_save_records_the_sentence_for_the_user_never_the_providers_words() -> None:

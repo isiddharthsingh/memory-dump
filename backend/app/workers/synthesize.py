@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import uuid
@@ -23,16 +24,21 @@ from app.ai.synthesize import (
     unlink_missing,
 )
 from app.briefs import forget_in_briefs
+from app.config import get_settings
 from app.db.models import Chat, Item, TopicPage, TopicPageChunk
 from app.db.session import get_sessionmaker
 from app.errors import AccountRefusal, is_transient
-from app.workers.jobs import job, last_try, later
+from app.workers.jobs import job, last_try, later, only_job
 
 log = logging.getLogger(__name__)
 
 _ANSWER_MARKER_RE = re.compile(r"\s*\[(item|wiki):([^\]]+)\]")
 
 MAX_ROUNDS = 3
+# By then Claude has begun the first page, and the second can read what it cached of the prompt.
+HEAD_START_S = 4
+# Jobs get three quarters of the limit: with fewer, four jobs and a page ahead would not all fit.
+AHEAD_MIN_CALLS = 7
 
 
 class WikiBusy(Exception):
@@ -121,6 +127,7 @@ class _Snapshot(_Source):
 
 
 _Basis = tuple[tuple[uuid.UUID, int] | None, uuid.UUID | None]
+_ToDraft = tuple[str, TopicPage | None, _Source | None, _Basis]
 
 
 @dataclass(frozen=True)
@@ -134,14 +141,14 @@ class _Draft:
 async def synthesize_topics(ctx: dict[str, Any], item_id: str) -> str:
     item_uuid = uuid.UUID(item_id)
     try:
-        return await _synthesize(item_uuid)
+        return await _synthesize(item_uuid, first_try=ctx.get("job_try", 1) == 1)
     except Exception as exc:
         retry_or_give_up(ctx, exc, f"synthesize {item_id}")
         await _set_wiki_status(item_uuid, "failed")
         return "failed"
 
 
-async def _synthesize(item_id: uuid.UUID) -> str:
+async def _synthesize(item_id: uuid.UUID, *, first_try: bool) -> str:
     snap = await _snapshot(item_id)
     if snap is None:
         log.info("synthesize: item %s not ready", item_id)
@@ -166,12 +173,14 @@ async def _synthesize(item_id: uuid.UUID) -> str:
         async with get_sessionmaker()() as session:
             alive = await page_slugs(session, snap.user_id)
         related = _linkable_slugs(snap, alive, proposed.slugs, pages, holders)
+        todo: list[_ToDraft] = []
         for slug in proposed.slugs:
             page, holder = pages.get(slug), holders.get(slug)
             basis = ((page.id, page.version) if page else None, holder.item_id if holder else None)
             if slug in drafts and drafts[slug].basis == basis:
                 continue
-            drafts[slug] = await _draft(snap, slug, page, holder, basis, related)
+            todo.append((slug, page, holder, basis))
+        drafts |= await _draft_pages(snap, todo, related, first_try)
         outcome = await _write_drafts(snap, proposed.slugs, drafts)
         if outcome is not None:
             return outcome
@@ -194,6 +203,48 @@ def _linkable_slugs(
             ]
         )
     )
+
+
+async def _draft_pages(
+    snap: _Snapshot, todo: list[_ToDraft], related: list[str], first_try: bool
+) -> dict[str, _Draft]:
+    slugs = {slug for slug, *_ in todo}
+    drafts: dict[str, _Draft] = {}
+
+    async def draft(each: _ToDraft) -> None:
+        drafts[each[0]] = await _draft(snap, *each, related)
+
+    async def ahead() -> None:
+        await asyncio.sleep(HEAD_START_S)
+        if not todo or not first_try:
+            return
+        if 0 < get_settings().anthropic_max_concurrency < AHEAD_MIN_CALLS:
+            return
+        if await routing.on_any_own_key():
+            return
+        while todo and only_job():
+            each = todo.pop(0)
+            try:
+                await draft(each)
+            except Exception as exc:
+                # The page is asked for again in its turn, and that answer counts.
+                log.warning("synthesize: page %s failed ahead of its turn: %r", each[0], exc)
+                todo.insert(0, each)
+                return
+
+    second = asyncio.create_task(ahead())
+    try:
+        while drafts.keys() != slugs:
+            if todo:
+                await draft(todo.pop(0))
+            else:
+                await second
+    finally:
+        second.cancel()
+        (ended,) = await asyncio.gather(second, return_exceptions=True)
+        if isinstance(ended, Exception):
+            log.warning("synthesize: no page was drafted ahead: %r", ended)
+    return drafts
 
 
 async def _draft(
