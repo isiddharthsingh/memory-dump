@@ -149,6 +149,7 @@ final class AppModel {
   }
 
   private static func forgetSavedCopies(droppingUnsentShares: Bool) {
+    OfflineSync.stop()
     SavedResponses.shared.clear()
     ImageCache.clear()
     APIClient.forgetExports()

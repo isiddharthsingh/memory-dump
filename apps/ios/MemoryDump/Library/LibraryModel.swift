@@ -42,7 +42,7 @@ final class LibraryModel {
   }
 
   static let pageSize = 25
-  private static let maxPage = 200
+  static let maxPage = 200
   private static let poolSize = 200
   private static let maxTopics = 30
   private static let sourceOrder = ["web", "youtube", "twitter", "instagram", "reddit", "pdf", "image"]
@@ -234,7 +234,7 @@ final class LibraryModel {
     isLoadingMore = true
     defer { isLoadingMore = false }
     do {
-      let page = try await fetch(limit: Self.pageSize, before: last.id)
+      let page = try await fetch(limit: Self.pageSize, after: last)
       items = Self.dedupe(items + page)
       hasMore = page.count == Self.pageSize
     } catch where error.isUnknownCursor {
@@ -257,11 +257,12 @@ final class LibraryModel {
     return (try await fetch(limit: limit, from: api), nil)
   }
 
-  private func fetch(limit: Int, before: UUID? = nil, from api: APIClient = .shared) async throws
+  private func fetch(limit: Int, after last: ItemSummary? = nil, from api: APIClient = .shared) async throws
     -> [ItemSummary]
   {
-    switch filter {
-    case .all: try await api.listItems(limit: limit, before: before)
+    let before = last?.id
+    return switch filter {
+    case .all: try await api.libraryRows(limit: limit, after: last)
     case .source(let s): try await api.listItems(limit: limit, before: before, source: s)
     case .tag(let t): try await api.listItems(limit: limit, before: before, tag: t)
     case .kind(let k): try await api.listItems(limit: limit, before: before, kind: k)

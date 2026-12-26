@@ -5,51 +5,112 @@ enum OfflineSync {
     var items: [UUID: ItemStatus] = [:]
     var wiki: [String: Int] = [:]
     var chats: [UUID: Date] = [:]
+    /// From the versions that kept the library as pages. Empty once `library` is set, so that going back to one of
+    /// them makes it download its pages again.
     var itemsUntil: String?
+    var library: Library?
+  }
+
+  struct Library: Codable, Equatable {
+    var until: String
+    var shape: String
+    var downloadedAt: Date
+
+    /// A sync rewrites only the rows the server says changed. So the whole list is downloaded again when this version
+    /// keeps other fields in a row, and once a week for whatever the server changed without saying so.
+    var isCurrent: Bool { shape == ItemSummary.shape && abs(downloadedAt.timeIntervalSinceNow) < 7 * 24 * 60 * 60 }
   }
 
   private static let manifestKey = "offline-sync"
-  private static var isRunning = false
+  private static var running: (user: UUID, task: Task<Bool, Never>)?
 
   /// True when it reached the server and walked everything; false when it was
   /// offline, failed partway or another run was already going.
   @discardableResult
   static func run(using api: APIClient = .shared) async -> Bool {
-    guard !isRunning, let user = SessionStore.shared.current()?.user.id else { return false }
-    isRunning = true
-    defer { isRunning = false }
-    let saves = SavedResponses.shared
+    guard running == nil, let user = api.store.current()?.user.id else { return false }
+    let task = Task { await sync(api, user: user) }
+    running = (user, task)
+    defer { if running?.task == task { running = nil } }
+    return await task.value
+  }
+
+  /// For signing out: the rest of a sync would mix with what the next one saves.
+  static func stop() {
+    running?.task.cancel()
+    running = nil
+  }
+
+  private static func sync(_ api: APIClient, user: UUID) async -> Bool {
+    let saves = api.saves
     var manifest =
       saves.read(manifestKey, user: user).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
       ?? Manifest()
     var synced = false
     do {
-      let changes = try await live(api) { try await api.itemChanges(since: manifest.itemsUntil) }
+      let deletedBefore = saves.deletedSaves(user: user)
+      let changes = try await live(api) {
+        try await api.itemChanges(since: manifest.library?.until ?? manifest.itemsUntil)
+      }
+      let deleted = Set(changes.deleted)
+      saves.setDeletedSaves(saves.deletedSaves(user: user).union(deleted), user: user)
       var missed = false
-      func save(_ id: UUID) async throws {
-        manifest.items[id] = try await fetch(api) { try await api.item(id).status }
-        if manifest.items[id] == nil { missed = true }
-      }
-      func forget(_ id: UUID) {
-        saves.remove("/items/\(id.lower)", user: user)
-        saves.remove("/items/\(id.lower)/related", user: user)
-        manifest.items[id] = nil
-      }
-      if changes.full {
-        let items = try await walkLibrary(api)
-        let ids = Set(items.map(\.id))
-        for id in manifest.items.keys where !ids.contains(id) {
-          forget(id)
+      var downloadedAt = manifest.library?.downloadedAt ?? .now
+      var library = await saves.library(user: user)
+      let known = !changes.full && manifest.library?.isCurrent == true ? library : nil
+      if known == nil || !changes.changed.isEmpty || !deleted.isEmpty {
+        func keep(_ rows: [ItemSummary]) async throws {
+          guard rows != library else { return }
+          guard let data = await SavedResponses.encoded(rows), !Task.isCancelled,
+            api.store.current()?.user.id == user, saves.write(data, SavedResponses.libraryKey, user: user)
+          else { throw CocoaError(.fileWriteUnknown) }
+          library = rows
+        }
+        let listed: [ItemSummary]
+        if let known {
+          listed = known.filter { !deleted.contains($0.id) }
+        } else {
+          let hadLibrary = library != nil
+          listed = try await walkLibrary(api)
+          downloadedAt = .now
+          try await keep(listed)
+          if !hadLibrary || manifest.library == nil {
+            for id in Set(listed.map(\.id)).union(manifest.items.keys).union(deleted) {
+              let query = ["before": id.lower, "limit": String(LibraryModel.pageSize)]
+              saves.remove(APIClient.savedKey("/items", query), user: user)
+              await Task.yield()
+            }
+          }
+        }
+        let named = Set(changes.changed).subtracting(deleted)
+        // A list downloaded again can have saves the changes never named.
+        let unnamed = known == nil ? listed.filter { manifest.items[$0.id] != $0.status }.map(\.id) : []
+        var fresh: [ItemSummary] = []
+        for id in unnamed + named.subtracting(unnamed) {
+          let row = try await fetch(api) { try await api.itemRow(id) }
+          manifest.items[id] = row?.status
+          if let row { fresh.append(row) } else { missed = true }
+        }
+        let rows = listed.replacing(with: fresh)
+        try await keep(rows)
+        // After the library's file, so that a sync cut short before it leaves both as they were.
+        let count = try await live(api) { try await api.libraryPage(limit: LibraryModel.pageSize).count }
+        // The list still has the row of a save whose own answer failed. A count that differs means the changes left
+        // a save out, as they do after the server's database is restored from a backup.
+        if known != nil, missed || rows.count != count ?? rows.count {
+          if let all = try? await walkLibrary(api) {
+            downloadedAt = .now
+            try await keep(all)
+          } else {
+            missed = true
+          }
+        }
+        for id in deleted.union(manifest.items.keys).subtracting((library ?? []).map(\.id)) where !Task.isCancelled {
+          saves.remove("/items/\(id.lower)", user: user)
+          saves.remove("/items/\(id.lower)/related", user: user)
+          manifest.items[id] = nil
           await AppModel.forgetDeleted(id)
         }
-        for item in items where manifest.items[item.id] != item.status { try await save(item.id) }
-      } else {
-        for id in changes.deleted {
-          forget(id)
-          await AppModel.forgetDeleted(id)
-        }
-        for id in changes.changed where !changes.deleted.contains(id) { try await save(id) }
-        if !changes.changed.isEmpty || !changes.deleted.isEmpty { _ = try await walkLibrary(api) }
       }
 
       let pages = try await live(api) { try await api.wiki(limit: APIClient.wikiLimit) }
@@ -80,11 +141,15 @@ enum OfflineSync {
         }
         manifest.chats[chat.id] = try await fetch(api) { try await api.chat(chat.id).updatedAt }
       }
-      if !missed { manifest.itemsUntil = changes.until }
+      if !missed {
+        manifest.library = Library(until: changes.until, shape: ItemSummary.shape, downloadedAt: downloadedAt)
+        manifest.itemsUntil = nil
+      }
+      saves.setDeletedSaves(saves.deletedSaves(user: user).subtracting(deletedBefore.union(deleted)), user: user)
       synced = true
     } catch {
     }
-    guard SessionStore.shared.current()?.user.id == user,
+    guard !Task.isCancelled, api.store.current()?.user.id == user,
       let data = try? JSONEncoder().encode(manifest)
     else { return false }
     saves.write(data, manifestKey, user: user)
@@ -92,14 +157,15 @@ enum OfflineSync {
   }
 
   private static func walkLibrary(_ api: APIClient) async throws -> [ItemSummary] {
-    try await APIClient.everyPage(limit: LibraryModel.pageSize) { before in
-      try await live(api) { try await api.listItems(limit: LibraryModel.pageSize, before: before) }
+    try await APIClient.everyPage(limit: LibraryModel.maxPage) { before in
+      try await live(api) { try await api.listItems(limit: LibraryModel.maxPage, before: before, saves: false) }
     }
   }
 
   private static func live<T>(_ api: APIClient, _ work: () async throws -> T) async throws -> T {
     let value = try await work()
     if api.isOffline { throw URLError(.cannotConnectToHost) }
+    guard !Task.isCancelled, api.store.current()?.user.id == running?.user else { throw APIError.signedOut }
     return value
   }
 

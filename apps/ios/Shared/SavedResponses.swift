@@ -20,7 +20,8 @@ struct SavedResponses {
     return (data, String(lines[0]))
   }
 
-  func write(_ data: Data, _ key: String, user: UUID, etag: String? = nil) {
+  @discardableResult
+  func write(_ data: Data, _ key: String, user: UUID, etag: String? = nil) -> Bool {
     let dir = directory(user)
     if !FileManager.default.fileExists(atPath: dir.path(percentEncoded: false)) {
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -29,12 +30,13 @@ struct SavedResponses {
       values.isExcludedFromBackup = true
       try? root.setResourceValues(values)
     }
-    try? data.write(to: file(key, user), options: .atomic)
+    let written = (try? data.write(to: file(key, user), options: .atomic)) != nil
     if let etag {
       try? Data("\(etag)\n\(Self.digest(data))".utf8).write(to: file(key, user, extension: "etag"), options: .atomic)
     } else {
       try? FileManager.default.removeItem(at: file(key, user, extension: "etag"))
     }
+    return written
   }
 
   func remove(_ key: String, user: UUID) {

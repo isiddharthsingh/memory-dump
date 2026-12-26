@@ -1,6 +1,6 @@
 import Foundation
 
-struct ItemStatus: RawRepresentable, Codable, Hashable, Sendable {
+nonisolated struct ItemStatus: RawRepresentable, Codable, Hashable, Sendable {
   let rawValue: String
 
   static let pending = Self(rawValue: "pending")
@@ -18,7 +18,7 @@ struct RecordKind: RawRepresentable, Codable, Hashable, Sendable {
   static let topicPage = Self(rawValue: "topic_page")
 }
 
-struct ItemSummary: Codable, Identifiable, Hashable {
+nonisolated struct ItemSummary: Codable, Identifiable, Hashable {
   let id: UUID
   let url: String
   let source: String

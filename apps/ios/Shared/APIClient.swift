@@ -21,14 +21,20 @@ final class APIClient {
   private(set) var updateRequired: String?
   var onUpdateRequired: ((String) -> Void)?
 
+  let saves: SavedResponses
+  let store: SessionStore
   private let savedOnly: Bool
-  private let saves = SavedResponses.shared
-  private let store = SessionStore.shared
-  private let http = APIClient.session
+  private let http: URLSession
   private let decoder = JSONDecoder.api
 
-  private init(savedOnly: Bool = false) {
+  init(
+    savedOnly: Bool = false, saves: SavedResponses = .shared, store: SessionStore = .shared,
+    http: URLSession = APIClient.session
+  ) {
     self.savedOnly = savedOnly
+    self.saves = saves
+    self.store = store
+    self.http = http
   }
 
   func listItems(
@@ -106,7 +112,8 @@ final class APIClient {
     guard let user else { return (items, nil) }
     guard let response else {
       let saved = saves.read(Self.itemCountKey, user: user)
-      return (items, saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
+      return (
+        await saves.withoutDeleted(items, user: user), saved.flatMap { Int(String(decoding: $0, as: UTF8.self)) })
     }
     let count = response.value(forHTTPHeaderField: "X-Item-Count").flatMap { Int($0) }
     if let count, isStillSignedIn(user) {
@@ -116,6 +123,18 @@ final class APIClient {
   }
 
   private static let itemCountKey = "item-count"
+
+  func libraryRows(limit: Int, after last: ItemSummary?) async throws -> [ItemSummary] {
+    guard let last, let user = store.current()?.user.id, saves.hasLibrary(user: user) else {
+      return try await listItems(limit: limit, before: last?.id)
+    }
+    do {
+      return try await listItems(limit: limit, before: last.id, saves: false)
+    } catch let error where error.isUnreachable {
+      guard let rows = await saves.libraryPage(after: last, limit: limit, user: user) else { throw error }
+      return rows
+    }
+  }
 
   func places() async throws -> [SavedPlace] {
     try await send("/items/places")
@@ -134,6 +153,11 @@ final class APIClient {
     try await send("/items/\(id.lower)")
   }
 
+  /// Saves the whole answer but reads only its row, so details this build can't decode don't fail it.
+  func itemRow(_ id: UUID) async throws -> ItemSummary {
+    try await send("/items/\(id.lower)")
+  }
+
   func retryItem(_ id: UUID) async throws -> ItemDetail {
     try await send("/items/\(id.lower)/retry", method: "POST", saveAs: "/items/\(id.lower)")
   }
@@ -144,8 +168,11 @@ final class APIClient {
   }
 
   func deleteItem(_ id: UUID) async throws {
+    let user = store.current()?.user.id
     _ = try await data("/items/\(id.lower)", method: "DELETE")
     forget("/items/\(id.lower)")
+    guard let user, isStillSignedIn(user) else { return }
+    saves.setDeletedSaves(saves.deletedSaves(user: user).union([id]), user: user)
   }
 
   func related(_ id: UUID) async throws -> RelatedResponse {
