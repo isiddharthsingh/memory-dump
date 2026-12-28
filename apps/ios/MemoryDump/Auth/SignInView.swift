@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SignInView: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.scenePhase) private var scenePhase
   @State private var creating = false
@@ -72,7 +73,7 @@ struct SignInView: View {
             .padding(.top, isRaised ? height * 0.12 : 0)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity, minHeight: window.size.height, alignment: isWide && !isRaised ? .center : .top)
-            .animation(Motion.layout, value: isRaised)
+            .animation(reduceMotion ? Motion.still : Motion.layout, value: isRaised)
         }
         // On a small phone the form scrolls up, and the clock would sit on it.
         .overlay(alignment: .top) {
@@ -97,7 +98,7 @@ struct SignInView: View {
       guard scenePhase == .active, !hasOpened else { return }
       // Long enough to see the icon before it opens.
       do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-      withAnimation(Motion.open) { hasOpened = true }
+      withAnimation(reduceMotion ? nil : Motion.open) { hasOpened = true }
     }
     .onChange(of: email) { clearRefusal() }
     .onChange(of: password) { clearRefusal() }
@@ -106,7 +107,7 @@ struct SignInView: View {
   private func pose(isFolded: Bool) -> SignInArt.Pose {
     if isFolded { return .folded }
     if creating { return .closed }
-    return hasOpened ? .open : .icon
+    return hasOpened || reduceMotion ? .open : .icon
   }
 
   private func form(width: CGFloat, isShort: Bool) -> some View {
@@ -177,7 +178,10 @@ struct SignInView: View {
       ModeSwitch(creating: creating) { switchMode() }
         .disabled(busy)
     }
-    .animation(Motion.layout, value: Stage(creating: creating, isFolded: isFolded, problem: problem))
+    .animation(
+      reduceMotion ? Motion.still : Motion.layout,
+      value: Stage(creating: creating, isFolded: isFolded, problem: problem)
+    )
   }
 
   private func isTyping(_ input: Input) -> Binding<Bool> {
@@ -221,7 +225,7 @@ struct SignInView: View {
   }
 
   private func showSubmit(_ proxy: ScrollViewProxy) {
-    withAnimation(Motion.layout) { proxy.scrollTo(Self.submitButton, anchor: .bottom) }
+    withAnimation(reduceMotion ? nil : Motion.layout) { proxy.scrollTo(Self.submitButton, anchor: .bottom) }
   }
 
   private func submit() async {
@@ -247,7 +251,7 @@ struct SignInView: View {
       // Already corrected while the answer was on its way.
       busy = false
     } catch APIError.wrongCredentials {
-      refusals += 1
+      if !reduceMotion { refusals += 1 }
       fail(APIError.wrongCredentials.localizedDescription, isPassword: true)
     } catch APIError.accountCreated {
       creating = false
@@ -363,6 +367,7 @@ private struct SubmitButton: View {
   let isBusy: Bool
   let isReady: Bool
   let action: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var title: String { creating ? "Create account" : "Sign in" }
   private var busyTitle: String { creating ? "Creating account…" : "Signing in…" }
@@ -370,13 +375,14 @@ private struct SubmitButton: View {
   var body: some View {
     Button(action: action) {
       ZStack {
-        if isBusy {
+        if isBusy, !reduceMotion {
           TurningSpark().transition(
             .asymmetric(
               insertion: .opacity.animation(.easeOut(duration: 0.12).delay(0.03)),
               removal: .opacity.animation(.easeIn(duration: 0.16))))
         } else {
-          Text(title).id(title).transition(.words)
+          let words = isBusy ? busyTitle : title
+          Text(words).id(words).transition(.words)
         }
       }
       .animation(.easeOut(duration: 0.15), value: isBusy)
@@ -484,6 +490,7 @@ private struct Drawer<Content: View>: View {
   let isOpen: Bool
   var wait = 0.17
   @ViewBuilder let content: Content
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     VStack(spacing: 0) {
@@ -492,7 +499,7 @@ private struct Drawer<Content: View>: View {
           .fixedSize(horizontal: false, vertical: true)
           .transition(
             .asymmetric(
-              insertion: .opacity.animation(.easeOut(duration: 0.13).delay(wait)),
+              insertion: .opacity.animation(.easeOut(duration: 0.13).delay(reduceMotion ? 0 : wait)),
               removal: .opacity.animation(.easeOut(duration: 0.06))))
       }
     }

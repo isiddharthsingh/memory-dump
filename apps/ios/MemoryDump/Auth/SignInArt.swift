@@ -9,6 +9,7 @@ struct SignInArt: View {
 
   let pose: Pose
   let width: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var scale: CGFloat { width / SampleSave.box.width }
 
@@ -42,7 +43,7 @@ struct SignInArt: View {
       Spark()
         .fill(Palette.accent)
         .frame(width: Self.spark, height: Self.spark)
-        .animation(hasSpark ? Motion.open.delay(0.09) : Motion.snap) {
+        .animation(reduceMotion ? nil : hasSpark ? Motion.open.delay(0.09) : Motion.snap) {
           $0.scaleEffect(sparkScale).rotationEffect(.degrees(hasSpark ? 0 : 90))
         }
         .animation(.easeOut(duration: 0.18)) { $0.opacity(hasSpark ? 1 : 0) }
@@ -57,6 +58,8 @@ struct SignInArt: View {
 
 enum Motion {
   static let layout = Animation.spring(duration: 0.45, bounce: 0.12)
+  /// For Reduce Motion: everything is in place at once, and the fades still run.
+  static let still = Animation.linear(duration: 0.001)
   static let open = Animation.spring(duration: 0.32, bounce: 0.1)
   static let land = Animation.spring(duration: 0.3, bounce: 0.25)
   static let gather = Animation.spring(duration: 0.22, bounce: 0)
@@ -104,6 +107,7 @@ private enum SampleSave: CaseIterable {
 private struct SampleSaves: View {
   let isShown: Bool
   let scale: CGFloat
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -125,7 +129,11 @@ private struct SampleSaves: View {
   }
 
   private func transition(of save: SampleSave) -> AnyTransition {
-    .asymmetric(
+    // Fading out, the saves would hang over the heading that has already moved up.
+    guard !reduceMotion else {
+      return .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.2)), removal: .identity)
+    }
+    return .asymmetric(
       insertion: AnyTransition(DropAndGather(save: save)).animation(Motion.land.delay(save.dropDelay)),
       removal: AnyTransition(DropAndGather(save: save)).animation(Motion.gather.delay(save.gatherDelay)))
   }
