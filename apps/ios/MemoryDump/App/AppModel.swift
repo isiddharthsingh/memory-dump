@@ -30,6 +30,8 @@ final class AppModel {
   private(set) var queued: [QueuedShare] = []
   private(set) var isSendingQueue = false
   var asksForConsent = false
+  /// From a sign-in until the icon has opened over Home.
+  var isArriving = false
   private var askedForConsent = false
 
   private let store = SessionStore.shared
@@ -137,7 +139,9 @@ final class AppModel {
   private func finishSignIn(_ session: Session) {
     Haptics.success()
     store.save(session)
+    router.reset()
     self.session = session
+    isArriving = true
     ShareQueue.keepOnly(session.user.id)
     sendQueue()
     askedForConsent = false

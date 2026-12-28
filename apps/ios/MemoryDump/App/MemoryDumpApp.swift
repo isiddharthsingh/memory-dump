@@ -70,12 +70,20 @@ struct RootView: View {
   @AppStorage(Appearance.key) private var appearance = Appearance.system
 
   var body: some View {
-    Group {
+    ZStack {
       if app.session == nil {
+        Palette.ground
+          .ignoresSafeArea()
+          .allowsHitTesting(false)
+          .zIndex(1)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.17).delay(0.055))))
         SignInView()
+          .zIndex(2)
+          .transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.07))))
       } else {
         MainTabs()
-          .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
+          .transition(.identity)
+          .sheet(isPresented: Binding(get: { app.asksForConsent && !app.isArriving }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
             ConsentView()
           }
           .sheet(item: Binding(get: { app.reminderTarget }, set: { app.reminderTarget = $0 })) { target in
@@ -83,6 +91,11 @@ struct RootView: View {
               .closesOnShow()
           }
       }
+    }
+    // The fades above run only inside an animated change.
+    .animation(.linear(duration: 0.07), value: app.session == nil)
+    .overlay {
+      if app.isArriving, app.session != nil { IconOpening { app.isArriving = false } }
     }
     .overlay(alignment: .bottom) {
       if let toast = app.toast {
