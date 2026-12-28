@@ -229,7 +229,7 @@ private struct FormField<Content: View>: View {
         .allowsHitTesting(false)
     }
     .contentShape(.rect(cornerRadius: 14))
-    // Its parts stay together while the field moves.
+    // A label that changes its words stays in the field while the field moves.
     .geometryGroup()
   }
 }
@@ -241,11 +241,13 @@ private struct PasswordField: View {
   let creating: Bool
   let onReturn: () -> Void
 
+  private var label: String { creating ? "Password (10 or more characters)" : "Password" }
+
   var body: some View {
-    FormField(label: "Password", isFocused: isActive) {
+    FormField(label: label, isFocused: isActive) {
       FormInput(
-        purpose: .password(isNew: creating, isShown: false), label: "Password",
-        prompt: creating ? "At least 10 characters" : "Your password", text: $password, isFocused: $isFocused, onReturn: onReturn)
+        purpose: .password(isNew: creating, isShown: false), label: label,
+        prompt: creating ? "Choose a password" : "Your password", text: $password, isFocused: $isFocused, onReturn: onReturn)
     }
     .onTapGesture { isFocused = true }
   }
