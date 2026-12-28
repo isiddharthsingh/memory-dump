@@ -29,6 +29,7 @@ enum APIError: LocalizedError, Equatable {
   case signedOut
   case http(Int, String, retryAfter: TimeInterval? = nil)
   case refused(Refusal)
+  case wrongCredentials
   case auth(String)
   case notSaved
   case noAnswer
@@ -55,6 +56,7 @@ enum APIError: LocalizedError, Equatable {
     case .http(_, "", _): "Something went wrong. Try again."
     case .http(_, let detail, _): detail
     case .refused(let refusal): refusal.detail
+    case .wrongCredentials: "That email and password don’t match."
     case .auth(let message): message
     case .notSaved: "Not saved on this phone yet."
     case .noAnswer: "Memory Dump didn’t answer. Check your connection and try again."

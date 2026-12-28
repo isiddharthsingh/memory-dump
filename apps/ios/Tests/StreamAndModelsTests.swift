@@ -104,16 +104,16 @@ import Testing
   }
 
   @Test func readsSuperTokensSignInResults() throws {
-    func problem(_ json: String) throws -> String? {
+    func problem(_ json: String) throws -> APIError? {
       try JSONDecoder().decode(AuthResult.self, from: Data(json.utf8)).problem
     }
     #expect(try problem(#"{"status": "OK", "user": {"id": "u"}}"#) == nil)
-    #expect(try problem(#"{"status": "WRONG_CREDENTIALS_ERROR"}"#) == "Incorrect email or password.")
+    #expect(try problem(#"{"status": "WRONG_CREDENTIALS_ERROR"}"#) == .wrongCredentials)
     #expect(
       try problem(
         #"{"status": "FIELD_ERROR", "formFields": [{"id": "email", "error": "This email already exists. Please sign in instead."}]}"#
-      ) == "This email already exists. Please sign in instead.")
-    #expect(try problem(#"{"status": "GENERAL_ERROR", "message": "Signups are paused"}"#) == "Signups are paused")
+      ) == .auth("This email already exists. Please sign in instead."))
+    #expect(try problem(#"{"status": "GENERAL_ERROR", "message": "Signups are paused"}"#) == .auth("Signups are paused"))
   }
 
   @Test func decodesProfile() throws {

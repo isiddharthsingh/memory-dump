@@ -52,7 +52,7 @@ enum AuthAPI {
     let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
     guard status == 200 else { throw APIError(status: status, body: data, response: resp as? HTTPURLResponse) }
     if let problem = try JSONDecoder().decode(AuthResult.self, from: data).problem {
-      throw APIError.auth(problem)
+      throw problem
     }
     guard let http = resp as? HTTPURLResponse, let tokens = Tokens(http) else {
       throw APIError.auth("Couldn’t sign you in. Try again.")

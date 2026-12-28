@@ -488,12 +488,12 @@ struct AuthResult: Decodable {
   let message: String?
   let reason: String?
 
-  var problem: String? {
+  var problem: APIError? {
     switch status {
     case "OK": nil
-    case "WRONG_CREDENTIALS_ERROR": "Incorrect email or password."
-    case "FIELD_ERROR": formFields?.first?.error ?? "Check your email and password."
-    default: message ?? reason ?? "Something went wrong. Try again."
+    case "WRONG_CREDENTIALS_ERROR": .wrongCredentials
+    case "FIELD_ERROR": .auth(formFields?.first?.error ?? "Check your email and password.")
+    default: .auth(message ?? reason ?? "Something went wrong. Try again.")
     }
   }
 }
