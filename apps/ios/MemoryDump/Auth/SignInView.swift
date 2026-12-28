@@ -223,6 +223,9 @@ struct SignInView: View {
     } catch APIError.wrongCredentials {
       refusals += 1
       fail(APIError.wrongCredentials.localizedDescription, isPassword: true)
+    } catch APIError.accountCreated {
+      creating = false
+      fail(APIError.accountCreated.localizedDescription)
     } catch {
       fail(error.localizedDescription)
     }
