@@ -4,6 +4,27 @@ import Testing
 @testable import MemoryDump
 
 @Suite struct SignInTests {
+  @Test(arguments: [
+    (Brackets(), CGSize(width: 354, height: 246)), (Brackets(), CGSize(width: 150, height: 95)),
+    (Brackets(stroke: 3.5, gap: 9, arm: 7), CGSize(width: 66, height: 36)),
+  ])
+  func theBracketsFillTheirBoxAndMirrorEachOther(_ brackets: Brackets, in size: CGSize) {
+    let path = brackets.path(in: CGRect(origin: .zero, size: size))
+    let drawn = path.boundingRect
+    #expect(abs(drawn.minX) < 0.5 && abs(drawn.maxX - size.width) < 0.5)
+    #expect(abs(drawn.minY) < 0.5 && abs(drawn.maxY - size.height) < 0.5)
+    let half = brackets.stroke / 2
+    let points = [
+      CGPoint(x: half, y: size.height / 2), CGPoint(x: brackets.gap + half, y: size.height / 2),
+      CGPoint(x: brackets.gap + brackets.arm, y: half), CGPoint(x: brackets.gap + brackets.arm, y: size.height - half),
+    ]
+    for point in points {
+      #expect(path.contains(point))
+      #expect(path.contains(CGPoint(x: size.width - point.x, y: point.y)))
+    }
+    #expect(!path.contains(CGPoint(x: size.width / 2, y: size.height / 2)))
+  }
+
   @Test func signingInStartsAtHome() {
     let router = Router()
     router.tab = .library
