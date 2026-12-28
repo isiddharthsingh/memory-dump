@@ -67,6 +67,10 @@ struct SignInView: View {
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity)
         }
+        // On a small phone the form scrolls up, and the clock would sit on it.
+        .overlay(alignment: .top) {
+          Color.clear.frame(height: 0).background(Palette.ground, ignoresSafeAreaEdges: .top)
+        }
         // Swiping the keyboard away needs something to pull on.
         .scrollBounceBehavior(active == nil ? .basedOnSize : .always)
         .scrollDismissesKeyboard(.interactively)
@@ -103,6 +107,9 @@ struct SignInView: View {
     let shrinks = isFolded && !typeSize.isAccessibilitySize
     return VStack(alignment: .leading, spacing: 0) {
       SignInArt(pose: pose(isFolded: isFolded), width: width)
+        .visualEffect { art, place in
+          art.opacity(1 + min(0, max(-1, place.frame(in: .scrollView).minY / 10)))
+        }
         .padding(.top, isShort ? 14 : isFolded ? 8 : creating ? 36 : 52)
         .padding(.bottom, isFolded ? 10 : creating ? 20 : 34)
       SignInHeading(creating: creating, isSmall: shrinks)
