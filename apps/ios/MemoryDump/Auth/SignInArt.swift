@@ -1,0 +1,242 @@
+import SwiftUI
+
+/// The app icon's brackets: full of saves on sign in, closed around the spark
+/// on sign up.
+struct SignInArt: View {
+  enum Pose {
+    case icon, open, closed
+  }
+
+  let pose: Pose
+  let width: CGFloat
+
+  private var scale: CGFloat { width / SampleSave.box.width }
+
+  private var box: CGSize {
+    switch pose {
+    case .icon, .open: CGSize(width: width, height: SampleSave.box.height * scale)
+    case .closed: Self.icon
+    }
+  }
+
+  static let icon = CGSize(width: 150, height: 95)
+  static let spark: CGFloat = 56
+
+  private var sparkScale: CGFloat {
+    switch pose {
+    case .icon, .closed: 1
+    case .open: 0.01
+    }
+  }
+
+  var body: some View {
+    let brackets = pose == .icon ? Self.icon : box
+    let line = pose == .open ? scale : 1
+    let hasSpark = pose != .open
+    ZStack {
+      Brackets(stroke: 7 * line, gap: 20 * line, arm: 17 * line)
+        .fill(Palette.ink)
+        .frame(width: brackets.width, height: brackets.height)
+      Spark()
+        .fill(Palette.accent)
+        .frame(width: Self.spark, height: Self.spark)
+        .animation(hasSpark ? Motion.open.delay(0.09) : Motion.snap) {
+          $0.scaleEffect(sparkScale).rotationEffect(.degrees(hasSpark ? 0 : 90))
+        }
+        .animation(.easeOut(duration: 0.18)) { $0.opacity(hasSpark ? 1 : 0) }
+      SampleSaves(isShown: pose == .open, scale: scale)
+    }
+    .frame(width: box.width, height: box.height)
+    .dynamicTypeSize(.large)
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+  }
+}
+
+enum Motion {
+  static let layout = Animation.spring(duration: 0.45, bounce: 0.12)
+  static let open = Animation.spring(duration: 0.32, bounce: 0.1)
+  static let land = Animation.spring(duration: 0.3, bounce: 0.25)
+  static let gather = Animation.spring(duration: 0.22, bounce: 0)
+  static let snap = Animation.spring(duration: 0.3, bounce: 0)
+}
+
+private enum SampleSave: CaseIterable {
+  case video, reel, post, note
+
+  static let box = CGSize(width: 354, height: 246)
+
+  var frame: CGRect {
+    switch self {
+    case .video: CGRect(x: 38, y: 4, width: 152, height: 146)
+    case .reel: CGRect(x: 172, y: 3, width: 146, height: 158)
+    case .post: CGRect(x: 40, y: 153, width: 150, height: 90)
+    case .note: CGRect(x: 186, y: 159, width: 134, height: 86)
+    }
+  }
+
+  var tilt: Double {
+    switch self {
+    case .video: -4
+    case .reel: 4
+    case .post: 3
+    case .note: -3
+    }
+  }
+
+  var dropDelay: Double {
+    switch self {
+    case .note: 0.15
+    case .post: 0.175
+    case .video: 0.2
+    case .reel: 0.225
+    }
+  }
+
+  // The right-hand saves leave first, or the closing bracket passes over them.
+  var gatherDelay: Double { self == .note || self == .reel ? 0 : 0.025 }
+}
+
+/// Hangs off a single point at the middle of the brackets, so the saves gather
+/// there wherever the brackets are heading.
+private struct SampleSaves: View {
+  let isShown: Bool
+  let scale: CGFloat
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      ForEach(SampleSave.allCases, id: \.self) { save in
+        ZStack(alignment: .topLeading) {
+          if isShown {
+            SampleSaveCard(save: save)
+              .rotationEffect(.degrees(save.tilt))
+              .transition(transition(of: save))
+          }
+        }
+        .frame(width: save.frame.width, height: save.frame.height, alignment: .topLeading)
+        .offset(x: save.frame.minX - SampleSave.box.width / 2, y: save.frame.minY - SampleSave.box.height / 2)
+      }
+    }
+    .frame(width: 0, height: 0, alignment: .topLeading)
+    .scaleEffect(scale)
+    .geometryGroup()
+  }
+
+  private func transition(of save: SampleSave) -> AnyTransition {
+    .asymmetric(
+      insertion: AnyTransition(DropAndGather(save: save)).animation(Motion.land.delay(save.dropDelay)),
+      removal: AnyTransition(DropAndGather(save: save)).animation(Motion.gather.delay(save.gatherDelay)))
+  }
+}
+
+/// Changes nothing at rest, because an asymmetric transition applies both of its
+/// halves there and the change would count twice.
+private struct DropAndGather: Transition {
+  let save: SampleSave
+
+  func body(content: Content, phase: TransitionPhase) -> some View {
+    content
+      .scaleEffect(phase == .didDisappear ? 0.12 : 1)
+      .rotationEffect(.degrees(tilt(phase)))
+      .offset(offset(phase))
+      .animation(fade(phase)) { $0.opacity(phase.isIdentity ? 1 : 0) }
+  }
+
+  private func tilt(_ phase: TransitionPhase) -> Double {
+    switch phase {
+    case .willAppear: save.tilt * -2.6
+    case .identity: 0
+    case .didDisappear: -save.tilt
+    }
+  }
+
+  private func offset(_ phase: TransitionPhase) -> CGSize {
+    switch phase {
+    case .willAppear: CGSize(width: 0, height: -48)
+    case .identity: .zero
+    case .didDisappear:
+      CGSize(width: SampleSave.box.width / 2 - save.frame.midX, height: SampleSave.box.height / 2 - save.frame.midY)
+    }
+  }
+
+  private func fade(_ phase: TransitionPhase) -> Animation {
+    phase == .didDisappear
+      ? .easeIn(duration: 0.11).delay(0.07 + save.gatherDelay) : .linear(duration: 0.11).delay(save.dropDelay)
+  }
+}
+
+private struct SampleSaveCard: View {
+  let save: SampleSave
+
+  var body: some View {
+    content
+      .frame(width: save.frame.width, alignment: .leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .background(fill)
+      .clipShape(.rect(cornerRadius: 22))
+      .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Palette.postEdge) }
+      .shadow(color: Palette.shadow(0.12), radius: 12, y: 10)
+  }
+
+  @ViewBuilder private var content: some View {
+    switch save {
+    case .video:
+      VStack(alignment: .leading, spacing: 0) {
+        picture(height: 56).background(.white.opacity(0.18))
+        words("How espresso really works", on: .youtube)
+      }
+    case .reel:
+      VStack(alignment: .leading, spacing: 0) {
+        picture(height: 62)
+          .background(.white.opacity(0.22), in: .rect(cornerRadius: 16))
+          .padding([.horizontal, .top], 8)
+        words("One-pan gnocchi", on: .instagram)
+      }
+    case .post:
+      VStack(alignment: .leading, spacing: 7) {
+        SiteLine(platform: .reddit, text: Platform.reddit.name)
+        title("Ten days in Japan").foregroundStyle(.white)
+      }
+      .padding(EdgeInsets(top: 12, leading: 13, bottom: 14, trailing: 13))
+    case .note:
+      VStack(alignment: .leading, spacing: 6) {
+        title("Books to read next").foregroundStyle(Palette.onPastel)
+        Text("Note").font(.caption).foregroundStyle(Swatch.mint.ink)
+      }
+      .padding(EdgeInsets(top: 12, leading: 13, bottom: 14, trailing: 13))
+    }
+  }
+
+  private var fill: AnyShapeStyle {
+    switch save {
+    case .video: Platform.youtube.surface
+    case .reel:
+      AnyShapeStyle(
+        LinearGradient(
+          stops: [
+            .init(color: Color(hex: 0xFA7E1E), location: 0), .init(color: Color(hex: 0xD62976), location: 0.45),
+            .init(color: Color(hex: 0x8134AF), location: 1),
+          ], startPoint: .top, endPoint: .bottom))
+    case .post: Platform.reddit.surface
+    case .note: AnyShapeStyle(Swatch.mint.fill)
+    }
+  }
+
+  private func picture(height: CGFloat) -> some View {
+    Image(systemName: "play.fill")
+      .font(.system(size: 17))
+      .foregroundStyle(.white.opacity(0.9))
+      .frame(maxWidth: .infinity)
+      .frame(height: height)
+  }
+
+  private func words(_ text: String, on platform: Platform) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      title(text).foregroundStyle(.white)
+      SiteLine(platform: platform, text: platform.name)
+    }
+    .padding(EdgeInsets(top: 12, leading: 13, bottom: 14, trailing: 13))
+  }
+
+  private func title(_ text: String) -> Text { Text(text).font(.cardTitle) }
+}
