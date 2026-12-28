@@ -73,6 +73,12 @@ struct SignInView: View {
         .onChange(of: problem) {
           if problem != nil { showSubmit(proxy) }
         }
+        .onChange(of: active) { before, now in
+          if before != nil, now == .password || now == .phone { showSubmitWhileTyping(proxy) }
+        }
+        .onScrollGeometryChange(for: CGFloat.self, of: { $0.visibleRect.height }) { before, now in
+          if now < before, active == .password || active == .phone { showSubmitWhileTyping(proxy) }
+        }
       }
     }
     .background(Palette.ground)
@@ -192,6 +198,12 @@ struct SignInView: View {
 
   private func clearRefusal() {
     if passwordProblem != nil, !busy { problem = nil }
+  }
+
+  /// At the largest text sizes the button and the field don't fit above the
+  /// keyboard together, and the field is the one being typed in.
+  private func showSubmitWhileTyping(_ proxy: ScrollViewProxy) {
+    if creating, !typeSize.isAccessibilitySize { showSubmit(proxy) }
   }
 
   private func showSubmit(_ proxy: ScrollViewProxy) {
