@@ -26,7 +26,10 @@ struct FormInput: UIViewRepresentable {
     field.addAction(
       UIAction { [weak field] _ in
         let typed = field?.text ?? ""
-        if coordinator.input.text != typed { coordinator.input.text = typed }
+        let before = coordinator.input.text
+        guard before != typed else { return }
+        coordinator.isFilled = typed.count > before.count + 1
+        coordinator.input.text = typed
       }, for: .editingChanged)
     field.autocorrectionType = .no
     field.spellCheckingType = .no
@@ -61,7 +64,8 @@ struct FormInput: UIViewRepresentable {
     case .name: content = .name
     case .email(let isNew): content = isNew ? .emailAddress : .username
     case .password(let isNew, let isShown):
-      content = isNew ? .newPassword : .password
+      let isTyped = !text.isEmpty && !context.coordinator.isFilled
+      content = Self.passwordType(isNew: isNew, isTyped: isTyped, in: field)
       Self.show(isShown, in: field)
     }
     if field.textContentType != content { field.textContentType = content }
@@ -83,6 +87,15 @@ struct FormInput: UIViewRepresentable {
     return CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: height)
   }
 
+  /// iOS spells out a new password, whatever the eye says, when someone comes
+  /// back to its field. Once one is typed and left, it is an ordinary password.
+  /// One that iOS filled in stays new, so iOS still saves it.
+  static func passwordType(isNew: Bool, isTyped: Bool, in field: UITextField) -> UITextContentType {
+    guard isNew else { return .password }
+    if field.isFirstResponder, let type = field.textContentType { return type }
+    return isTyped ? .password : .newPassword
+  }
+
   /// A field that turns secure while someone types drops its text at the next
   /// key, unless that text was put in after the change.
   static func show(_ isShown: Bool, in field: UITextField) {
@@ -97,6 +110,8 @@ struct FormInput: UIViewRepresentable {
 
   final class Coordinator: NSObject, UITextFieldDelegate {
     var input: FormInput
+    /// The text arrived all at once, from a suggestion or a password app.
+    var isFilled = false
     var wantsFocus = false
 
     init(_ input: FormInput) { self.input = input }

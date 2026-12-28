@@ -47,6 +47,21 @@ import Testing
     #expect(field.text == "corrected-horse1")
   }
 
+  @Test func aTypedPasswordStopsBeingNewOnceItsFieldIsLeft() throws {
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+    window.addSubview(field)
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    #expect(FormInput.passwordType(isNew: true, isTyped: false, in: field) == .newPassword)
+    #expect(FormInput.passwordType(isNew: true, isTyped: true, in: field) == .password)
+    #expect(FormInput.passwordType(isNew: false, isTyped: false, in: field) == .password)
+    field.textContentType = .newPassword
+    #expect(field.becomeFirstResponder())
+    #expect(FormInput.passwordType(isNew: true, isTyped: true, in: field) == .newPassword)
+  }
+
   @Test func signingInStartsAtHome() {
     let router = Router()
     router.tab = .library
