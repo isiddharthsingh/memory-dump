@@ -155,6 +155,7 @@ struct SignInView: View {
         .id(Self.submitButton)
       Drawer(isOpen: creating) { Agreement() }
       ModeSwitch(creating: creating) { switchMode() }
+        .disabled(busy)
     }
     .animation(Motion.layout, value: Stage(creating: creating, isFolded: isFolded, problem: problem))
   }
