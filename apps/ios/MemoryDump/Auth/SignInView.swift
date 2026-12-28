@@ -339,8 +339,14 @@ private struct SubmitButton: View {
   var body: some View {
     Button(action: action) {
       ZStack {
-        let words = isBusy ? busyTitle : title
-        Text(words).id(words).transition(.words)
+        if isBusy {
+          TurningSpark().transition(
+            .asymmetric(
+              insertion: .opacity.animation(.easeOut(duration: 0.12).delay(0.03)),
+              removal: .opacity.animation(.easeIn(duration: 0.16))))
+        } else {
+          Text(title).id(title).transition(.words)
+        }
       }
       .animation(.easeOut(duration: 0.15), value: isBusy)
       .font(.headline)
@@ -366,6 +372,23 @@ private struct SubmitStyle: ButtonStyle {
       .contentShape(.rect(cornerRadius: 26))
       .opacity(configuration.isPressed ? 0.8 : 1)
       .animation(.easeOut(duration: 0.18), value: isReady)
+  }
+}
+
+private struct TurningSpark: View {
+  var body: some View {
+    Spark()
+      .frame(width: 26, height: 26)
+      .keyframeAnimator(initialValue: 0.0, repeating: true) { spark, angle in
+        spark.rotationEffect(.degrees(angle))
+      } keyframes: { _ in
+        // A quarter turn looks like the start again, so the loop has no seam.
+        KeyframeTrack {
+          LinearKeyframe(
+            90, duration: 0.7,
+            timingCurve: .bezier(startControlPoint: UnitPoint(x: 0.6, y: 0), endControlPoint: UnitPoint(x: 0.3, y: 1)))
+        }
+      }
   }
 }
 
