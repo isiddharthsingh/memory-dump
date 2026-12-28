@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The app icon's brackets: full of saves on sign in, closed around the spark
-/// on sign up.
+/// on sign up, and folded to a small logo while someone types.
 struct SignInArt: View {
   enum Pose {
-    case icon, open, closed
+    case icon, open, closed, folded
   }
 
   let pose: Pose
@@ -16,6 +16,7 @@ struct SignInArt: View {
     switch pose {
     case .icon, .open: CGSize(width: width, height: SampleSave.box.height * scale)
     case .closed: Self.icon
+    case .folded: CGSize(width: 66, height: 36)
     }
   }
 
@@ -25,16 +26,17 @@ struct SignInArt: View {
   private var sparkScale: CGFloat {
     switch pose {
     case .icon, .closed: 1
+    case .folded: 0.44
     case .open: 0.01
     }
   }
 
   var body: some View {
     let brackets = pose == .icon ? Self.icon : box
-    let line = pose == .open ? scale : 1
+    let line = pose == .open ? scale : pose == .folded ? 0.5 : 1
     let hasSpark = pose != .open
     ZStack {
-      Brackets(stroke: 7 * line, gap: 20 * line, arm: 17 * line)
+      Brackets(stroke: 7 * line, gap: pose == .folded ? 9 : 20 * line, arm: pose == .folded ? 7 : 17 * line)
         .fill(Palette.ink)
         .frame(width: brackets.width, height: brackets.height)
       Spark()

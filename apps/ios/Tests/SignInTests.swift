@@ -15,6 +15,14 @@ import Testing
     #expect(missing(true, "Jane", "a@b.co", "secret") == nil)
   }
 
+  @Test func shortScreensGetTheSmallLogo() {
+    #expect(SignInView.isShort(667))
+    #expect(SignInView.isShort(678))
+    #expect(SignInView.isShort(739))
+    #expect(!SignInView.isShort(740))
+    #expect(!SignInView.isShort(874))
+  }
+
   @Test(arguments: [
     (Brackets(), CGSize(width: 354, height: 246)), (Brackets(), CGSize(width: 150, height: 95)),
     (Brackets(stroke: 3.5, gap: 9, arm: 7), CGSize(width: 66, height: 36)),

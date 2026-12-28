@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SignInView: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.dynamicTypeSize) private var typeSize
   @Environment(\.scenePhase) private var scenePhase
   @State private var creating = false
   @State private var name = ""
@@ -21,6 +22,7 @@ struct SignInView: View {
 
   private struct Stage: Equatable {
     let creating: Bool
+    let isFolded: Bool
     let problem: String?
   }
 
@@ -30,6 +32,9 @@ struct SignInView: View {
     if email.isEmpty { return .email }
     return password.isEmpty ? .password : nil
   }
+
+  /// Too short for the picture and the form together, such as an iPhone SE.
+  static func isShort(_ height: CGFloat) -> Bool { height < 740 }
 
   private var missing: Input? {
     Self.missing(creating: creating, name: name, email: email, password: password)
@@ -42,10 +47,13 @@ struct SignInView: View {
 
   var body: some View {
     GeometryReader { window in
+      let insets = window.safeAreaInsets
+      let height = window.size.height + insets.top + insets.bottom
+      let isShort = Self.isShort(height) || typeSize.isAccessibilitySize
       let width = max(0, window.size.width - Self.margin * 2)
       ScrollViewReader { proxy in
         ScrollView {
-          form(width: width)
+          form(width: width, isShort: isShort)
             .frame(width: width)
             .padding(.bottom, 20)
             .frame(maxWidth: .infinity)
@@ -67,18 +75,21 @@ struct SignInView: View {
     }
   }
 
-  private var pose: SignInArt.Pose {
+  private func pose(isFolded: Bool) -> SignInArt.Pose {
+    if isFolded { return .folded }
     if creating { return .closed }
     return hasOpened ? .open : .icon
   }
 
-  private func form(width: CGFloat) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      SignInArt(pose: pose, width: width)
-        .padding(.top, creating ? 36 : 52)
-        .padding(.bottom, creating ? 20 : 34)
-      SignInHeading(creating: creating)
-        .padding(.bottom, creating ? 16 : 20)
+  private func form(width: CGFloat, isShort: Bool) -> some View {
+    let isFolded = isShort || active != nil
+    let shrinks = isFolded && !typeSize.isAccessibilitySize
+    return VStack(alignment: .leading, spacing: 0) {
+      SignInArt(pose: pose(isFolded: isFolded), width: width)
+        .padding(.top, isShort ? 14 : isFolded ? 8 : creating ? 36 : 52)
+        .padding(.bottom, isFolded ? 10 : creating ? 20 : 34)
+      SignInHeading(creating: creating, isSmall: shrinks)
+        .padding(.bottom, isFolded || creating ? 16 : 20)
 
       Drawer(isOpen: creating) {
         FormField(label: "Name", isFocused: active == .name) {
@@ -125,7 +136,7 @@ struct SignInView: View {
       Drawer(isOpen: creating) { Agreement() }
       ModeSwitch(creating: creating) { switchMode() }
     }
-    .animation(Motion.layout, value: Stage(creating: creating, problem: problem))
+    .animation(Motion.layout, value: Stage(creating: creating, isFolded: isFolded, problem: problem))
   }
 
   private func isTyping(_ input: Input) -> Binding<Bool> {
@@ -194,7 +205,9 @@ struct SignInView: View {
 
 private struct SignInHeading: View {
   let creating: Bool
+  let isSmall: Bool
   @Environment(\.dynamicTypeSize) private var typeSize
+  @ScaledMetric(relativeTo: .largeTitle) private var height: CGFloat = 66
 
   var body: some View {
     ZStack(alignment: .topLeading) {
@@ -216,6 +229,8 @@ private struct SignInHeading: View {
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
     .geometryGroup()
+    .scaleEffect(isSmall ? 0.84 : 1, anchor: .topLeading)
+    .padding(.bottom, isSmall ? height * -0.16 : 0)
   }
 }
 
