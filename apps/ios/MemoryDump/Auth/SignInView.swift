@@ -261,6 +261,7 @@ struct SignInView: View {
     busy = false
     problem = Problem(message: message, isPassword: isPassword)
     Haptics.error()
+    AccessibilityNotification.Announcement(message).post()
   }
 }
 
