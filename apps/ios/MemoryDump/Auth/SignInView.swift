@@ -83,14 +83,6 @@ struct SignInView: View {
         .onTapGesture { move(to: .name) }
         .padding(.bottom, 10)
       }
-      Drawer(isOpen: creating) {
-        FormField(label: "Phone (optional)", isFocused: active == .phone, hidesLabel: false) {
-          PhoneField(country: $country, phone: $phone)
-            .focused($isTypingPhone)
-        }
-        .onTapGesture { move(to: .phone) }
-        .padding(.bottom, 10)
-      }
       FormField(label: "Email", isFocused: active == .email) {
         FormInput(
           purpose: .email(isNew: creating), label: "Email", prompt: "you@example.com", text: $email,
@@ -103,6 +95,14 @@ struct SignInView: View {
         onReturn: { move(to: nil) }
       )
       .padding(.top, 10)
+      Drawer(isOpen: creating) {
+        FormField(label: "Phone (optional)", isFocused: active == .phone, hidesLabel: false) {
+          PhoneField(country: $country, phone: $phone)
+            .focused($isTypingPhone)
+        }
+        .onTapGesture { move(to: .phone) }
+        .padding(.top, 10)
+      }
       Drawer(isOpen: problem != nil, wait: 0.09) {
         ErrorNotice(
           title: creating ? "Couldn’t create your account" : "Couldn’t sign you in", detail: problem ?? ""
