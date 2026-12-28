@@ -11,7 +11,8 @@ struct SignInView: View {
   @State private var email = ""
   @State private var password = ""
   @State private var busy = false
-  @State private var problem: String?
+  @State private var problem: Problem?
+  @State private var refusals = 0
   @State private var hasOpened = false
   @State private var typing: Input?
   @FocusState private var isTypingPhone: Bool
@@ -20,10 +21,15 @@ struct SignInView: View {
     case name, email, password, phone
   }
 
+  private struct Problem: Equatable {
+    let message: String
+    var isPassword = false
+  }
+
   private struct Stage: Equatable {
     let creating: Bool
     let isFolded: Bool
-    let problem: String?
+    let problem: Problem?
   }
 
   /// The first field still to fill in, which is where Go leads until nothing is missing.
@@ -41,6 +47,9 @@ struct SignInView: View {
   }
 
   private var active: Input? { isTypingPhone ? .phone : typing }
+
+  private var passwordProblem: String? { problem?.isPassword == true ? problem?.message : nil }
+  private var otherProblem: String? { problem?.isPassword == false ? problem?.message : nil }
 
   private static let submitButton = "submit"
   private static let margin: CGFloat = 24
@@ -73,6 +82,8 @@ struct SignInView: View {
       do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
       withAnimation(Motion.open) { hasOpened = true }
     }
+    .onChange(of: email) { clearRefusal() }
+    .onChange(of: password) { clearRefusal() }
   }
 
   private func pose(isFolded: Bool) -> SignInArt.Pose {
@@ -109,9 +120,18 @@ struct SignInView: View {
       .onTapGesture { move(to: .email) }
       PasswordField(
         password: $password, isFocused: isTyping(.password), isActive: active == .password, creating: creating,
-        onGo: go
+        isRefused: passwordProblem != nil, onGo: go
       )
+      .modifier(Shake(count: refusals))
       .padding(.top, 10)
+      Drawer(isOpen: passwordProblem != nil, wait: 0.09) {
+        Text(passwordProblem ?? "")
+          .font(.footnote)
+          .foregroundStyle(Palette.failed)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 16)
+          .padding(.top, 6)
+      }
       Drawer(isOpen: creating) {
         FormField(label: "Phone (optional)", isFocused: active == .phone, hidesLabel: false) {
           PhoneField(country: $country, phone: $phone)
@@ -122,9 +142,9 @@ struct SignInView: View {
         .onTapGesture { move(to: .phone) }
         .padding(.top, 10)
       }
-      Drawer(isOpen: problem != nil, wait: 0.09) {
+      Drawer(isOpen: otherProblem != nil, wait: 0.09) {
         ErrorNotice(
-          title: creating ? "Couldn’t create your account" : "Couldn’t sign you in", detail: problem ?? ""
+          title: creating ? "Couldn’t create your account" : "Couldn’t sign you in", detail: otherProblem ?? ""
         )
         .padding(.top, 10)
       }
@@ -169,6 +189,10 @@ struct SignInView: View {
     problem = nil
   }
 
+  private func clearRefusal() {
+    if passwordProblem != nil, !busy { problem = nil }
+  }
+
   private func showSubmit(_ proxy: ScrollViewProxy) {
     withAnimation(Motion.layout) { proxy.scrollTo(Self.submitButton, anchor: .bottom) }
   }
@@ -177,6 +201,7 @@ struct SignInView: View {
     guard !busy, missing == nil else { return }
     busy = true
     problem = nil
+    let tried = (email, password)
     do {
       if creating {
         var number: String?
@@ -191,14 +216,20 @@ struct SignInView: View {
       }
     } catch is URLError {
       fail("Can’t connect to Memory Dump. Check your connection and try again.")
+    } catch APIError.wrongCredentials where tried != (email, password) {
+      // Already corrected while the answer was on its way.
+      busy = false
+    } catch APIError.wrongCredentials {
+      refusals += 1
+      fail(APIError.wrongCredentials.localizedDescription, isPassword: true)
     } catch {
       fail(error.localizedDescription)
     }
   }
 
-  private func fail(_ message: String) {
+  private func fail(_ message: String, isPassword: Bool = false) {
     busy = false
-    problem = message
+    problem = Problem(message: message, isPassword: isPassword)
     Haptics.error()
   }
 }
@@ -237,6 +268,7 @@ private struct SignInHeading: View {
 private struct FormField<Content: View>: View {
   let label: String
   var isFocused = false
+  var isRefused = false
   var hidesLabel = true
   var room: CGFloat = 0
   @ViewBuilder let content: Content
@@ -252,8 +284,8 @@ private struct FormField<Content: View>: View {
     .overlay {
       RoundedRectangle(cornerRadius: 14)
         .strokeBorder(
-          isFocused ? Palette.accent : Palette.hairlineStrong,
-          lineWidth: isFocused ? 2 : 1
+          isRefused ? Palette.failed : isFocused ? Palette.accent : Palette.hairlineStrong,
+          lineWidth: isRefused || isFocused ? 2 : 1
         )
         .allowsHitTesting(false)
     }
@@ -268,13 +300,14 @@ private struct PasswordField: View {
   @Binding var isFocused: Bool
   let isActive: Bool
   let creating: Bool
+  let isRefused: Bool
   let onGo: () -> Void
   @State private var isShown = false
 
   private var label: String { creating ? "Password (10 or more characters)" : "Password" }
 
   var body: some View {
-    FormField(label: label, isFocused: isActive, room: 32) {
+    FormField(label: label, isFocused: isActive, isRefused: isRefused, room: 32) {
       FormInput(
         purpose: .password(isNew: creating, isShown: isShown), label: label,
         prompt: creating ? "Choose a password" : "Your password", text: $password, isFocused: $isFocused, onReturn: onGo)
@@ -421,5 +454,19 @@ extension AnyTransition {
     .asymmetric(
       insertion: .opacity.animation(.easeOut(duration: 0.15).delay(0.08)),
       removal: .opacity.animation(.easeIn(duration: 0.08)))
+  }
+}
+
+private struct Shake: ViewModifier {
+  let count: Int
+
+  func body(content: Content) -> some View {
+    content.keyframeAnimator(initialValue: CGFloat.zero, trigger: count) { field, x in
+      field.offset(x: x)
+    } keyframes: { _ in
+      KeyframeTrack {
+        for x in [-9, 8, -6, 4, -2, 0] as [CGFloat] { CubicKeyframe(x, duration: 0.063) }
+      }
+    }
   }
 }
