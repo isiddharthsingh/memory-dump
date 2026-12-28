@@ -10,6 +10,18 @@ import Testing
     #expect(try await signUp(.tokens, .lost, .profile).user.email == "a@b.co")
   }
 
+  @Test func anAccountWhoseProfileCantLoadIsStillAnAccount() async {
+    await #expect(throws: APIError.accountCreated) { try await signUp(.tokens, .lost, .lost) }
+    await #expect(throws: APIError.accountCreated) { try await signUp(.tokens, .broken) }
+    await #expect(throws: APIError.accountCreated) { try await signUp(.noTokens) }
+    await #expect(throws: APIError.updateRequired("Update")) { try await signUp(.tokens, .tooOld) }
+  }
+
+  @Test func aSignUpThatNeverHappenedSaysWhy() async {
+    await #expect(throws: URLError.self) { try await signUp(.lost) }
+    await #expect(throws: APIError.http(500, "")) { try await signUp(.broken) }
+  }
+
   @Test func aFailedSignInSaysWhy() async {
     await #expect(throws: URLError.self) { try await signIn(.tokens, .lost, .lost) }
     await #expect(throws: APIError.http(500, "")) { try await signIn(.tokens, .broken) }
@@ -36,17 +48,18 @@ import Testing
 
 private nonisolated final class AuthServer: URLProtocol {
   enum Answer {
-    case tokens, profile, wrongPassword, broken, lost
+    case tokens, noTokens, profile, wrongPassword, tooOld, broken, lost
 
     var body: (status: Int, json: String)? {
       switch self {
-      case .tokens: (200, #"{"status": "OK"}"#)
+      case .tokens, .noTokens: (200, #"{"status": "OK"}"#)
       case .profile:
         (
           200,
           #"{"id": "6f1c1b0e-6b8e-4c33-9f55-5a1b2c3d4e5f", "email": "a@b.co", "display_name": null, "created_at": "2026-10-28T19:54:13.728123Z"}"#
         )
       case .wrongPassword: (200, #"{"status": "WRONG_CREDENTIALS_ERROR"}"#)
+      case .tooOld: (426, #"{"detail": "Update"}"#)
       case .broken: (500, "")
       case .lost: nil
       }
@@ -80,7 +93,7 @@ private nonisolated final class AuthServer: URLProtocol {
     }
     let response = HTTPURLResponse(
       url: request.url!, statusCode: status, httpVersion: nil,
-      headerFields: ["st-access-token": "access", "st-refresh-token": "refresh"])!
+      headerFields: answer == .noTokens ? nil : ["st-access-token": "access", "st-refresh-token": "refresh"])!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     client?.urlProtocol(self, didLoad: Data(json.utf8))
     client?.urlProtocolDidFinishLoading(self)

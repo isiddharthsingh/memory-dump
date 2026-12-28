@@ -14,7 +14,13 @@ enum AuthAPI {
     var fields = [("email", email), ("password", password), ("name", name)]
     if let phone { fields.append(("phone", phone)) }
     let accepted = try await send("/auth/signup", fields, over: connection)
-    return try await open(accepted, over: connection)
+    do {
+      return try await open(accepted, over: connection)
+    } catch {
+      // The account exists by now, so signing up again would only say it's taken.
+      if case .updateRequired? = error as? APIError { throw error }
+      throw APIError.accountCreated
+    }
   }
 
   static func refresh(session: Session) async throws -> Session {
