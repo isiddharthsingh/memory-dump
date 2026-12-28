@@ -137,6 +137,7 @@ final class AppModel {
   private func finishSignIn(_ session: Session) {
     Haptics.success()
     store.save(session)
+    router.reset()
     self.session = session
     ShareQueue.keepOnly(session.user.id)
     sendQueue()

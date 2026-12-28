@@ -1,7 +1,19 @@
-import Foundation
+import SwiftUI
 import Testing
 
 @testable import MemoryDump
+
+@Suite struct SignInTests {
+  @Test func signingInStartsAtHome() {
+    let router = Router()
+    router.tab = .library
+    router.push(.item(UUID()))
+    router.ask("What did I save?")
+    router.reset()
+    #expect(router.tab == .home && router.askDraft == nil)
+    #expect(router.homePath.isEmpty && router.libraryPath.isEmpty && router.askPath.isEmpty)
+  }
+}
 
 @Suite(.serialized) struct SignInServerTests {
   @Test func aLostProfileIsAskedForOnceMore() async throws {

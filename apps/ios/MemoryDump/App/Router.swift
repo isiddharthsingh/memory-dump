@@ -25,6 +25,17 @@ final class Router {
   var askScope: AskScope?
   private(set) var shows = 0
 
+  /// Back to Home with nothing open, so an account never starts where the last one left off.
+  func reset() {
+    tab = .home
+    homePath = []
+    libraryPath = []
+    wikiPath = []
+    askPath = []
+    askDraft = nil
+    askScope = nil
+  }
+
   func push(_ route: Route) {
     Haptics.tap()
     switch tab {
