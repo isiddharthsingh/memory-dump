@@ -52,6 +52,7 @@ struct SignInView: View {
   private var otherProblem: String? { problem?.isPassword == false ? problem?.message : nil }
 
   private static let submitButton = "submit"
+  private static let widest: CGFloat = 440
   private static let margin: CGFloat = 24
 
   var body: some View {
@@ -59,13 +60,19 @@ struct SignInView: View {
       let insets = window.safeAreaInsets
       let height = window.size.height + insets.top + insets.bottom
       let isShort = Self.isShort(height) || typeSize.isAccessibilitySize
-      let width = max(0, window.size.width - Self.margin * 2)
+      let isWide = window.size.width > 600
+      // Kept in the middle of what the keyboard leaves, the form would slide
+      // from under the finger when a press on the button closes the keyboard.
+      let isRaised = isWide && active != nil
+      let width = max(0, min(window.size.width, Self.widest) - Self.margin * 2)
       ScrollViewReader { proxy in
         ScrollView {
           form(width: width, isShort: isShort)
             .frame(width: width)
+            .padding(.top, isRaised ? height * 0.12 : 0)
             .padding(.bottom, 20)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, minHeight: window.size.height, alignment: isWide && !isRaised ? .center : .top)
+            .animation(Motion.layout, value: isRaised)
         }
         // On a small phone the form scrolls up, and the clock would sit on it.
         .overlay(alignment: .top) {
