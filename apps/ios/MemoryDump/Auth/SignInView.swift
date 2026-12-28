@@ -210,6 +210,7 @@ private struct FormField<Content: View>: View {
   let label: String
   var isFocused = false
   var hidesLabel = true
+  var room: CGFloat = 0
   @ViewBuilder let content: Content
 
   var body: some View {
@@ -217,7 +218,7 @@ private struct FormField<Content: View>: View {
       Text(label).font(.caption).foregroundStyle(Palette.ink3).accessibilityHidden(hidesLabel)
       content.font(.body)
     }
-    .padding(EdgeInsets(top: 9, leading: 16, bottom: 10, trailing: 16))
+    .padding(EdgeInsets(top: 9, leading: 16, bottom: 10, trailing: 16 + room))
     .frame(maxWidth: .infinity, alignment: .leading)
     .background(Palette.card, in: .rect(cornerRadius: 14))
     .overlay {
@@ -240,16 +241,28 @@ private struct PasswordField: View {
   let isActive: Bool
   let creating: Bool
   let onReturn: () -> Void
+  @State private var isShown = false
 
   private var label: String { creating ? "Password (10 or more characters)" : "Password" }
 
   var body: some View {
-    FormField(label: label, isFocused: isActive) {
+    FormField(label: label, isFocused: isActive, room: 32) {
       FormInput(
-        purpose: .password(isNew: creating, isShown: false), label: label,
+        purpose: .password(isNew: creating, isShown: isShown), label: label,
         prompt: creating ? "Choose a password" : "Your password", text: $password, isFocused: $isFocused, onReturn: onReturn)
     }
     .onTapGesture { isFocused = true }
+    .overlay(alignment: .trailing) {
+      Button(isShown ? "Hide password" : "Show password", systemImage: isShown ? "eye.slash" : "eye") {
+        isShown.toggle()
+      }
+      .labelStyle(.iconOnly)
+      .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+      .foregroundStyle(Palette.ink2)
+      .frame(width: 44, height: 44)
+      .contentShape(.rect)
+      .padding(.trailing, 6)
+    }
   }
 }
 
