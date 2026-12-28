@@ -75,7 +75,7 @@ struct RootView: View {
         SignInView()
       } else {
         MainTabs()
-          .sheet(isPresented: Binding(get: { app.asksForConsent }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
+          .sheet(isPresented: Binding(get: { app.asksForConsent && !app.isArriving }, set: { app.asksForConsent = $0 })) {  // stays open on show: closing it would answer Not Now for the person
             ConsentView()
           }
           .sheet(item: Binding(get: { app.reminderTarget }, set: { app.reminderTarget = $0 })) { target in
@@ -83,6 +83,9 @@ struct RootView: View {
               .closesOnShow()
           }
       }
+    }
+    .overlay {
+      if app.isArriving, app.session != nil { IconOpening { app.isArriving = false } }
     }
     .overlay(alignment: .bottom) {
       if let toast = app.toast {

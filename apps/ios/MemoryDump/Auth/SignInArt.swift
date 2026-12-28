@@ -250,3 +250,48 @@ private struct SampleSaveCard: View {
 
   private func title(_ text: String) -> Text { Text(text).font(.cardTitle) }
 }
+
+/// The icon opening over Home after a sign-in. The app is already there
+/// underneath, and takes the taps.
+struct IconOpening: View {
+  let onFinish: () -> Void
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var isShown = false
+  @State private var isOpen = false
+  @State private var isGone = false
+
+  var body: some View {
+    GeometryReader { screen in
+      ZStack {
+        Brackets()
+          .fill(Palette.ink)
+          .frame(
+            width: isOpen ? screen.size.width + 38 : SignInArt.icon.width,
+            height: isOpen ? screen.size.height - 94 : SignInArt.icon.height)
+        Spark()
+          .fill(Palette.accent)
+          .frame(width: SignInArt.spark, height: SignInArt.spark)
+          .animation(.easeIn(duration: 0.2).delay(0.1)) {
+            $0.scaleEffect(isOpen ? 0.01 : 1).rotationEffect(.degrees(isOpen ? 90 : 0))
+          }
+      }
+      .opacity(isShown ? 1 : 0)
+      .opacity(isGone ? 0 : 1)
+      .frame(width: screen.size.width, height: screen.size.height)
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+    .accessibilityHidden(true)
+    .onAppear(perform: open)
+  }
+
+  private func open() {
+    guard !reduceMotion else {
+      onFinish()
+      return
+    }
+    withAnimation(.linear(duration: 0.06).delay(0.06)) { isShown = true }
+    withAnimation(.timingCurve(0.5, 0, 0.25, 1, duration: 0.34).delay(0.06)) { isOpen = true }
+    withAnimation(.easeIn(duration: 0.13).delay(0.27)) { isGone = true } completion: { onFinish() }
+  }
+}
