@@ -1,0 +1,111 @@
+import SwiftUI
+
+/// SwiftUI's own field closes the keyboard on Return, so moving on to the next
+/// field makes it drop and come back. This one stays open until the next has it.
+struct FormInput: UIViewRepresentable {
+  enum Purpose {
+    case name
+    case email(isNew: Bool)
+    case password(isNew: Bool)
+  }
+
+  let purpose: Purpose
+  let label: String
+  let prompt: String
+  @Binding var text: String
+  @Binding var isFocused: Bool
+  let onReturn: () -> Void
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  func makeUIView(context: Context) -> UITextField {
+    let field = UITextField()
+    let coordinator = context.coordinator
+    field.delegate = coordinator
+    field.addAction(
+      UIAction { [weak field] _ in
+        let typed = field?.text ?? ""
+        if coordinator.input.text != typed { coordinator.input.text = typed }
+      }, for: .editingChanged)
+    field.autocorrectionType = .no
+    field.spellCheckingType = .no
+    switch purpose {
+    case .name:
+      field.autocapitalizationType = .words
+    case .email:
+      field.autocapitalizationType = .none
+      field.keyboardType = .emailAddress
+    case .password:
+      field.isSecureTextEntry = true
+      field.autocapitalizationType = .none
+      field.smartQuotesType = .no
+      field.smartDashesType = .no
+      field.smartInsertDeleteType = .no
+    }
+    field.font = .preferredFont(forTextStyle: .body)
+    field.adjustsFontForContentSizeCategory = true
+    field.textColor = .label
+    field.tintColor = UIColor(Palette.accent)
+    field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    return field
+  }
+
+  func updateUIView(_ field: UITextField, context: Context) {
+    context.coordinator.input = self
+    if field.text != text { field.text = text }
+    field.placeholder = prompt
+    field.accessibilityLabel = label
+    let content: UITextContentType
+    switch purpose {
+    case .name: content = .name
+    case .email(let isNew): content = isNew ? .emailAddress : .username
+    case .password(let isNew): content = isNew ? .newPassword : .password
+    }
+    if field.textContentType != content { field.textContentType = content }
+    // Only a new wish moves the focus. While another field takes it over, this
+    // one still says it has it, and acting on that would grab it back.
+    guard isFocused != context.coordinator.wantsFocus else { return }
+    context.coordinator.wantsFocus = isFocused
+    // Focus reports back through the binding, which can't change during an update.
+    Task {
+      // Given up a turn later, the focus has gone to the next field and the keyboard stays up.
+      if !isFocused { await Task.yield() }
+      context.coordinator.matchFocus(of: field)
+    }
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
+    // The field's own height differs by a point between dots and letters.
+    let height = uiView.font.map { ceil($0.lineHeight) } ?? uiView.intrinsicContentSize.height
+    return CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: height)
+  }
+
+  final class Coordinator: NSObject, UITextFieldDelegate {
+    var input: FormInput
+    var wantsFocus = false
+
+    init(_ input: FormInput) { self.input = input }
+
+    func matchFocus(of field: UITextField) {
+      guard input.isFocused != field.isFirstResponder else { return }
+      if input.isFocused { reportFocus(field.becomeFirstResponder()) } else { field.resignFirstResponder() }
+    }
+
+    func textFieldDidBeginEditing(_ field: UITextField) { reportFocus(true) }
+
+    /// A moment later, so the next field has the focus before this one gives it up.
+    func textFieldDidEndEditing(_ field: UITextField) {
+      Task { if !field.isFirstResponder { reportFocus(false) } }
+    }
+
+    private func reportFocus(_ isFocused: Bool) {
+      wantsFocus = isFocused
+      input.isFocused = isFocused
+    }
+
+    func textFieldShouldReturn(_ field: UITextField) -> Bool {
+      input.onReturn()
+      return false
+    }
+  }
+}
