@@ -4,6 +4,17 @@ import Testing
 @testable import MemoryDump
 
 @Suite struct SignInTests {
+  @Test func goLeadsToTheFirstFieldStillEmpty() {
+    func missing(_ creating: Bool, _ name: String, _ email: String, _ password: String) -> SignInView.Input? {
+      SignInView.missing(creating: creating, name: name, email: email, password: password)
+    }
+    #expect(missing(false, "", "", "") == .email)
+    #expect(missing(false, "", "a@b.co", "") == .password)
+    #expect(missing(false, "", "a@b.co", "secret") == nil)
+    #expect(missing(true, "  ", "a@b.co", "secret") == .name)
+    #expect(missing(true, "Jane", "a@b.co", "secret") == nil)
+  }
+
   @Test(arguments: [
     (Brackets(), CGSize(width: 354, height: 246)), (Brackets(), CGSize(width: 150, height: 95)),
     (Brackets(stroke: 3.5, gap: 9, arm: 7), CGSize(width: 66, height: 36)),

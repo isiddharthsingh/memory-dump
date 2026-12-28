@@ -24,9 +24,15 @@ struct SignInView: View {
     let problem: String?
   }
 
-  private var canSubmit: Bool {
-    guard !email.isEmpty, !password.isEmpty else { return false }
-    return !creating || !name.trimmingCharacters(in: .whitespaces).isEmpty
+  /// The first field still to fill in, which is where Go leads until nothing is missing.
+  static func missing(creating: Bool, name: String, email: String, password: String) -> Input? {
+    if creating, name.trimmingCharacters(in: .whitespaces).isEmpty { return .name }
+    if email.isEmpty { return .email }
+    return password.isEmpty ? .password : nil
+  }
+
+  private var missing: Input? {
+    Self.missing(creating: creating, name: name, email: email, password: password)
   }
 
   private var active: Input? { isTypingPhone ? .phone : typing }
@@ -78,7 +84,7 @@ struct SignInView: View {
         FormField(label: "Name", isFocused: active == .name) {
           FormInput(
             purpose: .name, label: "Name", prompt: "Jane Doe", text: $name, isFocused: isTyping(.name)
-          ) { move(to: nil) }
+          ) { move(to: .email) }
         }
         .onTapGesture { move(to: .name) }
         .padding(.bottom, 10)
@@ -87,18 +93,20 @@ struct SignInView: View {
         FormInput(
           purpose: .email(isNew: creating), label: "Email", prompt: "you@example.com", text: $email,
           isFocused: isTyping(.email)
-        ) { move(to: nil) }
+        ) { move(to: .password) }
       }
       .onTapGesture { move(to: .email) }
       PasswordField(
         password: $password, isFocused: isTyping(.password), isActive: active == .password, creating: creating,
-        onReturn: { move(to: nil) }
+        onGo: go
       )
       .padding(.top, 10)
       Drawer(isOpen: creating) {
         FormField(label: "Phone (optional)", isFocused: active == .phone, hidesLabel: false) {
           PhoneField(country: $country, phone: $phone)
+            .submitLabel(.go)
             .focused($isTypingPhone)
+            .onSubmit(go)
         }
         .onTapGesture { move(to: .phone) }
         .padding(.top, 10)
@@ -110,7 +118,7 @@ struct SignInView: View {
         .padding(.top, 10)
       }
 
-      SubmitButton(creating: creating, isBusy: busy, isReady: canSubmit) { Task { await submit() } }
+      SubmitButton(creating: creating, isBusy: busy, isReady: missing == nil) { Task { await submit() } }
         .padding(.top, 14)
         .padding(.bottom, 10)
         .id(Self.submitButton)
@@ -139,6 +147,11 @@ struct SignInView: View {
     }
   }
 
+  private func go() {
+    guard !busy else { return }
+    if let missing { move(to: missing) } else { Task { await submit() } }
+  }
+
   private func switchMode() {
     move(to: nil)
     creating.toggle()
@@ -150,7 +163,7 @@ struct SignInView: View {
   }
 
   private func submit() async {
-    guard !busy, canSubmit else { return }
+    guard !busy, missing == nil else { return }
     busy = true
     problem = nil
     do {
@@ -240,7 +253,7 @@ private struct PasswordField: View {
   @Binding var isFocused: Bool
   let isActive: Bool
   let creating: Bool
-  let onReturn: () -> Void
+  let onGo: () -> Void
   @State private var isShown = false
 
   private var label: String { creating ? "Password (10 or more characters)" : "Password" }
@@ -249,7 +262,7 @@ private struct PasswordField: View {
     FormField(label: label, isFocused: isActive, room: 32) {
       FormInput(
         purpose: .password(isNew: creating, isShown: isShown), label: label,
-        prompt: creating ? "Choose a password" : "Your password", text: $password, isFocused: $isFocused, onReturn: onReturn)
+        prompt: creating ? "Choose a password" : "Your password", text: $password, isFocused: $isFocused, onReturn: onGo)
     }
     .onTapGesture { isFocused = true }
     .overlay(alignment: .trailing) {

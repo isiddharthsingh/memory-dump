@@ -36,15 +36,18 @@ struct FormInput: UIViewRepresentable {
     switch purpose {
     case .name:
       field.autocapitalizationType = .words
+      field.returnKeyType = .next
     case .email:
       field.autocapitalizationType = .none
       field.keyboardType = .emailAddress
+      field.returnKeyType = .next
     case .password:
       field.isSecureTextEntry = true
       field.autocapitalizationType = .none
       field.smartQuotesType = .no
       field.smartDashesType = .no
       field.smartInsertDeleteType = .no
+      field.returnKeyType = .go
     }
     field.font = .preferredFont(forTextStyle: .body)
     field.adjustsFontForContentSizeCategory = true
