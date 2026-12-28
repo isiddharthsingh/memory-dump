@@ -2,6 +2,7 @@ import SwiftUI
 
 struct SignInView: View {
   @Environment(AppModel.self) private var app
+  @Environment(\.scenePhase) private var scenePhase
   @State private var creating = false
   @State private var name = ""
   @State private var phone = ""
@@ -9,104 +10,291 @@ struct SignInView: View {
   @State private var email = ""
   @State private var password = ""
   @State private var busy = false
-  @State private var error: String?
+  @State private var problem: String?
+  @State private var hasOpened = false
+  @State private var typing: Input?
+  @FocusState private var isTypingPhone: Bool
 
-  private var trimmedName: String { name.trimmingCharacters(in: .whitespaces) }
+  enum Input: Hashable {
+    case name, email, password, phone
+  }
+
+  private struct Stage: Equatable {
+    let creating: Bool
+    let problem: String?
+  }
+
   private var canSubmit: Bool {
     guard !email.isEmpty, !password.isEmpty else { return false }
-    return !creating || !trimmedName.isEmpty
+    return !creating || !name.trimmingCharacters(in: .whitespaces).isEmpty
   }
 
-  var body: some View {
-    ScrollViewReader { proxy in
-      form
-        .onChange(of: error) {
-          if error != nil { withAnimation { proxy.scrollTo(Self.submitButton, anchor: .bottom) } }
-        }
-    }
-  }
+  private var active: Input? { isTypingPhone ? .phone : typing }
 
   private static let submitButton = "submit"
+  private static let margin: CGFloat = 24
 
-  private var form: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        VStack(alignment: .leading, spacing: 6) {
-          Text("Memory Dump").font(.display(36, .heavy, relativeTo: .largeTitle)).foregroundStyle(Palette.ink)
-          Text(creating ? "Create your library" : "Sign in to your library")
-            .font(.body).foregroundStyle(Palette.ink2)
-        }
-        .padding(.bottom, 16)
-
-        if creating {
-          field("Name") {
-            TextField("Jane Doe", text: $name).textContentType(.name)
-          }
-          field("Phone (optional)") {
-            PhoneField(country: $country, phone: $phone)
-          }
-        }
-        field("Email") {
-          TextField(verbatim("you@example.com"), text: $email)
-            .textContentType(.emailAddress)
-            .keyboardType(.emailAddress)
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-        }
-        field("Password") {
-          SecureField(creating ? "At least 10 characters" : "Your password", text: $password)
-            .textContentType(creating ? .newPassword : .password)
-        }
-
-        if let error {
-          ErrorNotice(title: creating ? "Couldn’t create your account" : "Couldn’t sign you in", detail: error)
-        }
-
-        Button {
-          Task { await submit() }
-        } label: {
-          Group {
-            if busy { ProgressView().tint(Palette.onInk) } else { Text(creating ? "Create account" : "Sign in") }
-          }
-          .font(.headline)
-          .foregroundStyle(Palette.onInk)
-          .frame(maxWidth: .infinity, minHeight: 50)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(Palette.ink)
-        .disabled(!canSubmit)
-        .padding(.top, 8)
-        .id(Self.submitButton)
-
-        if creating {
-          Text(agreement)
-            .font(.footnote)
-            .foregroundStyle(Palette.ink2)
-            .tint(Palette.accent)
+  var body: some View {
+    GeometryReader { window in
+      let width = max(0, window.size.width - Self.margin * 2)
+      ScrollViewReader { proxy in
+        ScrollView {
+          form(width: width)
+            .frame(width: width)
+            .padding(.bottom, 20)
             .frame(maxWidth: .infinity)
-            .multilineTextAlignment(.center)
         }
-
-        HStack(spacing: 4) {
-          Text(creating ? "Already have an account?" : "New to Memory Dump?").foregroundStyle(Palette.ink2)
-          Button(creating ? "Sign in" : "Create an account") {
-            creating.toggle()
-            error = nil
-          }
-          .foregroundStyle(Palette.accent)
+        // Swiping the keyboard away needs something to pull on.
+        .scrollBounceBehavior(active == nil ? .basedOnSize : .always)
+        .scrollDismissesKeyboard(.interactively)
+        .onChange(of: problem) {
+          if problem != nil { showSubmit(proxy) }
         }
-        .font(.subheadline)
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
       }
-      .padding(24)
-      .padding(.top, 40)
     }
-    .scrollDismissesKeyboard(.interactively)
-    .background(Palette.bg)
+    .background(Palette.ground)
+    .task(id: scenePhase) {
+      guard scenePhase == .active, !hasOpened else { return }
+      // Long enough to see the icon before it opens.
+      do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+      withAnimation(Motion.open) { hasOpened = true }
+    }
   }
 
-  private var agreement: AttributedString {
+  private var pose: SignInArt.Pose {
+    if creating { return .closed }
+    return hasOpened ? .open : .icon
+  }
+
+  private func form(width: CGFloat) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SignInArt(pose: pose, width: width)
+        .padding(.top, creating ? 36 : 52)
+        .padding(.bottom, creating ? 20 : 34)
+      SignInHeading(creating: creating)
+        .padding(.bottom, creating ? 16 : 20)
+
+      Drawer(isOpen: creating) {
+        FormField(label: "Name", isFocused: active == .name) {
+          FormInput(
+            purpose: .name, label: "Name", prompt: "Jane Doe", text: $name, isFocused: isTyping(.name)
+          ) { move(to: nil) }
+        }
+        .onTapGesture { move(to: .name) }
+        .padding(.bottom, 10)
+      }
+      Drawer(isOpen: creating) {
+        FormField(label: "Phone (optional)", isFocused: active == .phone, hidesLabel: false) {
+          PhoneField(country: $country, phone: $phone)
+            .focused($isTypingPhone)
+        }
+        .onTapGesture { move(to: .phone) }
+        .padding(.bottom, 10)
+      }
+      FormField(label: "Email", isFocused: active == .email) {
+        FormInput(
+          purpose: .email(isNew: creating), label: "Email", prompt: "you@example.com", text: $email,
+          isFocused: isTyping(.email)
+        ) { move(to: nil) }
+      }
+      .onTapGesture { move(to: .email) }
+      PasswordField(
+        password: $password, isFocused: isTyping(.password), isActive: active == .password, creating: creating,
+        onReturn: { move(to: nil) }
+      )
+      .padding(.top, 10)
+      Drawer(isOpen: problem != nil, wait: 0.09) {
+        ErrorNotice(
+          title: creating ? "Couldn’t create your account" : "Couldn’t sign you in", detail: problem ?? ""
+        )
+        .padding(.top, 10)
+      }
+
+      SubmitButton(creating: creating, isBusy: busy, isReady: canSubmit) { Task { await submit() } }
+        .padding(.top, 14)
+        .padding(.bottom, 10)
+        .id(Self.submitButton)
+      Drawer(isOpen: creating) { Agreement() }
+      ModeSwitch(creating: creating) { switchMode() }
+    }
+    .animation(Motion.layout, value: Stage(creating: creating, problem: problem))
+  }
+
+  private func isTyping(_ input: Input) -> Binding<Bool> {
+    Binding {
+      typing == input
+    } set: { isFocused in
+      if isFocused { typing = input } else if typing == input { typing = nil }
+    }
+  }
+
+  private func move(to input: Input?) {
+    // Whichever field is next takes the keyboard over itself. Dropped first, it would close.
+    switch input {
+    case .phone: isTypingPhone = true
+    case nil:
+      isTypingPhone = false
+      typing = nil
+    default: typing = input
+    }
+  }
+
+  private func switchMode() {
+    move(to: nil)
+    creating.toggle()
+    problem = nil
+  }
+
+  private func showSubmit(_ proxy: ScrollViewProxy) {
+    withAnimation(Motion.layout) { proxy.scrollTo(Self.submitButton, anchor: .bottom) }
+  }
+
+  private func submit() async {
+    guard !busy, canSubmit else { return }
+    busy = true
+    problem = nil
+    do {
+      if creating {
+        var number: String?
+        if !DialCode.digits(phone).isEmpty {
+          number = country.number(phone)
+          guard number != nil else { return fail(DialCode.refusal) }
+        }
+        try await app.signUp(
+          email: email, password: password, name: name.trimmingCharacters(in: .whitespaces), phone: number)
+      } else {
+        try await app.signIn(email: email, password: password)
+      }
+    } catch is URLError {
+      fail("Can’t connect to Memory Dump. Check your connection and try again.")
+    } catch {
+      fail(error.localizedDescription)
+    }
+  }
+
+  private func fail(_ message: String) {
+    busy = false
+    problem = message
+    Haptics.error()
+  }
+}
+
+private struct SignInHeading: View {
+  let creating: Bool
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  var body: some View {
+    ZStack(alignment: .topLeading) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(creating ? "Create your library" : "Memory Dump")
+          .font(.display(36, .heavy, relativeTo: .largeTitle))
+          .foregroundStyle(Palette.ink)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+          .minimumScaleFactor(0.75)
+          .accessibilityAddTraits(.isHeader)
+        Text(creating ? "Save links, videos and notes. Find them again." : "Everything you saved, in one library.")
+          .font(.body)
+          .foregroundStyle(Palette.ink2)
+          .lineLimit(typeSize > .large ? nil : 1)
+          .minimumScaleFactor(0.85)
+      }
+      .id(creating)
+      .transition(.words)
+    }
+    .frame(maxWidth: .infinity, alignment: .topLeading)
+    .geometryGroup()
+  }
+}
+
+private struct FormField<Content: View>: View {
+  let label: String
+  var isFocused = false
+  var hidesLabel = true
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Text(label).font(.caption).foregroundStyle(Palette.ink3).accessibilityHidden(hidesLabel)
+      content.font(.body)
+    }
+    .padding(EdgeInsets(top: 9, leading: 16, bottom: 10, trailing: 16))
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(Palette.card, in: .rect(cornerRadius: 14))
+    .overlay {
+      RoundedRectangle(cornerRadius: 14)
+        .strokeBorder(
+          isFocused ? Palette.accent : Palette.hairlineStrong,
+          lineWidth: isFocused ? 2 : 1
+        )
+        .allowsHitTesting(false)
+    }
+    .contentShape(.rect(cornerRadius: 14))
+    // Its parts stay together while the field moves.
+    .geometryGroup()
+  }
+}
+
+private struct PasswordField: View {
+  @Binding var password: String
+  @Binding var isFocused: Bool
+  let isActive: Bool
+  let creating: Bool
+  let onReturn: () -> Void
+
+  var body: some View {
+    FormField(label: "Password", isFocused: isActive) {
+      FormInput(
+        purpose: .password(isNew: creating, isShown: false), label: "Password",
+        prompt: creating ? "At least 10 characters" : "Your password", text: $password, isFocused: $isFocused, onReturn: onReturn)
+    }
+    .onTapGesture { isFocused = true }
+  }
+}
+
+private struct SubmitButton: View {
+  let creating: Bool
+  let isBusy: Bool
+  let isReady: Bool
+  let action: () -> Void
+
+  private var title: String { creating ? "Create account" : "Sign in" }
+  private var busyTitle: String { creating ? "Creating account…" : "Signing in…" }
+
+  var body: some View {
+    Button(action: action) {
+      ZStack {
+        let words = isBusy ? busyTitle : title
+        Text(words).id(words).transition(.words)
+      }
+      .animation(.easeOut(duration: 0.15), value: isBusy)
+      .font(.headline)
+      .multilineTextAlignment(.center)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity, minHeight: 52)
+      .geometryGroup()
+    }
+    .buttonStyle(SubmitStyle(isReady: isReady || isBusy))
+    .disabled(!isReady || isBusy)
+    .accessibilityLabel(isBusy ? busyTitle : title)
+  }
+}
+
+private struct SubmitStyle: ButtonStyle {
+  let isReady: Bool
+
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(isReady ? Palette.onInk : Palette.ink2)
+      .background(isReady ? Palette.ink : Palette.ink.opacity(0.12), in: .rect(cornerRadius: 26))
+      .contentShape(.rect(cornerRadius: 26))
+      .opacity(configuration.isPressed ? 0.8 : 1)
+      .animation(.easeOut(duration: 0.18), value: isReady)
+  }
+}
+
+private struct Agreement: View {
+  private static let text: AttributedString = {
     var terms = AttributedString("Terms of Use")
     terms.link = PublicPage.terms
     var privacy = AttributedString("Privacy Policy")
@@ -117,43 +305,78 @@ struct SignInView: View {
     text.append(privacy)
     text.append(AttributedString("."))
     return text
-  }
+  }()
 
-  private func field<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
-      Text(label).font(.caption).foregroundStyle(Palette.ink3)
-      content().font(.body)
-    }
-    .padding(.horizontal, 14)
-    .padding(.vertical, 10)
-    .background(Palette.fill, in: .rect(cornerRadius: 12))
+  var body: some View {
+    Text(Self.text)
+      .font(.footnote)
+      .foregroundStyle(Palette.ink2)
+      .tint(Palette.accent)
+      .multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity)
   }
+}
 
-  private func submit() async {
-    guard !busy else { return }
-    busy = true
-    error = nil
-    defer { busy = false }
-    do {
-      if creating {
-        var number: String?
-        if !DialCode.digits(phone).isEmpty {
-          number = country.number(phone)
-          guard number != nil else {
-            error = DialCode.refusal
-            Haptics.error()
-            return
-          }
-        }
-        try await app.signUp(email: email, password: password, name: trimmedName, phone: number)
-      } else {
-        try await app.signIn(email: email, password: password)
+private struct ModeSwitch: View {
+  let creating: Bool
+  let action: () -> Void
+
+  var body: some View {
+    ZStack {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 4) { parts }
+        VStack(spacing: 0) { parts }
       }
-    } catch is URLError {
-      error = "Can’t connect to Memory Dump. Check your connection and try again."
-    } catch {
-      self.error = error.localizedDescription
+      .id(creating)
+      .transition(.words)
     }
-    if error != nil { Haptics.error() }
+    .font(.subheadline)
+    .multilineTextAlignment(.center)
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .geometryGroup()
+  }
+
+  @ViewBuilder private var parts: some View {
+    Text(creating ? "Already have an account?" : "New to Memory Dump?").foregroundStyle(Palette.ink2)
+    Button(action: action) {
+      Text(creating ? "Sign in" : "Create an account")
+        .fontWeight(.semibold)
+        .foregroundStyle(Palette.accent)
+        .frame(minHeight: 44)
+        .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+  }
+}
+
+/// Makes room first and shows its row once there is some, so rows never cross.
+private struct Drawer<Content: View>: View {
+  let isOpen: Bool
+  var wait = 0.17
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    VStack(spacing: 0) {
+      if isOpen {
+        content
+          .fixedSize(horizontal: false, vertical: true)
+          .transition(
+            .asymmetric(
+              insertion: .opacity.animation(.easeOut(duration: 0.13).delay(wait)),
+              removal: .opacity.animation(.easeOut(duration: 0.06))))
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .top)
+    .clipped()
+    .geometryGroup()
+  }
+}
+
+extension AnyTransition {
+  /// The old words leave before the new ones arrive.
+  fileprivate static var words: AnyTransition {
+    .asymmetric(
+      insertion: .opacity.animation(.easeOut(duration: 0.15).delay(0.08)),
+      removal: .opacity.animation(.easeIn(duration: 0.08)))
   }
 }
