@@ -2,11 +2,12 @@ import SwiftUI
 
 /// SwiftUI's own field closes the keyboard on Return, so moving on to the next
 /// field makes it drop and come back. This one stays open until the next has it.
+/// It also shows and hides a password without losing what was typed.
 struct FormInput: UIViewRepresentable {
   enum Purpose {
     case name
     case email(isNew: Bool)
-    case password(isNew: Bool)
+    case password(isNew: Bool, isShown: Bool)
   }
 
   let purpose: Purpose
@@ -59,7 +60,9 @@ struct FormInput: UIViewRepresentable {
     switch purpose {
     case .name: content = .name
     case .email(let isNew): content = isNew ? .emailAddress : .username
-    case .password(let isNew): content = isNew ? .newPassword : .password
+    case .password(let isNew, let isShown):
+      content = isNew ? .newPassword : .password
+      Self.show(isShown, in: field)
     }
     if field.textContentType != content { field.textContentType = content }
     // Only a new wish moves the focus. While another field takes it over, this
@@ -78,6 +81,18 @@ struct FormInput: UIViewRepresentable {
     // The field's own height differs by a point between dots and letters.
     let height = uiView.font.map { ceil($0.lineHeight) } ?? uiView.intrinsicContentSize.height
     return CGSize(width: proposal.width ?? uiView.intrinsicContentSize.width, height: height)
+  }
+
+  /// A field that turns secure while someone types drops its text at the next
+  /// key, unless that text was put in after the change.
+  static func show(_ isShown: Bool, in field: UITextField) {
+    guard field.isSecureTextEntry == isShown else { return }
+    field.isSecureTextEntry = !isShown
+    guard !isShown, field.isFirstResponder, let typed = field.text, !typed.isEmpty else { return }
+    let caret = field.selectedTextRange
+    field.text = ""
+    field.insertText(typed)
+    field.selectedTextRange = caret
   }
 
   final class Coordinator: NSObject, UITextFieldDelegate {

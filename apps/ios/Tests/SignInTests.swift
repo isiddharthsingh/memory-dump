@@ -25,6 +25,28 @@ import Testing
     #expect(!path.contains(CGPoint(x: size.width / 2, y: size.height / 2)))
   }
 
+  @Test func hidingAPasswordKeepsWhatWasTyped() throws {
+    let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+    let window = UIWindow(windowScene: scene)
+    let field = UITextField(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+    window.addSubview(field)
+    window.makeKeyAndVisible()
+    defer { window.isHidden = true }
+    #expect(field.becomeFirstResponder())
+    field.insertText("correct-horse")
+    FormInput.show(false, in: field)
+    #expect(field.isSecureTextEntry)
+    field.insertText("1")
+    #expect(field.text == "correct-horse1")
+    FormInput.show(true, in: field)
+    #expect(!field.isSecureTextEntry && field.text == "correct-horse1")
+    let afterCorrect = try #require(field.position(from: field.beginningOfDocument, offset: 7))
+    field.selectedTextRange = field.textRange(from: afterCorrect, to: afterCorrect)
+    FormInput.show(false, in: field)
+    field.insertText("ed")
+    #expect(field.text == "corrected-horse1")
+  }
+
   @Test func signingInStartsAtHome() {
     let router = Router()
     router.tab = .library
